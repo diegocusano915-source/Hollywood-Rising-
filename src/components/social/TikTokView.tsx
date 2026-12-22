@@ -151,9 +151,9 @@ export const TikTokView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   return (
     <div className="min-h-dvh w-full bg-black text-white select-none">
       {/* top bar */}
-      <div className="sticky top-0 z-30 bg-black/90 backdrop-blur border-b border-white/10 px-3 py-2.5 flex items-center gap-3">
+      <div className="sticky top-0 z-30 bg-black/90 backdrop-blur border-b border-white/10 px-2 sm:px-3 py-2.5 flex items-center gap-1.5 sm:gap-3">
         <button onClick={onBack} className="p-2 rounded-full hover:bg-white/10 cursor-pointer" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
-        <div className="font-black text-lg tracking-tight">Tik<span className="text-[#fe2c55]">Tok</span>
+        <div className="font-black text-base sm:text-lg tracking-tight shrink-0">Tik<span className="text-[#fe2c55]">Tok</span>
           <span className="text-cyan-400">.</span></div>
         <div className="hidden sm:flex gap-4 text-sm font-bold mx-auto">
           <span className="text-white/60">Following</span>
@@ -162,7 +162,7 @@ export const TikTokView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         <div className="flex-1 sm:flex-none flex items-center gap-2 bg-white/10 rounded-full px-3 py-1.5 ml-auto">
           <Search className="w-4 h-4 text-white/60" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search"
-            className="bg-transparent outline-none text-sm w-24 placeholder:text-white/40" />
+            className="bg-transparent outline-none text-sm w-14 sm:w-24 min-w-0 placeholder:text-white/40" />
         </div>
         <button onClick={() => { setShowNotifs(!showNotifs); ttr.notifications.forEach((n) => n.read = true); save(); }}
           className="relative p-2 rounded-full hover:bg-white/10 cursor-pointer" aria-label="Notifications">

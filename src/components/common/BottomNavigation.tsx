@@ -78,7 +78,7 @@ export const BottomNavigation: React.FC = () => {
   };
 
   return (
-    <div className="sticky bottom-0 z-40 w-full flex flex-col shrink-0 shadow-2xl">
+    <div className="sticky bottom-0 z-40 w-full flex flex-col shrink-0 shadow-2xl pb-[env(safe-area-inset-bottom)]">
       {/* Floating Offline Soundtrack Bar */}
       <div
         className="w-full border-t border-b border-white/10 px-3 py-1.5 flex items-center justify-between gap-2 backdrop-blur-xl select-none"

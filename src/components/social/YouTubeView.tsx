@@ -173,7 +173,7 @@ export const YouTubeView: React.FC<{onBack:()=>void}> = ({onBack}) => {
   const chanHandle=chanName===myName?'@'+myName.replace(/\s+/g,'').toLowerCase():(chanNpc?.handle||chanVids[0]?.handle||'');
 
   return (
-    <div className="min-h-full bg-[#0f0f0f] text-white" style={{fontFamily:'Roboto,Arial,sans-serif'}}>
+    <div className="min-h-[calc(100dvh-118px)] bg-[#0f0f0f] text-white" style={{fontFamily:'Roboto,Arial,sans-serif'}}>
       {/* ===== top bar ===== */}
       <header className="sticky top-0 z-30 bg-[#0f0f0f] flex items-center gap-2 sm:gap-4 px-3 sm:px-4 h-14">
         <button onClick={onBack} className="p-2 rounded-full hover:bg-[#272727] cursor-pointer" aria-label="Back"><ArrowLeft size={20}/></button>

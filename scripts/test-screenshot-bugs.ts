@@ -1,0 +1,16 @@
+import * as fs from 'fs';
+let pass=0,fail=0; const ck=(n:string,c:boolean)=>{c?pass++:fail++; console.log((c?'PASS ':'FAIL ')+n)};
+const r=(p:string)=>fs.readFileSync(p,'utf8');
+ck('world 8 platforms', r('src/components/screens/WorldScreen.tsx').includes("desc: '8 Platforms'"));
+ck('no 6 platforms copy', !/6 Platforms/.test(r('src/components/screens/WorldScreen.tsx')));
+ck('game dvh layout', r('src/components/screens/GameHomeScreen.tsx').includes('h-[100dvh]'));
+ck('scroll reset tab', r('src/components/screens/GameHomeScreen.tsx').includes("scrollTo({ top: 0 })"));
+ck('scroll reset world feature', r('src/components/screens/WorldScreen.tsx').includes("getElementById('game-scroll')"));
+ck('scroll reset social platform', r('src/components/world/SocialsView.tsx').includes("getElementById('game-scroll')"));
+ck('img fallback', r('src/services/assetManager.ts').includes('fallbackApplied'));
+ck('writer pill shrink', r('src/components/social/HubPanels.tsx').includes('shrink-0 whitespace-nowrap'));
+ck('fb search flexible', r('src/components/social/FacebookView.tsx').includes('flex-1 min-w-0 max-w-[150px]'));
+ck('tiktok search shrink', r('src/components/social/TikTokView.tsx').includes('w-14 sm:w-24 min-w-0'));
+ck('ig fills viewport', r('src/components/social/InstagramView.tsx').includes('min-h-[calc(100dvh-118px)]'));
+ck('yt fills viewport', r('src/components/social/YouTubeView.tsx').includes('min-h-[calc(100dvh-118px)]'));
+console.log(`\n${pass} passed, ${fail} failed`); if(fail) process.exit(1);

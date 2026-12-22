@@ -586,11 +586,11 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   );
 
   return (
-    <div className="bg-black text-[#e7e9ea] min-h-[100dvh] -mx-3 sm:-mx-4 lg:-mx-6 px-3 sm:px-4 lg:px-6">
+    <div className="bg-black text-[#e7e9ea] min-h-[calc(100dvh-118px)] -mx-3 sm:-mx-4 lg:-mx-6 px-3 sm:px-4 lg:px-6">
       <div className="mx-auto max-w-[1265px] grid md:grid-cols-[72px_minmax(0,600px)] lg:grid-cols-[275px_minmax(0,600px)_350px] xl:grid-cols-[275px_minmax(0,600px)_390px] justify-center">
         {LeftNav}
 
-        <main className="min-w-0 border-x border-[#2f3336] pb-20 md:pb-0 min-h-[100dvh]">
+        <main className="min-w-0 border-x border-[#2f3336] pb-20 md:pb-0 min-h-[calc(100dvh-118px)]">
           {CenterHeader}
           {fb && (
             <div className="mx-4 mt-3 px-4 py-3 rounded-2xl bg-[#1d9bf0] text-white text-sm font-medium shadow-lg">{fb}</div>

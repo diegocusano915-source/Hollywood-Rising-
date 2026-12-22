@@ -4,7 +4,7 @@
  * Top Bar Controls & Full Interconnected Hollywood Business Ecosystem.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useGame } from '../../context/GameContext';
 import { WorldFeatureId } from '../../types/world';
 import { loadStreamingState } from '../../services/streamingEngine';
@@ -136,6 +136,7 @@ export const WorldScreen: React.FC = () => {
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
   const [activeFeature, setActiveFeature] = useState<WorldFeatureId | 'MORE' | null>(null);
+  useEffect(() => { const el=document.getElementById('game-scroll'); el?.scrollTo({ top: 0 }); requestAnimationFrame(()=>el?.scrollTo({ top: 0 })); }, [activeFeature]);
   const [animatingId, setAnimatingId] = useState<string | null>(null);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [showSettingsToast, setShowSettingsToast] = useState(false);
@@ -271,7 +272,7 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       {
         id: 'SOCIALS' as const,
         name: 'SOCIALS',
-        desc: '6 Platforms',
+        desc: '8 Platforms',
         icon: Share2,
         badge: 'X / IG',
         color: 'from-pink-500/20 via-pink-950/40 to-black',

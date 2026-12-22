@@ -46,7 +46,7 @@ const RingAvatar: React.FC<{ src?: string; name: string; size?: string; ring?: b
   <div className={`${size} rounded-full p-[2.5px] shrink-0`} style={{ background: green ? '#22c55e' : ring ? RING : '#262626' }}>
     <div className="w-full h-full rounded-full p-[2px] bg-black">
       {src
-        ? <img src={src} alt={name} className="w-full h-full rounded-full object-cover" loading="lazy" />
+        ? <img src={src} alt="" className="w-full h-full rounded-full object-cover" loading="lazy" />
         : <div className="w-full h-full rounded-full bg-[#262626] flex items-center justify-center text-white font-bold">{(name || '?').slice(0, 1)}</div>}
     </div>
   </div>
@@ -357,7 +357,7 @@ export const InstagramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   );
 
   return (
-    <div className="bg-black text-white min-h-full flex" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' }}>
+    <div className="bg-black text-white min-h-[calc(100dvh-118px)] flex" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' }}>
       {/* ===== LEFT NAV (desktop / icon rail) ===== */}
       <nav className="hidden md:flex flex-col w-[72px] lg:w-[245px] shrink-0 border-r border-[#262626] px-3 py-6 sticky top-0 h-screen">
         <button onClick={onBack} className="flex items-center gap-2 px-2 mb-7 cursor-pointer text-left">
