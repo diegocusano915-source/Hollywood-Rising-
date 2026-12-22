@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { useGame } from '../../context/GameContext';
+import { Roadmap12Panel } from './Roadmap12Panel';
 import { RepresentationFullState } from '../../types/representation';
 import { Globe, ArrowLeft, ShieldCheck, Lock, CheckCircle, Sparkles } from 'lucide-react';
 
@@ -16,6 +17,7 @@ interface InternationalRepViewProps {
 
 export const InternationalRepView: React.FC<InternationalRepViewProps> = ({
   representationState,
+  onRefresh,
   onBack,
 }) => {
   const { player } = useGame();
@@ -82,6 +84,7 @@ export const InternationalRepView: React.FC<InternationalRepViewProps> = ({
           </div>
         ))}
       </div>
+      <Roadmap12Panel section="INTL" onRefresh={onRefresh} />
     </div>
   );
 };

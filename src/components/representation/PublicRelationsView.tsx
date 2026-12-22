@@ -8,6 +8,7 @@ import { useGame } from '../../context/GameContext';
 import { NPC_CELEBRITY_POOL } from '../../database/representationDatabase';
 import { RepresentationFullState, PRAgencyTier } from '../../types/representation';
 import { RepresentationService } from '../../services/representationService';
+import { Roadmap12Panel } from './Roadmap12Panel';
 import { Megaphone, ShieldAlert, Sparkles, Award, ArrowLeft, Plus, CheckCircle, AlertTriangle, Target } from 'lucide-react';
 
 interface PublicRelationsViewProps {
@@ -515,6 +516,7 @@ Cost: $${cost.toLocaleString()}
           </div>
         </div>
       )}
+      <Roadmap12Panel section="PR" onRefresh={onRefresh} />
     </div>
   );
 };
