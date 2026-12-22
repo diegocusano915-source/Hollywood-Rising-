@@ -8,6 +8,12 @@ import { Player, InboxMessage } from '../types/game';
 import { SocialPost, HiredWriter, PremiumState, RedditPost, RedditComment, TelegramStory, MarqueeJob } from '../types/world';
 import { monthOfWeek, closingMonthOfWeek } from '../utils/calendar';
 import { RepresentationService } from './representationService';
+import {
+  XRealisticState, XEvent, createXRealisticState, migrateXRealisticState,
+  processXWeek, engagementFor, ensureWriter, generateWriterDrafts,
+  publishWriterDraft, seededRng, calcXPayout, deletePlayerPost,
+  followBackStan, hostSpaces, setReplyLimit, leaderboard,
+} from './twitterRealisticService';
 
 export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
@@ -109,7 +115,7 @@ export interface YouTubeVideo {
   algoScore?: number;
 }
 
-/** A payout requested from the YT mini-bank — clears in 1-5 weeks */
+/** A payout requested from the YT mini-bank — clears in 1-2 weeks */
 export interface YouTubePendingPayout {
   id: string;
   gross: number;
@@ -617,7 +623,7 @@ export interface SocialsState {
   youtubeAuthorityXp?: number;
   /** YT mini-bank: accrued AdSense balance waiting to be transferred */
   youtubeBalance?: number;
-  /** Transfers in flight (tax already withheld, clears in 1-5 weeks) */
+  /** Transfers in flight (tax already withheld, clears in 1-2 weeks) */
   youtubePendingPayouts?: YouTubePendingPayout[];
   /** Videos scheduled to publish on future weeks */
   youtubeScheduled?: YouTubeScheduledUpload[];
@@ -632,7 +638,7 @@ export interface SocialsState {
   instagramAuthorityXp?: number;
   /** IG mini-bank: accrued Creator Bonus balance */
   instagramBalance?: number;
-  /** IG transfers in flight (tax withheld, clear in 1-5 weeks) */
+  /** IG transfers in flight (tax withheld, clear in 1-2 weeks) */
   instagramPendingPayouts?: YouTubePendingPayout[];
   /** IG posts scheduled to publish on future weeks */
   instagramScheduled?: InstagramCreatorPost[];
@@ -667,11 +673,15 @@ export interface SocialsState {
   telegramBalance?: number;
   /** Live NPC hype for the player's fan token — decays weekly while the coin trades */
   playerCoinHype?: { symbol: string; coinName: string; weeksLeft: number };
+  /** TWITTER REALISTIC v5 — persistent NPCs/feed/comments/notifications. */
+  twitterRealistic?: XRealisticState;
 }
 
-/** Monthly social-earnings envelope: real-engine range $5,000-$25,000 */
-export const SOCIAL_MONTHLY_CAP = 25000;
-export const SOCIAL_MONTHLY_FLOOR = 5000;
+/** @deprecated Fake envelope removed (Twitter Realistic v5): no invented
+ * $5K floor, no $25K cap truncating stars. Revenue is impressions x RPM.
+ * Constants kept only so old imports do not break. */
+export const SOCIAL_MONTHLY_CAP = Number.POSITIVE_INFINITY;
+export const SOCIAL_MONTHLY_FLOOR = 0;
 
 const STORAGE_KEY = 'HOLLYWOOD_SOCIALS_FULL_STATE_V3';
 
@@ -973,6 +983,9 @@ export class SocialsService {
           if (!this.state.youtubeAlgorithmStatus) this.state.youtubeAlgorithmStatus = 'Observing New Creator';
           if (!this.state.youtubeChannelHealth) this.state.youtubeChannelHealth = 'Good Standing';
           if (!this.state.npcYouTubeChannels) this.state.npcYouTubeChannels = DEFAULT_NPC_YOUTUBE_CHANNELS;
+          this.state.twitterRealistic = migrateXRealisticState(this.state.twitterRealistic);
+          // Kill seeded fake trends from old saves.
+          if (Array.isArray(this.state.trendingTopics) && this.state.trendingTopics.includes('#OscarBuzz')) this.state.trendingTopics = this.state.twitterRealistic.trends.map((t) => t.tag);
           if (!this.state.socialAccounts) this.state.socialAccounts = {};
           if (!this.state.postsThisWeekByPlatform) this.state.postsThisWeekByPlatform = {};
         }
@@ -1296,7 +1309,8 @@ export class SocialsService {
       socialAccounts: {},
       postsThisWeekByPlatform: {},
       analyticsHistory: [],
-      trendingTopics: ['#HollywoodRising', '#BoxOfficeRecord', '#OscarBuzz', '#SAGAwards', '#CaliforniaFilm'],
+      trendingTopics: [], // real trends only — seeded trends were fake data
+      twitterRealistic: createXRealisticState(),
     };
 
     this.saveState(this.state);
@@ -1828,16 +1842,40 @@ export class SocialsService {
       const playerHandle = SocialsService.getHandle(pid, player);
       // Writer's specialty colors the voice — pool writer from SOCIAL_WRITER_POOL
       const poolWriter = SOCIAL_WRITER_POOL.find((w) => w.id === hiredWriter.id);
-      // WRITER-POST REACH IS TIER-DRIVEN (real floors, not follower-scaled):
-      // T1 5K-50K · T2 50K-150K · T3 150K-500K · T4 500K-2M per post.
-      // Likes scale from the impressions at realistic ratios.
+      // WRITER REACH = PLAYER FOLLOWERS + NPC PICKUP (Twitter Realistic v5).
+      // No tier floors: an elite writer cannot invent an audience for a
+      // nobody. Tier buys hook quality, voice and lower risk only.
       const wrTier = poolWriter?.tier ?? 1;
-      const tierFloor = [5000, 50000, 150000, 500000][wrTier - 1] || 5000;
-      const tierCeil = [50000, 150000, 500000, 2000000][wrTier - 1] || 50000;
-      const wrViews = Math.floor(tierFloor + Math.random() * (tierCeil - tierFloor));
-      const wrLikes = Math.floor(wrViews * (0.02 + Math.random() * 0.03));
-      const wrShares = Math.floor(wrViews * 0.008);
-      const wrComments = Math.floor(wrViews * 0.004);
+      const xState = state.twitterRealistic || (state.twitterRealistic = createXRealisticState());
+      const wrState = ensureWriter(xState, hiredWriter.id, poolWriter?.specialty || 'Film Reviewer', wrTier);
+      const wrRng = seededRng(xState.seed + (player.dateWeek || 1) * 131 + wrTier);
+      const wrDrafts = pid === 'twitter'
+        ? generateWriterDrafts(wrState, {
+            playerName: `${player.firstName} ${player.lastName}`, handle: playerHandle,
+            xFollowers: state.followers.Twitter || 0, homepageFans: player.fans || 0,
+            fameXp: player.fameXp || 0, premium: PremiumService.getActive(state),
+            week: player.dateWeek || 1, year: player.dateYear || 2026,
+            movieTitle: realTitle || undefined, gross: realGross || undefined,
+            criticScore: realCritic || undefined,
+            trend: state.trendingTopics?.[0],
+          }, wrRng)
+        : [];
+      // Auto-publish the FUNNY draft if the player did not pick one in the UI
+      // (draft approval lives in the X Writers panel; unpicked weeks still post).
+      const wrChosen = wrDrafts[1] || wrDrafts[0];
+      const wrResult = wrChosen
+        ? publishWriterDraft(xState, wrState, wrChosen, {
+            playerName: `${player.firstName} ${player.lastName}`, handle: playerHandle,
+            xFollowers: state.followers[feed] || 0, homepageFans: player.fans || 0,
+            fameXp: player.fameXp || 0, premium: PremiumService.getActive(state),
+            week: player.dateWeek || 1, year: player.dateYear || 2026,
+          }, wrRng)
+        : null;
+      const wrViews = wrResult?.views ?? Math.floor((state.followers[feed] || 0) * 0.25);
+      const wrLikes = wrResult?.likes ?? Math.floor(wrViews * 0.03);
+      const wrShares = wrResult?.reposts ?? Math.floor(wrViews * 0.007);
+      const wrComments = wrResult?.comments ?? Math.floor(wrViews * 0.004);
+      if (wrResult) socialPosts.push(`✍️ Writer post: ${wrResult.outcome} — ${wrResult.note}`);
       for (let i = 0; i < count; i++) {
         const autoPostText = drawWriterPoolPost(poolWriter?.specialty || 'Film Reviewer', writerPostData, usedWriterTexts);
 
@@ -1870,7 +1908,7 @@ export class SocialsService {
 
         // Separate fans: gains land ONLY on this writer's platform —
         // real reach converts to followers at 0.4-0.9% (impressions-driven)
-        const wrFollowers = Math.floor(wrViews * (0.004 + Math.random() * 0.005));
+        const wrFollowers = wrResult ? wrResult.followersGained : Math.floor(wrViews * 0.004);
         state.followers[feed] = Math.min(500000000000, (state.followers[feed] || 0) + wrFollowers);
         fanGrowth += wrFollowers;
       }
@@ -1941,26 +1979,14 @@ export class SocialsService {
           newTrends.push(`#${cleanTitle}`);
           newTrends.push(`#${cleanTitle}BoxOffice`);
         }
-        // STREAMING MILESTONE POST: platforms talk about YOUR movie while it's fresh
-        const weeksOut = latestMovie.weeksInCinemas || latestMovie.weeksInTheaters || 99;
-        if (weeksOut <= 4 && (latestMovie.worldwideGross || 0) > 0) {
-          const views = Math.max(800000, Math.round((latestMovie.worldwideGross || 0) / 6));
-          const viewsText = views >= 1000000000 ? `${(views / 1000000000).toFixed(1)}B` : views >= 1000000 ? `${(views / 1000000).toFixed(1)}M` : `${(views / 1000).toFixed(0)}K`;
-          socialPosts.push(`📺 Streaming platforms spotlighting '${rawTitle}' — ${viewsText} global views this month!`);
-        }
+        // No invented streaming views. If it did not happen in the save,
+        // it does not get posted. (Twitter Realistic v5)
       }
     }
-    if (player.awardsWon > 0) {
-      newTrends.push('#AwardWinner');
-    }
-    newTrends.push('#HollywoodRising');
-    newTrends.push('#FilmIncentives');
-    newTrends.push('#RedCarpet');
-
-    state.trendingTopics = newTrends;
-    if (newTrends.length > 0) {
-      socialTrending.push(`🔥 Trending Tag: ${newTrends[0]}`);
-    }
+    // Trends are computed by the realistic X engine from real engagement
+    // later in this tick. No seeded hashtags.
+    state.trendingTopics = state.twitterRealistic?.trends.map((t) => t.tag) || [];
+    void newTrends;
 
     // 5. Process Active Sponsorship Deals
     state.sponsorshipDeals.forEach((deal) => {
@@ -2380,12 +2406,17 @@ export class SocialsService {
       const twActive = (state.twitterCreatorPosts || []).filter(
         (p) => (player.dateYear || 2026) * 52 + (player.dateWeek || 1) - (p.publishYear * 52 + p.publishWeek) <= 3
       );
-      const twCapShare = twTier.weeklyImpressionCap / Math.max(1, Math.min(twActive.length, 4));
+      // Impressions come from the player's REAL X followers (plus authority
+      // ceiling as a cap, not a floor). Unknowns start near zero.
+      const twCapShare = Math.min(
+        twTier.weeklyImpressionCap / Math.max(1, Math.min(twActive.length, 4)),
+        Math.max(40, (state.followers.Twitter || 0) * 0.9),
+      );
       let twNewFollowers = 0;
       let twAccrued = 0;
       // WRITER TIER drives post reach on X: T1 small, T2 = 4x T1, T3 = 6x T1,
       // T4 = 8x T1. Manual player posts are unaffected (multiplier 1).
-      const WRITER_TIER_IMP_MULT = [0.5, 2, 3, 4];
+      const WRITER_TIER_IMP_MULT = [1, 1, 1, 1]; // tier = quality, never reach
       for (const post of twActive) {
         const weeksOld = Math.max(0, (player.dateYear || 2026) * 52 + (player.dateWeek || 1) - (post.publishYear * 52 + post.publishWeek));
         let imps = twCapShare * (0.25 + (post.algoScore / 100) * 0.75);
@@ -2414,8 +2445,8 @@ export class SocialsService {
 
         // Ad-revenue payouts → X mini-bank (PREMIUM subscribers only,
         // clamped by the global $25K monthly envelope)
-        if (twPayoutsActive && wkImps > 0 && remainingMonthlyCap() > 0) {
-          const rev = Math.min(Math.floor((wkImps / 1000) * (twTier.rpm + Math.random() * 0.6)), remainingMonthlyCap());
+        if (wkImps > 0) {
+          const rev = calcXPayout({ impressions: wkImps, rpm: twTier.rpm, premium: twPayoutsActive, followers: state.followers.Twitter || 0 }).gross;
           post.revenue = (post.revenue || 0) + rev;
           twAccrued += rev;
           if (state.socialMonthlyEarnings) state.socialMonthlyEarnings.accrued += rev;
@@ -2481,17 +2512,8 @@ export class SocialsService {
       const me = state.socialMonthlyEarnings!;
       const premiumActive = PremiumService.getActive(state);
       const ytMonetized = state.youtubeMonetizationStatus === 'APPROVED';
-      const eligibleForFloor = (premiumActive || ytMonetized) && me.postsCounted >= 2;
-
-      // $5,000 monthly floor for active premium/monetized creators
-      if (eligibleForFloor && me.accrued < SOCIAL_MONTHLY_FLOOR) {
-        const topUp = SOCIAL_MONTHLY_FLOOR - me.accrued;
-        me.accrued = SOCIAL_MONTHLY_FLOOR;
-        if (ytMonetized && this.hasAccount('youtube', player)) state.youtubeBalance = (state.youtubeBalance || 0) + topUp;
-        else if (premiumActive && this.hasAccount('instagram', player)) state.instagramBalance = (state.instagramBalance || 0) + topUp;
-        else if (premiumActive && this.hasAccount('twitter', player)) state.twitterBalance = (state.twitterBalance || 0) + topUp;
-        socialPosts.push(`🏦 CREATOR SUPPORT: monthly earnings topped up to the $${SOCIAL_MONTHLY_FLOOR.toLocaleString()} floor (active creator minimum).`);
-      }
+      const eligibleForFloor = false; // fake $5K floor removed — no invented money
+      void premiumActive; void ytMonetized; void me;
 
       // Auto-payout every platform balance — YouTube taxed, others not
       const startPending = (
@@ -2501,7 +2523,7 @@ export class SocialsService {
         platform: 'YouTube' | 'Instagram' | 'Twitter',
       ) => {
         const net = gross - tax;
-        const weeks = 1 + Math.floor(Math.random() * 5);
+        const weeks = 1 + Math.floor(Math.random() * 2); // clearing shortened: 1-2 weeks, stated in UI
         const list = arr || [];
         list.push({
           id: `mp_${platform}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
@@ -2517,21 +2539,21 @@ export class SocialsService {
         const tax = Math.round(ytBal * YT_PAYOUT_TAX_PCT);
         state.youtubePendingPayouts = startPending(state.youtubePendingPayouts, ytBal, tax, 'YouTube');
         state.youtubeBalance = 0;
-        socialPosts.push(`🏦 MONTH-END PAYOUT: YouTube $${ytBal.toLocaleString()} — $${tax.toLocaleString()} tax withheld (20%). Clears in 1-5 weeks.`);
+        socialPosts.push(`🏦 MONTH-END PAYOUT: YouTube $${ytBal.toLocaleString()} — $${tax.toLocaleString()} tax withheld (20%). Clears in 1-2 weeks and lands as a bank transaction line.`);
       }
       const igBal = state.instagramBalance || 0;
       if (igBal > 0) {
         const igTax = Math.round(igBal * SOCIAL_BANK_TAX_PCT);
         state.instagramPendingPayouts = startPending(state.instagramPendingPayouts, igBal, igTax, 'Instagram');
         state.instagramBalance = 0;
-        socialPosts.push(`🏦 MONTH-END PAYOUT: Instagram $${igBal.toLocaleString()} — $${igTax.toLocaleString()} creator tax withheld (20%). Clears in 1-5 weeks.`);
+        socialPosts.push(`🏦 MONTH-END PAYOUT: Instagram $${igBal.toLocaleString()} — $${igTax.toLocaleString()} creator tax withheld (20%). Clears in 1-2 weeks and lands as a bank transaction line.`);
       }
       const twBal = state.twitterBalance || 0;
       if (twBal > 0) {
         const twTax = Math.round(twBal * SOCIAL_BANK_TAX_PCT);
         state.twitterPendingPayouts = startPending(state.twitterPendingPayouts, twBal, twTax, 'Twitter');
         state.twitterBalance = 0;
-        socialPosts.push(`🏦 MONTH-END PAYOUT: X $${twBal.toLocaleString()} — $${twTax.toLocaleString()} creator tax withheld (20%). Clears in 1-5 weeks.`);
+        socialPosts.push(`🏦 MONTH-END PAYOUT: X $${twBal.toLocaleString()} — $${twTax.toLocaleString()} creator tax withheld (20%). Clears in 1-2 weeks and lands as a bank transaction line.`);
       }
       // Extra platform banks (Facebook / Reddit / Telegram) auto-pay at
       // month-end with the same 20% creator tax.
@@ -2542,7 +2564,7 @@ export class SocialsService {
           (state as any)[`${pid}PendingPayouts`] = startPending((state as any)[`${pid}PendingPayouts`], bal, pTax, pid.toUpperCase() as any);
           const f = SocialsService.bankField(pid);
           (state as any)[f] = 0;
-          socialPosts.push(`🏦 MONTH-END PAYOUT: ${SocialsService.PLATFORM_LABEL[pid] || pid} $${bal.toLocaleString()} — $${pTax.toLocaleString()} creator tax withheld (20%). Clears in 1-5 weeks.`);
+          socialPosts.push(`🏦 MONTH-END PAYOUT: ${SocialsService.PLATFORM_LABEL[pid] || pid} $${bal.toLocaleString()} — $${pTax.toLocaleString()} creator tax withheld (20%). Clears in 1-2 weeks and lands as a bank transaction line.`);
         }
       }
       if (ytBal === 0 && igBal === 0 && twBal === 0 && !eligibleForFloor) {
@@ -2550,19 +2572,72 @@ export class SocialsService {
       }
     }
 
+    // ---- TWITTER REALISTIC WEEK (event-only feed, fan wars, drops) ----
+    if (this.hasAccount('twitter', player)) {
+      const xr = state.twitterRealistic || (state.twitterRealistic = createXRealisticState());
+      const events: XEvent[] = [];
+      const movie = latestRealMovie as any;
+      if (movie?.movieTitle) {
+        const key = `${movie.movieTitle}:${movie.weeksInCinemas || 0}`;
+        if (key !== xr.lastMovieKey) {
+          xr.lastMovieKey = key;
+          const gross = movie.worldwideGross || 0;
+          const critic = movie.criticRating || 0;
+          const flop = critic > 0 && critic < 40;
+          events.push({
+            type: flop ? 'FLOP' : gross >= 100_000_000 ? 'HIT' : 'BOX_OFFICE',
+            movieTitle: movie.movieTitle, gross: gross || undefined,
+            opening: movie.openingWeekendGross || undefined,
+            criticScore: critic || undefined,
+            audienceScore: movie.audienceRating || undefined,
+            magnitude: gross >= 300_000_000 ? 3 : gross >= 100_000_000 ? 2 : gross >= 20_000_000 ? 1 : 0.5,
+            positive: !flop,
+          });
+          if (critic) events.push({ type: 'REVIEW', movieTitle: movie.movieTitle, criticScore: critic, magnitude: critic >= 80 || critic < 40 ? 2 : 1, positive: critic >= 60 });
+        }
+      }
+      if ((player.awardsWon || 0) > xr.lastAwardsWon) {
+        events.push({ type: 'AWARD_WIN', movieTitle: realTitle || undefined, magnitude: 3, positive: true });
+        xr.lastAwardsWon = player.awardsWon || 0;
+      }
+      const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+      if (scandal) events.push({ type: 'SCANDAL', detail: typeof scandal === 'string' ? scandal : scandal.headline, magnitude: 2, positive: false });
+      const postedThisWeek = (state.twitterCreatorPosts || []).some((p) => p.publishWeek === player.dateWeek && p.publishYear === player.dateYear);
+      const xrResult = processXWeek(xr, {
+        playerName: `${player.firstName} ${player.lastName}`,
+        handle: SocialsService.getHandle('twitter', player),
+        xFollowers: state.followers.Twitter || 0,
+        homepageFans: player.fans || 0,
+        fameXp: player.fameXp || 0,
+        premium: PremiumService.getActive(state),
+        week: player.dateWeek || 1, year: player.dateYear || 2026,
+        events, playerPosted: postedThisWeek,
+        rival: (saveData as any)?.rival ? { name: (saveData as any).rival.name, followers: (saveData as any).rival.followers || 0 } : undefined,
+      });
+      if (xrResult.followerDelta !== 0) {
+        state.followers.Twitter = Math.max(0, (state.followers.Twitter || 0) + xrResult.followerDelta);
+        fanGrowth += xrResult.followerDelta;
+      }
+      state.trendingTopics = xrResult.trends;
+      socialPosts.push(...xrResult.lines);
+      xrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 𝕏 ${n.text}`));
+    }
+
     const activePlatforms = (Object.keys(state.createdPlatforms) as PlatformType[]).filter((p) => state.createdPlatforms[p]);
 
     // 8. Record Social Analytics Snapshot
     state.lastProcessedWeek = player.dateWeek;
     state.lastProcessedYear = player.dateYear;
+    const realImpressions = (state.twitterCreatorPosts || []).reduce((a, p) => a + (p.impressions || 0), 0);
+    const realLikes = (state.twitterCreatorPosts || []).reduce((a, p) => a + (p.likes || 0), 0);
     state.analyticsHistory.unshift({
       week: player.dateWeek,
       year: player.dateYear,
       totalFollowers: totalFollowersNow,
-      weeklyImpressions: totalFollowersNow * 12 + 1500,
-      engagementRatePercent: parseFloat((3.5 + Math.random() * 2.0).toFixed(1)),
+      weeklyImpressions: realImpressions,
+      engagementRatePercent: realImpressions > 0 ? parseFloat(((realLikes / realImpressions) * 100).toFixed(1)) : 0,
       topPostText: state.playerPosts.Twitter[0]?.text || 'No recent tweets',
-      topAudienceCountry: 'United States (42%)',
+      topAudienceCountry: 'Not tracked',
       topPlatform: activePlatforms[0] || 'Twitter',
     });
 
@@ -2607,7 +2682,7 @@ export class SocialsService {
   /**
    * UNIVERSAL SOCIAL BANK TRANSFER — move a bank balance toward the player's
    * account. Minimum $20, 20% creator tax withheld on every platform, funds
-   * clear in 1-5 weeks through the same real payout pipeline as month-end.
+   * clear in 1-2 weeks through the same real payout pipeline as month-end.
    */
   public static transferSocialBankToAccount(
     platform: string,
@@ -2626,7 +2701,7 @@ export class SocialsService {
     }
     const tax = Math.round(balance * SOCIAL_BANK_TAX_PCT);
     const net = balance - tax;
-    const weeks = 1 + Math.floor(Math.random() * 5);
+    const weeks = 1 + Math.floor(Math.random() * 2); // clearing shortened: 1-2 weeks, stated in UI
     (state as any)[balField] = 0;
     const queue = (state as any)[queueField] || [];
     queue.push({
@@ -2766,7 +2841,7 @@ export class SocialsService {
 
   /**
    * CREATOR HQ — transfer from the YT mini-bank to the player wallet.
-   * 20% tax withheld up front; funds clear in 1-5 weeks with an inbox notice.
+   * 20% tax withheld up front; funds clear in 1-2 weeks with an inbox notice.
    */
   public static requestYouTubePayout(amount: number): { success: boolean; message: string } {
     const state = this.getState();
@@ -2781,7 +2856,7 @@ export class SocialsService {
     }
     const tax = Math.round(amt * YT_PAYOUT_TAX_PCT);
     const net = amt - tax;
-    const weeks = 1 + Math.floor(Math.random() * 5); // 1-5 weeks clearing
+    const weeks = 1 + Math.floor(Math.random() * 2); // clearing shortened: 1-2 weeks, stated in UI // 1-5 weeks clearing
     state.youtubeBalance = balance - amt;
     state.youtubePendingPayouts = state.youtubePendingPayouts || [];
     state.youtubePendingPayouts.push({
@@ -2863,7 +2938,7 @@ export class SocialsService {
 
   /**
    * GRAM HQ — transfer from the IG mini-bank. 20% tax withheld up front;
-   * clears in 1-5 weeks with an inbox notice.
+   * clears in 1-2 weeks with an inbox notice.
    */
   public static requestInstagramPayout(amount: number): { success: boolean; message: string } {
     const state = this.getState();
@@ -2879,7 +2954,7 @@ export class SocialsService {
     }
     const tax = Math.round(amt * IG_PAYOUT_TAX_PCT);
     const net = amt - tax;
-    const weeks = 1 + Math.floor(Math.random() * 5);
+    const weeks = 1 + Math.floor(Math.random() * 2); // clearing shortened: 1-2 weeks, stated in UI
     state.instagramBalance = balance - amt;
     state.instagramPendingPayouts = state.instagramPendingPayouts || [];
     state.instagramPendingPayouts.push({
@@ -2956,7 +3031,7 @@ export class SocialsService {
 
   /**
    * X HQ — transfer from the X mini-bank. Requires 5,000 REAL followers.
-   * 20% tax withheld up front; clears in 1-5 weeks with an inbox notice.
+   * 20% tax withheld up front; clears in 1-2 weeks with an inbox notice.
    */
   public static requestTwitterPayout(amount: number): { success: boolean; message: string } {
     const state = this.getState();
@@ -2972,7 +3047,7 @@ export class SocialsService {
     }
     const tax = Math.round(amt * TW_PAYOUT_TAX_PCT);
     const net = amt - tax;
-    const weeks = 1 + Math.floor(Math.random() * 5);
+    const weeks = 1 + Math.floor(Math.random() * 2); // clearing shortened: 1-2 weeks, stated in UI
     state.twitterBalance = balance - amt;
     state.twitterPendingPayouts = state.twitterPendingPayouts || [];
     state.twitterPendingPayouts.push({
@@ -3098,6 +3173,19 @@ export class SocialsService {
     count: number,
     player: Player
   ): PostComment[] {
+    // Persisted comments (Twitter Realistic v5): same comments every open,
+    // scaled by author size. Never regenerated, never forced 20-100.
+    const __state = this.getState();
+    const __xr = __state.twitterRealistic;
+    if (__xr?.comments[postId]) {
+      return __xr.comments[postId].map((c) => ({
+        id: c.id, postId: c.postId, authorName: c.authorName,
+        authorHandle: c.authorHandle, authorAvatar: '',
+        badge: c.badge, text: c.text, timestamp: `W${c.week}`, likes: c.likes,
+      }));
+    }
+    if (__state.postComments[postId]?.length) return __state.postComments[postId];
+
     const comments: PostComment[] = [];
     const textLower = postText.toLowerCase();
 
@@ -3423,152 +3511,133 @@ export class SocialsService {
    * When a player movie context is provided, streaming platforms & bloggers
    * post about the player's REAL releases (no fake simulation).
    */
+  /**
+   * NPC feed — EVENT-ONLY + PERSISTED (Twitter Realistic v5).
+   * Returns the stored realistic feed. No invented headlines, no fake
+   * streaming views, no regeneration on mount: if nothing happened,
+   * the feed is quiet. That is the point.
+   */
   public static generateNpcPostsBatch(
     platform: PlatformType,
     count: number,
     ctx?: { playerName?: string; releasedMovies?: any[]; fans?: number; fameXp?: number }
   ): SocialPost[] {
-    const posts: SocialPost[] = [];
-    const latestMovie = ctx?.releasedMovies && ctx.releasedMovies.length > 0 ? ctx.releasedMovies[0] : null;
-    const playerTag = ctx?.playerName || 'the breakout star';
+    void ctx;
+    if (platform !== 'Twitter') return [];
+    const state = this.getState();
+    const xr = state.twitterRealistic || (state.twitterRealistic = createXRealisticState());
+    return xr.feed.slice(0, count).map((post) => ({
+      id: post.id,
+      authorName: post.authorName,
+      authorHandle: post.authorHandle,
+      authorAvatar: post.authorAvatar,
+      badge: post.badge,
+      platform: 'Twitter' as const,
+      tab: 'NPC_FEED' as const,
+      text: post.quoteText ? `${post.text}\n\n↳ quoting: ${post.quoteText}` : post.text,
+      likes: post.likes,
+      comments: post.comments,
+      retweets: post.reposts,
+      shares: post.reposts,
+      views: post.views,
+      timestamp: `W${post.week}, ${post.year}`,
+      isPlayer: false,
+      isNpc: true,
+      sentiment: post.fanWarSide === 'RIVAL' ? 'Criticism' as const : 'Positive' as const,
+    }));
+  }
 
-    for (let i = 0; i < count; i++) {
-      const roll = Math.random();
-      // Streaming & blogger posts reference REAL player movies when available
-      const playerMovieActive = !!latestMovie && roll < 0.55;
-
-      if (playerMovieActive && latestMovie) {
-        const isStreaming = Math.random() < 0.5;
-        const views = Math.max(800000, Math.round((latestMovie.worldwideGross || 80000000) / 6));
-        const viewsText = views >= 1000000000 ? `${(views / 1000000000).toFixed(1)}B` : views >= 1000000 ? `${(views / 1000000).toFixed(1)}M` : `${(views / 1000).toFixed(0)}K`;
-        const title = latestMovie.movieTitle || latestMovie.title || '';
-        if (isStreaming) {
-          const streamAcc = STREAMING_ACCOUNTS[Math.floor(Math.random() * STREAMING_ACCOUNTS.length)];
-          posts.push({
-            id: `stream_post_real_${platform}_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-            authorName: streamAcc.name,
-            authorHandle: streamAcc.handle,
-            authorAvatar: streamAcc.avatar,
-            badge: streamAcc.badge || ('GOLD' as VerificationType),
-            platform,
-            tab: 'NPC_FEED',
-            text: `STREAMING SPOTLIGHT: '${title}' pulls ${viewsText} views across global accounts this month! 🎬🍿 #${title.replace(/[^a-zA-Z0-9]/g, '')}`,
-            likes: Math.floor(Math.random() * 85000) + 5000,
-            comments: Math.floor(Math.random() * 4500) + 200,
-            retweets: Math.floor(Math.random() * 12000) + 800,
-            shares: Math.floor(Math.random() * 3000) + 150,
-            views: Math.floor(1000000 + Math.random() * 400000000),
-            timestamp: `${Math.floor(Math.random() * 12) + 1}h ago`,
-            isPlayer: false,
-            isNpc: true,
-            sentiment: 'Viral',
-          });
-        } else {
-          const blogger = MEDIA_AND_NPC_ACCOUNTS[Math.floor(Math.random() * MEDIA_AND_NPC_ACCOUNTS.length)];
-          const critic = latestMovie.criticRating || latestMovie.criticScore || 70;
-          const templates = [
-            `BLOGGER REVIEW: '${title}' — critics at ${critic}% and audiences can't stop talking. Is this the year of ${playerTag}? 🎬`,
-            `BOX OFFICE BUZZ: '${title}' keeps climbing the charts. ${playerTag} just proved the doubters wrong.`,
-            `HOT TAKE: '${title}' might be the most underrated release of the year. Watch it before the hype catches up. 🍿`,
-            `THE REEL REPORT: '${title}' is a certified crowd-pleaser — ${critic}% on the critic meter. ${playerTag} is on a heater. 🔥`,
-          ];
-          const text = templates[i % templates.length];
-          posts.push({
-            id: `blogger_post_real_${platform}_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-            authorName: blogger.name,
-            authorHandle: blogger.handle,
-            authorAvatar: blogger.avatar,
-            badge: (blogger as any).badge || (Math.random() < 0.5 ? ('BLUE' as VerificationType) : ('NONE' as VerificationType)),
-            platform,
-            tab: 'NPC_FEED',
-            text,
-            likes: Math.floor(Math.random() * 22000) + 400,
-            comments: Math.floor(Math.random() * 1400) + 30,
-            retweets: Math.floor(Math.random() * 3500) + 80,
-            shares: Math.floor(Math.random() * 900) + 20,
-            views: Math.floor(500000 + Math.random() * 400000000),
-            timestamp: `${Math.floor(Math.random() * 22) + 1}h ago`,
-            isPlayer: false,
-            isNpc: true,
-            sentiment: 'Positive',
-          });
-        }
-        continue;
-      }
-
-      if (roll < 0.25) {
-        const govIndex = Math.floor(Math.random() * GOVERNMENT_POST_TEMPLATES.length);
-        const govItem = GOVERNMENT_POST_TEMPLATES[govIndex];
-
-        posts.push({
-          id: `gov_post_${platform}_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-          authorName: govItem.account.name,
-          authorHandle: govItem.account.handle,
-          authorAvatar: govItem.account.avatar,
-          badge: 'GRAY' as VerificationType,
-          platform,
-          tab: 'NPC_FEED',
-          text: govItem.text,
-          likes: Math.floor(Math.random() * 15000) + 1200,
-          comments: Math.floor(Math.random() * 850) + 50,
-          retweets: Math.floor(Math.random() * 2500) + 150,
-          shares: Math.floor(Math.random() * 600) + 30,
-          views: Math.floor(200000 + Math.random() * 300000000),
-          timestamp: `${Math.floor(Math.random() * 18) + 1}h ago`,
-          isPlayer: false,
-          isNpc: true,
-          sentiment: 'Positive',
-        });
-      } else if (roll < 0.45) {
-        const streamAcc = STREAMING_ACCOUNTS[Math.floor(Math.random() * STREAMING_ACCOUNTS.length)];
-        const viewStr = STREAMING_VIEW_COUNTS[Math.floor(Math.random() * STREAMING_VIEW_COUNTS.length)];
-        const shows = ['Cyberpunk 2099', 'Shadow City', 'Stranger Things', 'House of the Dragon', 'The Last of Us'];
-        const show = shows[Math.floor(Math.random() * shows.length)];
-
-        posts.push({
-          id: `stream_post_${platform}_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-          authorName: streamAcc.name,
-          authorHandle: streamAcc.handle,
-          authorAvatar: streamAcc.avatar,
-          platform,
-          tab: 'NPC_FEED',
-          text: `STREAMING SPOTLIGHT: '${show}' reaches ${viewStr} across global accounts this month! Is Season 3 coming soon? 🎬🍿`,
-          likes: Math.floor(Math.random() * 85000) + 5000,
-          comments: Math.floor(Math.random() * 4500) + 200,
-          retweets: Math.floor(Math.random() * 12000) + 800,
-          shares: Math.floor(Math.random() * 3000) + 150,
-          timestamp: `${Math.floor(Math.random() * 12) + 1}h ago`,
-          isPlayer: false,
-          isNpc: true,
-          sentiment: 'Viral',
-        });
-      } else {
-        const source = MEDIA_AND_NPC_ACCOUNTS[Math.floor(Math.random() * MEDIA_AND_NPC_ACCOUNTS.length)];
-        const headline = GENERAL_NPC_HEADLINES[Math.floor(Math.random() * GENERAL_NPC_HEADLINES.length)];
-
-        posts.push({
-          id: `npc_post_${platform}_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-          authorName: source.name,
-          authorHandle: source.handle,
-          authorAvatar: source.avatar,
-          badge: (source as any).badge || (Math.random() < 0.45 ? ('BLUE' as VerificationType) : ('NONE' as VerificationType)),
-          platform,
-          tab: 'NPC_FEED',
-          text: headline,
-          likes: Math.floor(Math.random() * 22000) + 400,
-          comments: Math.floor(Math.random() * 1400) + 30,
-          retweets: Math.floor(Math.random() * 3500) + 80,
-          shares: Math.floor(Math.random() * 900) + 20,
-          views: Math.floor(100000 + Math.random() * 400000000),
-          timestamp: `${Math.floor(Math.random() * 22) + 1}h ago`,
-          isPlayer: false,
-          isNpc: true,
-          sentiment: 'Positive',
-        });
-      }
-    }
-
-    return posts;
+  // ---- TWITTER REALISTIC public API (UI) ----
+  public static getXRealistic(): XRealisticState {
+    const state = this.getState();
+    if (!state.twitterRealistic) { state.twitterRealistic = createXRealisticState(); this.saveState(state); }
+    return state.twitterRealistic;
+  }
+  public static xDeletePlayerPost(text: string): string {
+    const state = this.getState();
+    const xr = this.getXRealistic();
+    deletePlayerPost(xr, text, state.lastProcessedWeek || 1);
+    this.saveState(state);
+    return 'Deleted. (Somebody probably screenshot it.)';
+  }
+  public static xFollowBackStan(): string {
+    const state = this.getState();
+    const msg = followBackStan(this.getXRealistic());
+    this.saveState(state);
+    return msg;
+  }
+  public static xSetReplyLimit(mode: 'OPEN' | 'FOLLOWERS' | 'VERIFIED'): string {
+    const state = this.getState();
+    const msg = setReplyLimit(this.getXRealistic(), mode);
+    this.saveState(state);
+    return msg;
+  }
+  public static xHostSpaces(player: Player, quality = 65): string {
+    const state = this.getState();
+    const xr = this.getXRealistic();
+    const res = hostSpaces(xr, {
+      playerName: `${player.firstName} ${player.lastName}`,
+      handle: SocialsService.getHandle('twitter', player),
+      xFollowers: state.followers.Twitter || 0, homepageFans: player.fans || 0,
+      fameXp: player.fameXp || 0, premium: PremiumService.getActive(state),
+      week: player.dateWeek || 1, year: player.dateYear || 2026,
+    }, quality, seededRng(xr.seed + (player.dateWeek || 1) * 17));
+    state.followers.Twitter = Math.max(0, (state.followers.Twitter || 0) + res.followerDelta);
+    this.saveState(state);
+    return `Spaces: ${res.listeners.toLocaleString()} listeners, ${res.outcome.toLowerCase()} outcome. ${res.questions.join(' ')}`;
+  }
+  public static xLeaderboard(player: Player) {
+    const state = this.getState();
+    return leaderboard(this.getXRealistic(), `${player.firstName} ${player.lastName}`, state.followers.Twitter || 0);
+  }
+  /** Writer draft approval: 3 drafts (safe/funny/spicy) for the hired X writer. */
+  public static xWriterDrafts(player: Player, movieTitle?: string, gross?: number) {
+    const state = this.getState();
+    const xr = this.getXRealistic();
+    const hired = state.writers.find((w) => w.hired && (w.platform || 'twitter') === 'twitter');
+    if (!hired) return { writer: null, drafts: [] as ReturnType<typeof generateWriterDrafts> };
+    const pool = SOCIAL_WRITER_POOL.find((w) => w.id === hired.id);
+    const wr = ensureWriter(xr, hired.id, pool?.specialty || 'Film Reviewer', pool?.tier ?? 1);
+    const drafts = generateWriterDrafts(wr, {
+      playerName: `${player.firstName} ${player.lastName}`,
+      handle: SocialsService.getHandle('twitter', player),
+      xFollowers: state.followers.Twitter || 0, homepageFans: player.fans || 0,
+      fameXp: player.fameXp || 0, premium: PremiumService.getActive(state),
+      week: player.dateWeek || 1, year: player.dateYear || 2026,
+      movieTitle, gross, trend: state.trendingTopics?.[0],
+    }, seededRng(xr.seed + (player.dateWeek || 1) * 31));
+    this.saveState(state);
+    return { writer: wr, drafts };
+  }
+  public static xPublishWriterDraft(player: Player, draftId: string): string {
+    const state = this.getState();
+    const xr = this.getXRealistic();
+    const hired = state.writers.find((w) => w.hired && (w.platform || 'twitter') === 'twitter');
+    if (!hired) return 'No X writer hired.';
+    const pool = SOCIAL_WRITER_POOL.find((w) => w.id === hired.id);
+    const wr = ensureWriter(xr, hired.id, pool?.specialty || 'Film Reviewer', pool?.tier ?? 1);
+    const draft = wr.drafts.find((d) => d.id === draftId);
+    if (!draft) return 'Draft expired — generate fresh drafts.';
+    const res = publishWriterDraft(xr, wr, draft, {
+      playerName: `${player.firstName} ${player.lastName}`,
+      handle: SocialsService.getHandle('twitter', player),
+      xFollowers: state.followers.Twitter || 0, homepageFans: player.fans || 0,
+      fameXp: player.fameXp || 0, premium: PremiumService.getActive(state),
+      week: player.dateWeek || 1, year: player.dateYear || 2026,
+    }, seededRng(xr.seed + (player.dateWeek || 1) * 37));
+    state.playerPosts.Twitter = [{
+      id: `tw_writer_${Date.now()}`, authorName: `${player.firstName} ${player.lastName}`,
+      authorHandle: SocialsService.getHandle('twitter', player), authorAvatar: player.avatarUrl,
+      platform: 'Twitter', tab: 'PLAYER_FEED', text: draft.text,
+      likes: res.likes, comments: res.comments, retweets: res.reposts, shares: res.reposts,
+      views: res.views, timestamp: 'Just now', isPlayer: true, isNpc: false,
+      sentiment: res.outcome === 'RATIO' ? 'Criticism' : 'Positive',
+      generatedByWriter: true, writerTier: pool?.tier ?? 1,
+    }, ...(state.playerPosts.Twitter || [])];
+    state.followers.Twitter = Math.max(0, (state.followers.Twitter || 0) + res.followersGained);
+    SocialsService.notePlayerPost('twitter');
+    this.saveState(state);
+    return `${res.outcome}: ${res.views.toLocaleString()} views, ${res.likes.toLocaleString()} likes. ${res.note}`;
   }
 
   /**

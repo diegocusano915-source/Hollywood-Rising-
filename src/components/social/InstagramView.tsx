@@ -298,13 +298,13 @@ export const InstagramView: React.FC<{ onBack: () => void }> = () => {
           <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5 space-y-2">
             <div className="flex justify-between items-center">
               <b className="text-[10px] text-gray-200">This Month (all platforms)</b>
-              <span className="text-[8px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-full">CAP $25,000</span>
+              <span className="text-[8px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-full">NO CAP · NO FLOOR</span>
             </div>
             <div className="flex justify-between text-[9px]"><span className="text-gray-400">Accrued so far</span><b className="font-mono text-gray-100">${(state.socialMonthlyEarnings?.accrued || 0).toLocaleString()}</b></div>
             <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
               <i className="block h-full bg-emerald-500" style={{ width: `${Math.min(100, ((state.socialMonthlyEarnings?.accrued || 0) / 25000) * 100)}%` }} />
             </div>
-            <p className="text-[8px] text-gray-500 leading-relaxed">PAYOUTS ARE AUTOMATIC — the bank pays out on the last week of every month (no withdrawals before then). Active creators earn between the $5,000 floor and the $25,000 cap depending on reach. Instagram payouts are <b className="text-emerald-300">TAX-FREE</b> — only YouTube is taxed.</p>
+            <p className="text-[8px] text-gray-500 leading-relaxed">Honest math: revenue = real reach x RPM. No invented floor, no cap. Month-end payout (or manual transfer $20+) with <b className="text-amber-300">20% creator tax withheld</b>, clears in 1-2 weeks as a bank transaction line. Premium required to earn.</p>
           </div>
 
           {/* premium gate — the revenue requirement */}
@@ -326,7 +326,7 @@ export const InstagramView: React.FC<{ onBack: () => void }> = () => {
               {pendingPayouts.map((p) => (
                 <div key={p.id}>
                   <div className="flex justify-between text-[8.5px] font-mono mb-1">
-                    <span className="text-gray-300">${p.net.toLocaleString()} clearing (no tax)</span>
+                    <span className="text-gray-300">${p.net.toLocaleString()} clearing (after 20% tax)</span>
                     <span className="text-amber-300">{p.weeksRemaining} wk{p.weeksRemaining > 1 ? 's' : ''} left</span>
                   </div>
                   <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
