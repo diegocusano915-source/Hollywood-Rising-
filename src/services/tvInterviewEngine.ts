@@ -12,7 +12,7 @@
  * (~60% lower than the old engine) and radio fees use listenerBase.
  */
 
-import { TvQuestion, TvStationType, TvInterviewResult, TvAnswerChoice } from '../types/world';
+import { TvQuestion, TvStationType, TvInterviewResult, TvAnswerChoice, AnchorKind } from '../types/world';
 import { Player } from '../types/game';
 import { FAME_XP_MULTIPLIER } from './fameService';
 import { INITIAL_TV_STATIONS, INITIAL_RADIO_STATIONS } from '../database/worldDatabase';
@@ -26,6 +26,14 @@ export interface TvInterviewContext {
   fans: number;
   isUnionMember: boolean;
   relationships?: any[];
+  // Roadmap 5 real-state hooks (all optional; absent = topic never asked)
+  rivalName?: string; rivalHeat?: string;
+  partnerName?: string; partnerStage?: string;
+  scandalTitle?: string;
+  bookedTitle?: string; coStarName?: string;
+  socialFollowers?: number;
+  dramaTitle?: string;
+  childrenCount?: number;
 }
 
 const fmtM = (n: number) => (n >= 1000000000 ? `$${(n / 1000000).toFixed(0)}M` : `$${(n / 1000000).toFixed(0)}M`);
@@ -320,6 +328,7 @@ export function computeInterviewResult(
   const fameTotalRaw = Math.max(1, Math.floor((8 + fame * 0.004) * FAME_XP_MULTIPLIER));
 
   let fans = 0, rep = 0, fameTotal = 0, scandal = false, cashFinal = cash;
+  let press = 0, industry = 0, partner = 0, bestViral = 0, bestQuote = '', walkedOut = false;
   const reactions: string[] = [];
 
   chosen.forEach((c, i) => {
@@ -328,6 +337,10 @@ export function computeInterviewResult(
     rep += c.repChange || 0;
     reactions.push(`${questions[i] ? 'Q' + (i + 1) : ''} ${c.crowdReaction} (+${f.toLocaleString()} fans)`);
     if (Math.random() < (c.scandalRisk || 0)) scandal = true;
+    press += c.pressChange || 0; industry += c.industryChange || 0; partner += c.partnerChange || 0;
+    if ((c.viralScore || 0) > bestViral) { bestViral = c.viralScore || 0; bestQuote = c.text; }
+    if (c.tone === 'walkout') walkedOut = true;
+    if (c.followUp) reactions.push(`↪ ${station?.host || 'Host'} follow-up: "${c.followUp}"`);
   });
 
   const qMult = questions.length / 5;
@@ -335,9 +348,20 @@ export function computeInterviewResult(
   cashFinal = Math.floor(cash * qMult);
   fameTotal = Math.max(1, Math.floor(fameTotalRaw * qMult));
 
+  const anchor = getAnchor(station, medium);
+  cashFinal = Math.floor(cashFinal * anchor.feeMult);
+  if (walkedOut) cashFinal = Math.floor(cashFinal * 0.4); // walkout = fee docked
+  const viralViews = bestViral >= 70
+    ? Math.floor(audienceBase * (bestViral / 100) * anchor.viralMult * (0.6 + Math.random() * 0.9))
+    : 0;
+  if (viralViews > 0) fans += Math.floor(viralViews * 0.004);
+  const last = chosen[chosen.length - 1];
+  const memory = recordAnchorMemory(anchor.name, last?.tone || 'honest',
+    questions[chosen.length - 1]?.topicKey || 'general', bestQuote || last?.text || '',
+    Math.max(-20, Math.min(20, rep * 2 + (walkedOut ? -25 : 5))), walkedOut);
   return {
     stationName: station?.name || (medium === 'RADIO' ? 'Radio Station' : 'TV Station'),
-    host: station?.host || 'The Host',
+    host: anchor.name,
     questionsAsked: chosen.length,
     cashEarned: cashFinal,
     fansGained: fans,
@@ -345,6 +369,16 @@ export function computeInterviewResult(
     reputationChange: rep,
     scandalTriggered: scandal,
     reactions,
+    anchorKind: anchor.kind,
+    anchorName: anchor.name,
+    headline: walkedOut
+      ? `${p?.firstName || 'Star'} walks out on ${anchor.name} live`
+      : viralViews > 0 ? `"${bestQuote.slice(0, 60)}" — the ${anchor.name} moment everyone is clipping`
+      : `${anchor.name} gets a straight answer, for once`,
+    viralClip: viralViews > 0 ? { title: bestQuote.slice(0, 80), views: viralViews, platform: medium === 'RADIO' ? 'TikTok' : 'X / TikTok' } : null,
+    pressChange: press, industryChange: industry, partnerChange: partner,
+    walkedOut,
+    memoryNote: `${anchor.name} will remember this (visit #${memory.visits}, rapport ${memory.rapport >= 0 ? '+' : ''}${memory.rapport}).`,
   };
 }
 
@@ -388,6 +422,7 @@ function upsertOffer(offers: TvOfferEntry[], stationId: string, offer: any) {
 export function scheduleTvInterview(player: any): EngineMsg[] {
   const msgs: EngineMsg[] = [];
   if (!player?.representation?.manager?.signed) return msgs;
+  if (!interviewInviteEarned(player, (player?.moviesCompleted || 0) > 0)) return msgs;
   const offers = loadTvOffers();
   const active = offers.filter((o) => o.offer && o.offer.status !== 'DONE').map((o) => o.stationId);
   const station = pickEligibleTvStation(player, active);
@@ -458,7 +493,7 @@ export function processTvOffersWeekly(player: any, newWeek: number, newYear: num
 
   // Station invitations: real news (a completed movie) invites a random
   // station — including ones above the player's fame (held warm).
-  const hasNews = (player?.moviesCompleted || 0) > 0 && (player?.dateWeek || 0) % 4 === 0;
+  const hasNews = interviewInviteEarned(player, (player?.moviesCompleted || 0) > 0) && (player?.dateWeek || 0) % 4 === 0;
   if (hasNews) {
     const activeCount = offers.filter((o) => o.offer.status === 'PENDING' || o.offer.status === 'READY').length;
     if (activeCount < 2 && offers.length < 6) {
@@ -544,6 +579,7 @@ function pickEligibleRadioStation(player: any, excludeIds: string[]): any | null
 export function scheduleRadioInterview(player: any): EngineMsg[] {
   const msgs: EngineMsg[] = [];
   if (!player?.representation?.agent?.signed) return msgs;
+  if (!interviewInviteEarned(player, (player?.moviesCompleted || 0) > 0)) return msgs;
   const offers = loadRadioOffers();
   const active = offers.filter((o) => o.offer && o.offer.status !== 'DONE').map((o) => o.stationId);
   const station = pickEligibleRadioStation(player, active);
@@ -615,7 +651,7 @@ export function processRadioOffersWeekly(player: any, newWeek: number, newYear: 
   });
 
   // Producer invitations with real news — may land on locked stations (held warm)
-  const hasNews = (player?.moviesCompleted || 0) > 0 && (player?.dateWeek || 0) % 5 === 0;
+  const hasNews = interviewInviteEarned(player, (player?.moviesCompleted || 0) > 0) && (player?.dateWeek || 0) % 5 === 0;
   if (hasNews) {
     const activeCount = offers.filter((o) => o.offer.status === 'PENDING' || o.offer.status === 'READY').length;
     if (activeCount < 2 && offers.length < 6) {
@@ -668,4 +704,314 @@ export function completeRadioOffer(stationId: string) {
   const offers = loadRadioOffers();
   const entry = offers.find((o) => o.stationId === stationId);
   if (entry && entry.offer) { entry.offer.status = 'DONE'; saveRadioOffers(offers); }
+}
+
+// ============================================================
+// ROADMAP 5 — ANCHORS WITH PERSONALITIES, MEMORY, TRAPS, VIRAL CLIPS
+// Every question is earned by a real save fact (film gross, rival, partner,
+// scandal, award, booking). No cause = topic is never asked. Anchors differ:
+// late-night hunts clips, news presses, podcast goes deep, morning stays
+// warm, red-carpet fishes for rumors, radio DJs take callers. Anchors
+// remember your last answer style and throw it back at you next time.
+// ============================================================
+
+export interface AnchorProfile {
+  kind: AnchorKind;
+  label: string;
+  styleLine: string;
+  toughness: number; // 0-100 how hard they press
+  warmth: number;
+  humor: number;
+  trapChance: number; // 0-1 ambush probability when a trap topic exists
+  viralMult: number;
+  feeMult: number;
+}
+
+export const ANCHOR_PROFILES: Record<AnchorKind, AnchorProfile> = {
+  'late-night': { kind: 'late-night', label: 'Late-Night Host', styleLine: 'Jokes first, trap second — every answer is a potential clip.', toughness: 55, warmth: 60, humor: 95, trapChance: 0.55, viralMult: 1.6, feeMult: 1.1 },
+  news: { kind: 'news', label: 'News Anchor', styleLine: 'No small talk. Dates, numbers, and the quote you wish you could take back.', toughness: 92, warmth: 25, humor: 15, trapChance: 0.8, viralMult: 1.2, feeMult: 1.0 },
+  podcast: { kind: 'podcast', label: 'Podcast Host', styleLine: 'Two hours, no edits. Confessions happen here.', toughness: 65, warmth: 80, humor: 50, trapChance: 0.45, viralMult: 1.35, feeMult: 0.8 },
+  morning: { kind: 'morning', label: 'Morning Show Host', styleLine: 'Family-friendly and warm — until the relationship question.', toughness: 35, warmth: 95, humor: 65, trapChance: 0.3, viralMult: 0.9, feeMult: 0.95 },
+  'red-carpet': { kind: 'red-carpet', label: 'Red-Carpet Reporter', styleLine: 'Ninety seconds, three rumor questions, one viral soundbite.', toughness: 60, warmth: 55, humor: 70, trapChance: 0.7, viralMult: 1.5, feeMult: 0.7 },
+  radio: { kind: 'radio', label: 'Radio DJ', styleLine: 'Callers, freestyle energy, and questions nobody vetted.', toughness: 50, warmth: 70, humor: 85, trapChance: 0.5, viralMult: 1.25, feeMult: 0.9 },
+};
+
+export function anchorKindForStation(station: any, medium: 'TV' | 'RADIO' = 'TV'): AnchorKind {
+  if (station?.anchorKind) return station.anchorKind;
+  const t = station?.stationType || '';
+  if (t === 'Late Night') return 'late-night';
+  if (t === 'News' || t === 'International') return 'news';
+  if (t === 'Podcast' || t === 'Talk') return 'podcast';
+  if (t === 'Morning') return 'morning';
+  if (t === 'Entertainment' || t === 'Red Carpet') return 'red-carpet';
+  return medium === 'RADIO' ? 'radio' : 'late-night';
+}
+
+export function getAnchor(station: any, medium: 'TV' | 'RADIO' = 'TV'): AnchorProfile & { name: string } {
+  const kind = anchorKindForStation(station, medium);
+  return { ...ANCHOR_PROFILES[kind], name: station?.host || 'The Host' };
+}
+
+// ---- Anchor memory: persisted per host, survives sessions ----
+export interface AnchorMemory {
+  host: string;
+  visits: number;
+  lastTone?: string;
+  lastTopic?: string;
+  lastQuote?: string;
+  rapport: number; // -100..100
+  walkedOut?: boolean;
+}
+const MEMORY_KEY = 'HR_ANCHOR_MEMORY';
+export function loadAnchorMemory(): Record<string, AnchorMemory> {
+  try { return JSON.parse(localStorage.getItem(MEMORY_KEY) || '{}'); } catch { return {}; }
+}
+export function recordAnchorMemory(host: string, tone: string, topic: string, quote: string, rapportDelta: number, walkedOut = false): AnchorMemory {
+  const all = loadAnchorMemory();
+  const prev = all[host] || { host, visits: 0, rapport: 0 };
+  const next: AnchorMemory = {
+    host, visits: prev.visits + 1, lastTone: tone, lastTopic: topic,
+    lastQuote: quote.slice(0, 120),
+    rapport: Math.max(-100, Math.min(100, prev.rapport + rapportDelta)),
+    walkedOut: walkedOut || prev.walkedOut,
+  };
+  all[host] = next;
+  try { localStorage.setItem(MEMORY_KEY, JSON.stringify(all)); } catch {}
+  return next;
+}
+
+// Deterministic seeded rng so a given week/station is stable, not re-rollable
+function seeded(seedStr: string) {
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) { h ^= seedStr.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
+}
+
+type A = TvAnswerChoice;
+const ans = (text: string, style: string, tone: A['tone'], rep: number, fans: number, risk: number, reaction: string, extra: Partial<A> = {}): A =>
+  ({ text, style, tone, repChange: rep, fansMult: fans, scandalRisk: risk, crowdReaction: reaction, viralScore: Math.round(fans * 28 + risk * 120), ...extra });
+
+/**
+ * Build an interview for a specific anchor. Topics exist ONLY when the save
+ * earned them. `excludeIds` (persisted asked history) prevents repeats until
+ * the pool is genuinely exhausted. Follow-ups are embedded on answers and
+ * sprung by the modal; traps carry deflect/walkout choices.
+ */
+export function buildInterviewQuestions(
+  ctx: TvInterviewContext, station: any, medium: 'TV' | 'RADIO', excludeIds: string[] = [],
+): TvQuestion[] {
+  const anchor = getAnchor(station, medium);
+  const p: any = ctx.player;
+  const rng = seeded(`${station?.id || station?.name}-${p?.dateYear}-${p?.dateWeek}-${excludeIds.length}`);
+  const memory = loadAnchorMemory()[anchor.name];
+  const qs: TvQuestion[] = [];
+  const movie = ctx.latestMovie;
+  const title = movie?.movieTitle || '';
+  const gross = ctx.totalGross || 0;
+  const opener: Record<AnchorKind, string> = {
+    'late-night': 'Okay, real talk —', news: 'Let me be direct.', podcast: 'I want to go back to something.',
+    morning: 'We have to ask, with love —', 'red-carpet': 'Quick one before you head inside —', radio: 'Caller wants to know —',
+  };
+  const open = opener[anchor.kind];
+
+  // Memory throwback: anchor remembers your last visit
+  if (memory && memory.visits > 0 && memory.lastQuote) {
+    qs.push({
+      id: `mem_${anchor.kind}_${memory.visits}`, context: 'career', anchorKind: anchor.kind, topicKey: 'memory', isFollowUp: true,
+      cause: `Last visit you told ${anchor.name}: "${memory.lastQuote}"`,
+      question: memory.walkedOut
+        ? `${open} last time you walked out on me. Are we good today, or should security stand closer?`
+        : `${open} last time you sat here you said: "${memory.lastQuote}" Do you still stand by that?`,
+      answers: [
+        ans('Every word. I do not say things I have to walk back.', 'POLISHED', 'honest', 3, 1.3, 0, `${anchor.name} nods — consistency noted.`, { industryChange: 2, pressChange: 2, memoryTag: 'stood-by-quote' }),
+        ans('I have grown since then. Ask me again in a year, I will probably change again.', 'HUMBLE', 'confess', 2, 1.4, 0.03, 'Honest. The audience respects it.', { pressChange: 1, memoryTag: 'evolved' }),
+        ans('You keep receipts? Remind me never to text you.', 'WITTY', 'joke', 1, 1.7, 0.05, 'Big laugh — clip incoming.', { viralScore: 78, memoryTag: 'joked-receipts' }),
+      ],
+    });
+  }
+
+  if (title && gross > 0) {
+    const flop = movie?.budget && gross < movie.budget;
+    qs.push({
+      id: `film_${anchor.kind}_${title}`, context: 'boxoffice', anchorKind: anchor.kind, topicKey: 'film-gross',
+      cause: `"${title}" grossed ${fmtM(gross)}`,
+      question: flop
+        ? `${open} "${title}" cost real money and the gross came in at ${fmtM(gross)}. Who takes the blame — you, the studio, or the audience that stayed home?`
+        : `${open} "${title}" is at ${fmtM(gross)}. Be honest — did you see numbers like that coming?`,
+      answers: flop ? [
+        ans('Me first. I signed on, I promoted it, I own my share.', 'HUMBLE', 'honest', 4, 1.2, 0, 'Accountability plays well everywhere.', { industryChange: 3, pressChange: 2, memoryTag: 'owned-flop', followUp: 'And would you work with that studio again?' }),
+        ans('The marketing sold a different movie than we made. That is not on the audience.', 'BOLD', 'clapback', -2, 1.8, 0.15, 'Studio execs just felt that.', { industryChange: -3, pressChange: 2, viralScore: 82, memoryTag: 'blamed-marketing', followUp: 'Name the executive who approved that campaign.' }),
+        ans('Box office is one weekend. The film will find its people.', 'DEFLECT', 'deflect', 1, 1.2, 0, 'Smooth, if not entirely convincing.', { memoryTag: 'deflected-flop' }),
+      ] : [
+        ans('Nobody sees that coming. I just hoped people would show up.', 'HUMBLE', 'honest', 3, 1.3, 0, 'Grounded. Fans love it.', { pressChange: 2, memoryTag: 'humble-hit' }),
+        ans('I saw it coming the day I read the script. Told my agent to clear my schedule for sequels.', 'BOLD', 'clapback', -1, 1.8, 0.08, 'Confidence or arrogance? The clip decides.', { viralScore: 80, memoryTag: 'called-hit', followUp: 'So the sequel is already a yes from you?' }),
+        ans('Ask me after the residuals clear.', 'WITTY', 'joke', 1, 1.6, 0, 'The desk loses it.', { viralScore: 72, memoryTag: 'residuals-joke' }),
+      ],
+    });
+    if (movie?.criticRating != null) {
+      qs.push({
+        id: `critic_${anchor.kind}_${title}`, context: 'movie', anchorKind: anchor.kind, topicKey: 'critics',
+        cause: `Critics scored "${title}" ${movie.criticRating}%`,
+        question: `${open} critics landed at ${movie.criticRating}% on "${title}", audiences at ${movie.audienceRating ?? '—'}%. Whose number do you actually care about?`,
+        answers: [
+          ans('Audiences. They buy the tickets and live with the film.', 'POLISHED', 'honest', 2, 1.4, 0, 'Populist and safe.', { pressChange: -1, memoryTag: 'audience-first' }),
+          ans('Critics, when they are right. Audiences, when they are not.', 'WITTY', 'joke', 1, 1.6, 0.04, 'Diplomatic chaos. Great clip.', { viralScore: 76, memoryTag: 'both-numbers' }),
+          ans('Neither. I care whether the next script is better than the last one.', 'HUMBLE', 'confess', 3, 1.2, 0, 'Craft answer. Industry nods.', { industryChange: 3, memoryTag: 'craft-first' }),
+        ],
+      });
+    }
+  }
+
+  if (ctx.rivalName) {
+    qs.push({
+      id: `rival_${anchor.kind}_${ctx.rivalName}`, context: 'career', anchorKind: anchor.kind, topicKey: 'rival', isTrap: true,
+      cause: `Your rivalry with ${ctx.rivalName} is public (${ctx.rivalHeat || 'heating up'})`,
+      question: `${open} ${ctx.rivalName} said in an interview last week that your last role was, quote, "safe." Your response — and do not give me the PR version.`,
+      answers: [
+        ans(`${ctx.rivalName} is talented. If my work keeps them up at night, that is their problem to solve.`, 'POLISHED', 'honest', 3, 1.4, 0.02, 'Classy. Press loves it.', { pressChange: 3, industryChange: 2, memoryTag: 'classy-rival', followUp: 'Would you ever share a screen with them?' }),
+        ans('Safe? I will send them my stunt reel and a helmet.', 'BOLD', 'clapback', -1, 2.0, 0.18, 'THE CLIP. Fan wars ignite instantly.', { viralScore: 95, pressChange: 1, memoryTag: 'clapped-rival', followUp: 'Is that a challenge? Say it to the camera.' }),
+        ans('I do not do other people\'s press tours. Next question.', 'DEFLECT', 'deflect', 1, 1.2, 0, `${anchor.name} smiles — you dodged, barely.`, { memoryTag: 'dodged-rival' }),
+        ans('We are done here. (stand up)', 'BOLD', 'walkout', -4, 1.6, 0.3, 'You walk. Cameras follow. Chaos.', { viralScore: 100, pressChange: -4, industryChange: -3, memoryTag: 'walked-out' }),
+      ],
+    });
+  }
+
+  if (ctx.partnerName) {
+    qs.push({
+      id: `partner_${anchor.kind}_${ctx.partnerName}`, context: 'personal', anchorKind: anchor.kind, topicKey: 'partner',
+      isTrap: anchor.kind === 'red-carpet' || anchor.kind === 'radio',
+      cause: `You and ${ctx.partnerName} are ${ctx.partnerStage || 'together'}`,
+      question: anchor.kind === 'morning'
+        ? `${open} how is ${ctx.partnerName}? The fans are invested in you two.`
+        : `${open} you and ${ctx.partnerName} — wedding bells, trouble, or none of our business? Pick one, because "no comment" is also an answer.`,
+      answers: [
+        ans(`${ctx.partnerName} is my favorite person. The rest we keep for us.`, 'HUMBLE', 'honest', 3, 1.4, 0, 'Sweet and boundaried.', { partnerChange: 3, pressChange: 1, memoryTag: 'protected-partner' }),
+        ans('None of your business — but tell the fans we said thank you.', 'WITTY', 'deflect', 2, 1.5, 0.03, 'Fans melt anyway.', { partnerChange: 2, viralScore: 70, memoryTag: 'private-love' }),
+        ans('Ask me after the next premiere. Big night, big questions.', 'PLAYFUL', 'joke', 0, 1.8, 0.1, 'Speculation explodes.', { partnerChange: -2, viralScore: 85, memoryTag: 'teased-wedding', followUp: 'Is that a hint? That sounded like a hint.' }),
+      ],
+    });
+  }
+
+  if (ctx.hasScandal) {
+    qs.push({
+      id: `scandal_${anchor.kind}_${ctx.scandalTitle || 'active'}`, context: 'scandal', anchorKind: anchor.kind, topicKey: 'scandal', isTrap: true,
+      cause: ctx.scandalTitle ? `Active scandal: ${ctx.scandalTitle}` : 'An active scandal is unresolved',
+      question: `${open} ${ctx.scandalTitle ? `"${ctx.scandalTitle}"` : 'the story following you right now'} — I am going to ask once, plainly: what happened, and what do you say to the people hurt by it?`,
+      answers: [
+        ans('I got it wrong, people were hurt, and I am sorry. I am doing the work to be better than that headline.', 'HUMBLE', 'confess', 5, 1.3, 0, 'The room exhales. Real accountability.', { pressChange: 4, industryChange: 2, memoryTag: 'apologized', followUp: 'What does "the work" actually look like?' }),
+        ans('Half that story is invented and the other half is out of context. My lawyers are handling the rest.', 'DEFLECT', 'deflect', -1, 1.4, 0.12, `${anchor.name} does not look satisfied.`, { pressChange: -2, memoryTag: 'denied-scandal', followUp: 'Which half is invented? Specifically.' }),
+        ans('I am not litigating my life on television. (stand up)', 'BOLD', 'walkout', -5, 1.7, 0.35, 'Walkout. The clip runs all week.', { viralScore: 100, pressChange: -5, memoryTag: 'walked-out' }),
+      ],
+    });
+  }
+
+  if (ctx.awardsWon > 0) {
+    qs.push({
+      id: `award_${anchor.kind}_${ctx.awardsWon}`, context: 'award', anchorKind: anchor.kind, topicKey: 'awards',
+      cause: `${ctx.awardsWon} major award${ctx.awardsWon > 1 ? 's' : ''} won`,
+      question: `${open} ${ctx.awardsWon} award${ctx.awardsWon > 1 ? 's' : ''} in. Does the hunger change, or does the target on your back just get bigger?`,
+      answers: [
+        ans('Both. Every room now expects the speech version of me.', 'HUMBLE', 'confess', 3, 1.3, 0, 'Honest and relatable.', { industryChange: 2, memoryTag: 'award-hunger' }),
+        ans('The target got bigger. I brought a bigger bow.', 'BOLD', 'clapback', 0, 1.7, 0.06, 'Main-character energy.', { viralScore: 78, memoryTag: 'award-target' }),
+        ans('Awards are other people\'s opinions with better lighting.', 'WITTY', 'joke', 1, 1.5, 0.05, 'The academy felt that one.', { pressChange: -1, memoryTag: 'awards-lighting' }),
+      ],
+    });
+  }
+
+  if (ctx.bookedTitle) {
+    qs.push({
+      id: `booked_${anchor.kind}_${ctx.bookedTitle}`, context: 'movie', anchorKind: anchor.kind, topicKey: 'next-film',
+      cause: `Booked on "${ctx.bookedTitle}"${ctx.coStarName ? ` with ${ctx.coStarName}` : ''}`,
+      question: `${open} "${ctx.bookedTitle}"${ctx.coStarName ? ` with ${ctx.coStarName}` : ''} — give me one thing about this role that scares you.`,
+      answers: [
+        ans('Everything about it. That is why I said yes.', 'HUMBLE', 'confess', 3, 1.3, 0, 'Artists in the audience nod.', { industryChange: 2, memoryTag: 'scared-role' }),
+        ans(ctx.coStarName ? `Keeping up with ${ctx.coStarName}. They do not miss.` : 'The schedule. Sleep is a rumor on this one.', 'WITTY', 'joke', 2, 1.5, 0, 'Warm laugh, good press for the film.', { pressChange: 2, memoryTag: 'costar-praise' }),
+        ans('Nothing scares me. Studios should be scared of my backend points.', 'BOLD', 'clapback', -1, 1.7, 0.08, 'Agents everywhere take notes.', { viralScore: 80, memoryTag: 'backend-flex' }),
+      ],
+    });
+  }
+
+  if ((ctx.socialFollowers || 0) >= 100000) {
+    qs.push({
+      id: `social_${anchor.kind}`, context: 'career', anchorKind: anchor.kind, topicKey: 'social',
+      cause: `${(ctx.socialFollowers || 0).toLocaleString()} followers across platforms`,
+      question: `${open} ${(ctx.socialFollowers || 0).toLocaleString()} people follow you online. Do you read the comments — the real ones, at 2 a.m.?`,
+      answers: [
+        ans('I read enough to stay human and stop before it stops being useful.', 'POLISHED', 'honest', 3, 1.3, 0, 'Healthy. Fans approve.', { pressChange: 2, memoryTag: 'reads-comments' }),
+        ans('2 a.m. me reads everything. 2 a.m. me is not allowed to reply.', 'WITTY', 'joke', 2, 1.7, 0.04, 'Extremely relatable clip.', { viralScore: 84, memoryTag: '2am-comments' }),
+        ans('My team filters it. I see the love, they absorb the war.', 'DEFLECT', 'deflect', 1, 1.2, 0, 'Honest about the machine.', { memoryTag: 'filtered-comments' }),
+      ],
+    });
+  }
+
+  if (ctx.dramaTitle) {
+    qs.push({
+      id: `drama_${anchor.kind}`, context: 'scandal', anchorKind: anchor.kind, topicKey: 'drama', isTrap: true,
+      cause: `Ongoing storyline: ${ctx.dramaTitle}`,
+      question: `${open} everyone is talking about ${ctx.dramaTitle}. I have the clip queued up. Want to tell your side before I play it?`,
+      answers: [
+        ans('Play it. Then I will tell you what the clip leaves out.', 'BOLD', 'honest', 2, 1.6, 0.08, 'Fearless. Ratings spike.', { viralScore: 88, pressChange: 2, memoryTag: 'played-clip' }),
+        ans('My side is boring: people working, people tired, people human.', 'HUMBLE', 'confess', 3, 1.3, 0, 'Defuses it beautifully.', { pressChange: 3, memoryTag: 'defused-drama' }),
+        ans('You play that clip, I leave. Your move.', 'BOLD', 'walkout', -3, 1.8, 0.25, 'Standoff. The audience gasps.', { viralScore: 96, pressChange: -3, memoryTag: 'clip-standoff' }),
+      ],
+    });
+  }
+
+  // Anchor-flavored closer, always earned by showing up
+  const closers: Record<AnchorKind, TvQuestion> = {
+    'late-night': { id: 'close_late', context: 'fun', question: 'Last thing — teach the audience your most useless talent. Right now, no prep.', answers: [
+      ans('I can name every craft-services menu I have ever eaten from. Alphabetically.', 'WITTY', 'joke', 2, 1.7, 0, 'The audience loses it.', { viralScore: 82, memoryTag: 'useless-talent' }),
+      ans('I fall asleep anywhere in ninety seconds. Watch.', 'DEADPAN', 'joke', 2, 1.6, 0, 'He actually pretends to sleep. Clip!', { viralScore: 86, memoryTag: 'sleep-talent' }),
+      ans('Making every interviewer feel like the star. You are welcome.', 'BOLD', 'clapback', 1, 1.5, 0.03, 'The host bows to you.', { viralScore: 74, memoryTag: 'host-star' }) ] },
+    news: { id: 'close_news', context: 'career', question: 'Final question. In one sentence — what should this industry fix first?', answers: [
+      ans('Pay the people below the line like the film depends on them. It does.', 'POLISHED', 'honest', 4, 1.3, 0, 'Crew members everywhere applaud.', { industryChange: 3, pressChange: 3, memoryTag: 'fix-pay' }),
+      ans('Greenlight the weird scripts. Safe is the riskiest bet in town.', 'BOLD', 'clapback', 1, 1.6, 0.06, 'Indie filmmakers cheer.', { viralScore: 78, memoryTag: 'fix-weird' }),
+      ans('Let actors finish a sentence in interviews.', 'WITTY', 'joke', 1, 1.5, 0.04, 'Even the anchor laughs.', { viralScore: 72, memoryTag: 'fix-sentences' }) ] },
+    podcast: { id: 'close_pod', context: 'personal', question: 'We always end here: what is the thing fame took that nobody warned you about?', answers: [
+      ans('Being unremarkable in public. I miss buying milk unnoticed.', 'SINCERE', 'confess', 4, 1.4, 0, 'Quiet, real, devastating.', { pressChange: 3, viralScore: 80, memoryTag: 'misses-milk' }),
+      ans('My old phone number. And every group chat I was ever in.', 'CANDID', 'joke', 2, 1.6, 0.02, 'Painfully relatable.', { viralScore: 76, memoryTag: 'lost-number' }),
+      ans('Nothing yet. Ask me when I am bitter and interesting.', 'DEADPAN', 'deflect', 1, 1.5, 0.04, 'The host howls.', { viralScore: 74, memoryTag: 'not-bitter' }) ] },
+    morning: { id: 'close_morning', context: 'fun', question: 'Before we let you go — message for the kid watching this before school who wants your job?', answers: [
+      ans('Make the thing with your friends. Bad camera, real heart. Start there.', 'HUMBLE', 'honest', 4, 1.4, 0, 'Parents everywhere tear up.', { pressChange: 3, memoryTag: 'kid-message' }),
+      ans('Sleep, eat, and ignore anyone who says you are too much.', 'SINCERE', 'confess', 3, 1.4, 0, 'Warm and real.', { pressChange: 2, memoryTag: 'too-much' }),
+      ans('Learn a trade too. Auditions do not pay rent on schedule.', 'CANDID', 'honest', 2, 1.5, 0.02, 'Practical king/queen energy.', { viralScore: 72, memoryTag: 'learn-trade' }) ] },
+    'red-carpet': { id: 'close_carpet', context: 'fun', question: 'Sixty seconds: who are you wearing, and who are you avoiding tonight?', answers: [
+      ans('Wearing confidence. Avoiding the buffet line in this outfit.', 'PLAYFUL', 'joke', 2, 1.6, 0, 'Fashion pages quote it.', { viralScore: 78, memoryTag: 'wearing-confidence' }),
+      ans('Wearing my stylist\'s genius. Avoiding nobody — I came to be seen.', 'BOLD', 'clapback', 1, 1.7, 0.05, 'Main character on the carpet.', { viralScore: 82, memoryTag: 'avoiding-nobody' }),
+      ans('That second answer would end careers. Nice try though.', 'DEFLECT', 'deflect', 2, 1.5, 0.02, 'The reporter grins — dodged.', { viralScore: 74, memoryTag: 'dodged-avoid' }) ] },
+    radio: { id: 'close_radio', context: 'fun', question: 'Caller roulette — last call, they want your karaoke song and no lying.', answers: [
+      ans('Something slow and dramatic. I commit fully or not at all.', 'SINCERE', 'confess', 3, 1.4, 0, 'Callers demand a live rendition.', { viralScore: 76, memoryTag: 'karaoke-slow' }),
+      ans('Whatever gets the whole room shouting. I am a people pleaser with a mic.', 'PLAYFUL', 'joke', 2, 1.7, 0.03, 'The booth erupts.', { viralScore: 82, memoryTag: 'karaoke-room' }),
+      ans('I do not karaoke. I perform. There is a difference and it is ego.', 'DEADPAN', 'clapback', 1, 1.6, 0.05, 'Savage. Phones explode.', { viralScore: 84, memoryTag: 'karaoke-ego' }) ] },
+  };
+  qs.push({ ...closers[anchor.kind], anchorKind: anchor.kind, topicKey: 'closer', cause: `${anchor.label} signature closer` });
+
+  // Non-repetition: drop asked ids; only recycle when pool would be empty
+  let pool = qs.filter((q) => !excludeIds.includes(q.id));
+  if (pool.length < 3) pool = qs.filter((q) => q.topicKey !== 'closer').concat(qs.filter((q) => q.topicKey === 'closer'));
+  // Trap placement: tough anchors spring the trap early; warm anchors late
+  const traps = pool.filter((q) => q.isTrap);
+  const rest = pool.filter((q) => !q.isTrap);
+  const shuffledRest = [...rest].sort(() => rng() - 0.5);
+  const ordered = anchor.toughness >= 60 && traps.length
+    ? [shuffledRest[0], ...traps, ...shuffledRest.slice(1)].filter(Boolean)
+    : [...shuffledRest, ...traps];
+  const picked = ordered.slice(0, 5);
+  // A drama/scandal/rival trap always makes the cut — that is the interview
+  if (traps.length && !picked.some((q) => q.isTrap)) {
+    const idx = picked.findIndex((q) => q.topicKey !== 'closer' && q.topicKey !== 'memory');
+    if (idx >= 0) picked[idx] = traps[0];
+  }
+  // Closer last when present
+  const closer = picked.find((q) => q.topicKey === 'closer');
+  if (closer) { picked.splice(picked.indexOf(closer), 1); picked.push(closer); }
+  return picked;
+}
+
+/** Invites are earned: real news (film/award/scandal/drama) or real fame. */
+export function interviewInviteEarned(player: any, hasNews: boolean): boolean {
+  const fame = player?.fameXp || 0;
+  const movies = player?.moviesCompleted || 0;
+  if (movies === 0 && fame < 300) return false; // unknown with no work: no invite
+  return hasNews || fame >= 800;
 }

@@ -701,6 +701,16 @@ export const INITIAL_TV_STATIONS: TvStation[] = [
     minFame: 1100,
     minMovies: 2,
   },
+  {
+    id: 'tv_22', name: 'The Velvet Rope', showName: 'Velvet Rope: Premiere Night', host: 'Sloane Hart',
+    stationType: 'Red Carpet', anchorKind: 'red-carpet', viewerReach: '2.6 Million Viewers', viewerBase: 2600000,
+    imageUrl: 'https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=500&auto=format&fit=crop', minFame: 500, minMovies: 1,
+  },
+  {
+    id: 'tv_23', name: 'Longform', showName: 'Longform: The Deep Cut', host: 'June Okafor',
+    stationType: 'Podcast', anchorKind: 'podcast', viewerReach: '1.8 Million Listeners', viewerBase: 1800000,
+    imageUrl: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=500&auto=format&fit=crop', minFame: 900, minMovies: 2,
+  },
 ];
 
 export const INITIAL_RADIO_STATIONS: RadioStation[] = [
@@ -902,6 +912,16 @@ export const INITIAL_RADIO_STATIONS: RadioStation[] = [
     imageUrl: 'https://images.unsplash.com/photo-1519874179391-3ebc752241dd?w=500&auto=format&fit=crop',
     minFame: 1000,
     minMovies: 2,
+  },
+  {
+    id: 'rad_19', name: 'The Long Take Podcast', host: 'June Okafor', stationType: 'Podcast', anchorKind: 'podcast',
+    listeners: '2.4 Million Downloads', listenerBase: 2400000,
+    imageUrl: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=500&auto=format&fit=crop', minFame: 700, minMovies: 2,
+  },
+  {
+    id: 'rad_20', name: 'Confessional FM', host: 'Rafe Delaney', stationType: 'Podcast', anchorKind: 'podcast',
+    listeners: '1.5 Million Downloads', listenerBase: 1500000,
+    imageUrl: 'https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=500&auto=format&fit=crop', minFame: 1400, minMovies: 3,
   },
 ];
 

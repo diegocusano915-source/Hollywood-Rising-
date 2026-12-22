@@ -169,7 +169,9 @@ export interface BankrollOpportunity {
   payoutAmount?: number;
 }
 
-export type TvStationType = 'Morning' | 'Entertainment' | 'Late Night' | 'News' | 'Sports' | 'International' | 'Talk';
+export type TvStationType = 'Morning' | 'Entertainment' | 'Late Night' | 'News' | 'Sports' | 'International' | 'Talk' | 'Podcast' | 'Red Carpet';
+/** Anchor personalities — each interviews differently (roadmap 5). */
+export type AnchorKind = 'late-night' | 'news' | 'podcast' | 'morning' | 'red-carpet' | 'radio';
 
 export interface TvInterviewOffer {
   id: string;
@@ -197,6 +199,7 @@ export interface TvStation {
   minFame: number;
   minMovies: number;
   activeInterviewOffer?: TvInterviewOffer;
+  anchorKind?: AnchorKind;
 }
 
 export interface TvAnswerChoice {
@@ -206,6 +209,14 @@ export interface TvAnswerChoice {
   fansMult: number; // fans multiplier (0.5 - 2)
   scandalRisk: number; // 0-0.3 chance to spark a minor scandal
   crowdReaction: string; // host reaction line
+  /** Roadmap 5: how the answer plays + wider consequences. */
+  tone?: 'honest' | 'deflect' | 'joke' | 'clapback' | 'confess' | 'walkout';
+  industryChange?: number;
+  pressChange?: number;
+  partnerChange?: number;
+  viralScore?: number; // 0-100 clip potential of this answer
+  memoryTag?: string; // what the anchor remembers next time
+  followUp?: string; // anchor follow-up line sprung after this answer
 }
 
 export interface TvQuestion {
@@ -213,6 +224,11 @@ export interface TvQuestion {
   question: string;
   context: 'movie' | 'boxoffice' | 'award' | 'scandal' | 'personal' | 'career' | 'fun';
   answers: TvAnswerChoice[];
+  anchorKind?: AnchorKind;
+  topicKey?: string; // real-state topic, used for non-repetition
+  isTrap?: boolean; // ambush question — deflect/walkout choices matter
+  isFollowUp?: boolean;
+  cause?: string; // the real save fact that earned this question
 }
 
 export interface TvInterviewResult {
@@ -225,9 +241,18 @@ export interface TvInterviewResult {
   reputationChange: number;
   scandalTriggered: boolean;
   reactions: string[];
+  anchorKind?: AnchorKind;
+  anchorName?: string;
+  headline?: string;
+  viralClip?: { title: string; views: number; platform: string } | null;
+  pressChange?: number;
+  industryChange?: number;
+  partnerChange?: number;
+  walkedOut?: boolean;
+  memoryNote?: string;
 }
 
-export type RadioStationType = 'HipHop' | 'Top40' | 'Talk' | 'News' | 'International' | 'Morning' | 'Rock' | 'Sports';
+export type RadioStationType = 'HipHop' | 'Top40' | 'Talk' | 'News' | 'International' | 'Morning' | 'Rock' | 'Sports' | 'Podcast';
 
 export interface RadioStation {
   id: string;
@@ -239,6 +264,7 @@ export interface RadioStation {
   imageUrl: string;
   minFame: number;
   minMovies: number;
+  anchorKind?: AnchorKind;
   activeInterviewOffer?: {
     id: string;
     topic: string;
