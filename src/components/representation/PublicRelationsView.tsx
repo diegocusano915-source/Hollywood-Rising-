@@ -86,17 +86,20 @@ export const PublicRelationsView: React.FC<PublicRelationsViewProps> = ({
     }
 
     const state = RepresentationService.getState();
+    const lastPress = (state.pr as any).lastPressWeekAbs || 0;
+    const nowAbs = (player.dateYear || 2026) * 52 + (player.dateWeek || 1);
+    if (nowAbs - lastPress < 4) { alert('Press cooldown: outlets ignore weekly self-promotion. Wait 4 weeks between releases.'); return; }
+    (state.pr as any).lastPressWeekAbs = nowAbs;
     state.pr.pressReleasesIssued += 1;
-    // REAL EFFECT: press releases boost public reputation + fans
-    state.reputation.publicReputation = Math.min(100, (state.reputation.publicReputation || 0) + 4);
-    state.reputation.publicTrust = Math.min(100, (state.reputation.publicTrust || 0) + 3);
-    player.fans = (player.fans || 0) + Math.floor(50 + (player.fameXp || 0) * 0.5);
-    state.reputation.publicReputation = Math.min(100, state.reputation.publicReputation + 5);
+    const tierPower = pr.hiredAgencyTier === 'A-List PR Firm' ? 1.6 : pr.hiredAgencyTier === 'Boutique Agency' ? 1.25 : 1;
+    state.reputation.publicReputation = Math.min(100, (state.reputation.publicReputation || 0) + Math.round(4 * tierPower));
+    state.reputation.publicTrust = Math.min(100, (state.reputation.publicTrust || 0) + Math.round(3 * tierPower));
+    player.fans = (player.fans || 0) + Math.floor((50 + (player.fameXp || 0) * 0.5) * tierPower);
     state.mediaCenter.unshift({
       id: `press_rel_${Date.now()}`,
       type: 'Press Conference',
       title: `OFFICIAL STATEMENT: ${statementTitle}`,
-      source: state.pr.hiredAgencyTier === 'A-List PR Firm' ? 'Rogers & Cowan PMK Wire' : 'PR Newswire',
+      source: state.pr.hiredAgencyTier === 'A-List PR Firm' ? 'Elite PR Wire' : 'PR Newswire',
       dateText: `Week ${player.dateWeek}, ${player.dateYear}`,
       snippet: statementText,
       fameGained: 5,

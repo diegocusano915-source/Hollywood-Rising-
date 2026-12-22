@@ -50,6 +50,7 @@ import { ensureSocietyState, processSocietyWeek } from '../services/societyEngin
 import { processStudioWeek, loadStudioState, saveStudioState } from '../services/personalStudioEngine';
 import { loadStreamingState, saveStreamingState, processStreamingRoyaltiesWeek, processBidsWeekly, processNpcLicensingWeek, drainNpcSigningBonuses } from '../services/streamingEngine';
 import { RepresentationService } from '../services/representationService';
+import { backendAudit, commissionSplit, normalizeAgentCommission, normalizeManagerCommission, agentPitchPlan, weeklyTeamReview, proratedBreachPenalty, seededRng as repSeededRng } from '../services/representationRealisticService';
 import { ExclusivityService } from '../services/exclusivityService';
 import { LockCategory } from '../types/exclusivity';
 import { LivingWorldService, processFilmingLocationsWeek } from '../services/livingWorldService';
@@ -701,7 +702,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       salary: Math.max(proj.salary, quoteSalary(
         { name: `${p.firstName} ${p.lastName}`, acting: p.talents?.acting || 0, fameXp: p.fameXp || 0, union: p.isUnionMember, quote: (p as any).quote, pastRoles: saveData.releasedMovies.map((m) => ({ genre: m.genre || '', roleType: m.roleType, gross: m.worldwideGross, budget: m.budget })) },
         { id: proj.id, title: proj.title, genre: proj.genre, budget: proj.budget, roleType: proj.roleType, shootStartWeek: saveData.player.dateWeek + 1, shootWeeks: proj.filmingWeeks },
-        (p as any).representation?.agent?.signed ? { name: (p as any).representation.agent.name, tier: 2, negotiationBonus: (p as any).representation.agent.negotiationBonus || 0, leadFlow: 50 } : null
+        (p as any).representation?.agent?.signed ? { name: (p as any).representation.agent.name, tier: (p as any).representation?.agent?.tier || 2, negotiationBonus: (p as any).representation.agent.negotiationBonus || 0, leadFlow: 50 } : null
       )),
       genre: proj.genre,
       budget: proj.budget,
@@ -867,6 +868,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signedWeek: saveData.player.dateWeek,
       signedYear: saveData.player.dateYear,
       lastPitchWeek: 0,
+      commissionPercent: normalizeAgentCommission(agent.commissionPercent),
     };
 
     const updatedPlayer: Player = {
@@ -897,7 +899,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       `Signed exclusive talent representation contract with ${agent.agencyName} (${agent.commissionPercent}% commission, ${(contractWeeks / 52).toFixed(1)} yr contract).`
     );
 
-    addFameXp(15, `Signed with Agent ${agent.name}`);
 
     updateSave({
       ...saveData,
@@ -921,15 +922,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const contractWeeks = manager.contractLengthWeeks || 52;
-    const yearly = manager.yearlySalary || 0;
-    const totalCost = Math.floor((yearly * contractWeeks) / 52);
-
-    if (saveData.player.money < totalCost) {
-      return {
-        success: false,
-        message: `Insufficient funds! ${manager.name} (${manager.company}) requires $${totalCost.toLocaleString()} paid upfront (${(contractWeeks / 52).toFixed(1)} yrs x $${yearly.toLocaleString()}/yr).`,
-      };
-    }
+    // Real managers take 10-15% commission and NO salary — they eat when you eat.
+    const yearly = 0;
+    const totalCost = 0;
 
     const updatedPlayer: Player = {
       ...saveData.player,
@@ -942,6 +937,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           weeksRemaining: contractWeeks,
           signedWeek: saveData.player.dateWeek,
           signedYear: saveData.player.dateYear,
+          commissionPercent: normalizeManagerCommission(manager.commissionPercent, manager.tier || 1),
+          yearlySalary: 0,
         },
       },
     };
@@ -953,7 +950,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       senderRole: `${manager.company} Managing Partner`,
       senderAvatar: manager.avatarUrl,
       subject: `WELCOME TO ${manager.company.toUpperCase()}!`,
-      body: `It is an honor to manage your career finances. I negotiated directly with studios on your behalf and will source bankroll, franchise, sponsorship and investing opportunities.\n\nCONTRACT TERMS:\n• Length: ${(contractWeeks / 52).toFixed(1)} year(s) (${contractWeeks} weeks)\n• Salary: $${yearly.toLocaleString()}/yr — PAID UPFRONT: $${totalCost.toLocaleString()}\n• Deal Cap: up to $${((manager.dealCap || 0) / 1000000).toFixed(0)}M in sourced deals\n• Breach Penalty: $${(manager.breachPenalty || 0).toLocaleString()}`,
+      body: `It is an honor to manage your career finances. I negotiated directly with studios on your behalf and will source bankroll, franchise, sponsorship and investing opportunities.\n\nCONTRACT TERMS:\n• Length: ${(contractWeeks / 52).toFixed(1)} year(s) (${contractWeeks} weeks)\n• Commission: ${normalizeManagerCommission(manager.commissionPercent, manager.tier || 1)}% of entertainment income (no salary)\n• Deal Cap: up to $${((manager.dealCap || 0) / 1000000).toFixed(0)}M in sourced deals\n• Breach Penalty: $${(manager.breachPenalty || 0).toLocaleString()}`,
       date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`,
       read: false,
     };
@@ -963,10 +960,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       saveData.player.dateWeek,
       'EMPIRE',
       `Contract Signed: ${manager.name}`,
-      `Signed personal management contract with ${manager.company} ($${yearly.toLocaleString()}/yr paid upfront, ${(contractWeeks / 52).toFixed(1)} yr term).`
+      `Signed personal management contract with ${manager.company} (${normalizeManagerCommission(manager.commissionPercent, manager.tier || 1)}% commission, no salary, ${(contractWeeks / 52).toFixed(1)} yr term).`
     );
 
-    addFameXp(12, `Signed with Manager ${manager.name}`);
 
     updateSave({
       ...saveData,
@@ -977,7 +973,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return {
       success: true,
-      message: `Signed with ${manager.name} (${manager.company})! Paid $${totalCost.toLocaleString()} upfront for ${(contractWeeks / 52).toFixed(1)} years.`,
+      message: `Signed with ${manager.name} (${manager.company})! ${normalizeManagerCommission(manager.commissionPercent, manager.tier || 1)}% commission, no salary — they earn when you earn.`,
     };
   };
 
@@ -989,7 +985,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, message: 'No active contract to terminate.' };
     }
     const weeksLeft = current.weeksRemaining || 0;
-    const penalty = weeksLeft > 0 ? current.breachPenalty || 0 : 0;
+    const penalty = proratedBreachPenalty(current.breachPenalty || 0, weeksLeft, current.contractLengthWeeks || 52);
 
     if (saveData.player.money < penalty) {
       return {
@@ -1097,6 +1093,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const careerTraining: string[] = [];
 
     let salaryEarnedThisWeek = 0;
+    let commissionExpensesThisWeek = 0;
+    const commissionLedger: Array<{ role: string; name: string; percent: number; amount: number }> = [];
     let royaltiesEarnedThisWeek = 0;
     let residualsEarnedThisWeek = 0;
     let backendEarnedThisWeek = 0;
@@ -1629,6 +1627,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     writerExpensesThisWeek = socialsResult.writerWeeklyCost || 0;
     sponsorshipIncomeThisWeek = socialsResult.weeklySponsorshipIncome || 0;
     endorsementIncomeThisWeek = repResult.weeklyEarnings || 0;
+    (repResult.commissionLines || []).forEach((l) => { commissionLedger.push(l); commissionExpensesThisWeek += l.amount; });
+    if (repResult.fanDelta) fansGainedThisWeek += repResult.fanDelta; // scandal bleed/rally actually persists
+    if (repResult.legalCosts) { commissionLedger.push({ role: 'Lawyer', name: 'Lawsuit settlement', percent: 0, amount: repResult.legalCosts }); commissionExpensesThisWeek += repResult.legalCosts; }
     // YT ad revenue now accrues to the Creator Bank (mini-bank inside YouTube)
     // — it reaches the wallet only via transfers that clear in 1-5 weeks.
     socialYoutubeIncomeThisWeek = 0;
@@ -1655,7 +1656,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             senderRole: `${ag.specialty || 'Talent Agent'} — ${ag.agencyName}`,
             senderAvatar: ag.avatarUrl,
             subject: `${ag.name} (${ag.agencyName}) wants to represent you`,
-            body: `${ag.pitchMessage || `Your performance has been turning heads. ${ag.name} at ${ag.agencyName} wants to partner with you.`}\n\nOFFER HIGHLIGHTS:\n• Agent Cut: ${ag.commissionPercent}%\n• Budget Range: up to $${((ag.dealCap || 15000000) / 1000000).toFixed(0)}M\n• Fan Bonus: +${ag.fanBonusPercent || 0}% | Negotiation: +${ag.negotiationBonus || 0}%\n• Residual Bonus: +${ag.residualBonusPercent || 0}% | Royalty Range: ${ag.royaltyRangeText || '—'}\n• Lead Flow: 1 lead every ${ag.leadFlowWeeks || 5} weeks\n• Contract: ${((ag.contractLengthWeeks || 52) / 52).toFixed(1)} year(s) | Breach Penalty: $${(ag.breachPenalty || 0).toLocaleString()}\n\nAccept to sign the contract, or reject this offer.`,
+            body: `${ag.pitchMessage || `Your performance has been turning heads. ${ag.name} at ${ag.agencyName} wants to partner with you.`}\n\nOFFER HIGHLIGHTS:\n• Agent Cut: ${ag.commissionPercent}%\n• Budget Range: up to $${((ag.dealCap || 15000000) / 1000000).toFixed(0)}M\n• Specialty: ${ag.specialty || 'Film'} | Negotiation: +${ag.negotiationBonus || 0}% (agents cap at 10% commission)\n• Lead Flow: 1 lead every ${ag.leadFlowWeeks || 5} weeks\n• Contract: ${((ag.contractLengthWeeks || 52) / 52).toFixed(1)} year(s) | Breach Penalty: $${(ag.breachPenalty || 0).toLocaleString()}\n\nAccept to sign the contract, or reject this offer.`,
             date: dateInfo.fullDateText,
             read: false,
             offerType: 'AGENT',
@@ -1677,7 +1678,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             senderRole: `${mgr.company}`,
             senderAvatar: mgr.avatarUrl,
             subject: `${mgr.name} (${mgr.company}) wants to manage your career`,
-            body: `${mgr.pitchMessage || `${mgr.name} wants to handle your finances and opportunities.`}\n\nOFFER HIGHLIGHTS:\n• Salary: $${(mgr.yearlySalary || 0).toLocaleString()}/yr (paid upfront)\n• Deal Cap: up to $${((mgr.dealCap || 0) / 1000000).toFixed(0)}M sourced\n• Commission on sourced deals: ${mgr.commissionPercent}%\n• Specialty: ${mgr.specialty || 'Financial management'}\n• Contract: ${((mgr.contractLengthWeeks || 52) / 52).toFixed(1)} year(s) | Breach Penalty: $${(mgr.breachPenalty || 0).toLocaleString()}\n\nAccept to sign the contract (salary paid upfront), or reject this offer.`,
+            body: `${mgr.pitchMessage || `${mgr.name} wants to handle your finances and opportunities.`}\n\nOFFER HIGHLIGHTS:\n• Commission: ${normalizeManagerCommission(mgr.commissionPercent, mgr.tier || 1)}% (no salary)\n• Deal Cap: up to $${((mgr.dealCap || 0) / 1000000).toFixed(0)}M sourced\n• Commission on sourced deals: ${mgr.commissionPercent}%\n• Specialty: ${mgr.specialty || 'Financial management'}\n• Contract: ${((mgr.contractLengthWeeks || 52) / 52).toFixed(1)} year(s) | Breach Penalty: $${(mgr.breachPenalty || 0).toLocaleString()}\n\nAccept to sign the contract (commission only), or reject this offer.`,
             date: dateInfo.fullDateText,
             read: false,
             offerType: 'MANAGER',
@@ -1866,7 +1867,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           { name: `${p.firstName} ${p.lastName}`, acting: p.talents.acting, talents: { [aud.genre || 'Drama']: Math.max(p.talents.drama, p.talents.comedy) }, fameXp: p.fameXp || 0, union: p.isUnionMember, quote: (p as any).quote, pastRoles: saveData.releasedMovies.map((m) => ({ genre: m.genre || '', roleType: m.roleType, gross: m.worldwideGross, budget: m.budget })) },
           { id: aud.projectId, title: aud.movieTitle, genre: aud.genre || 'Drama', budget: aud.budget || 5000000, roleType: aud.roleType, shootStartWeek: newWeek, shootWeeks: aud.filmingWeeks },
           rivals,
-          p.representation?.agent?.signed ? { name: p.representation.agent.name, tier: 2, negotiationBonus: (p.representation.agent as any).negotiationBonus || 0, leadFlow: 50 } : null,
+          p.representation?.agent?.signed ? { name: p.representation.agent.name, tier: (p as any).representation?.agent?.tier || 2, negotiationBonus: (p.representation.agent as any).negotiationBonus || 0, leadFlow: 50 } : null,
           newWeek * 31 + String(aud.projectId).length
         );
         const isAccepted = pipeline.playerOffer && !RepresentationService.hasActiveCriticalScandal();
@@ -2248,80 +2249,85 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
 
-    // 5b. AGENT AUTO-SUBMIT — invisible talent engine. Your signed agent pitches you
-    // real Callboard roles on a cadence (leadFlowWeeks). No energy cost, no fake listings.
+    // 5b. AGENT AUTO-SUBMIT — cadence/volume/specialty from the real desk.
     const signedAgent = p.representation?.agent;
     if (signedAgent?.signed && (signedAgent.weeksRemaining ?? 0) > 0) {
-      // AGENT PITCHES: 2 auditions every 4 weeks (any role acceptable)
-      const flowWeeks = 4;
-      const weeksSincePitch = p.dateWeek - (signedAgent.lastPitchWeek || 0);
-      if (weeksSincePitch >= flowWeeks) {
-        const tier = signedAgent.tier || 1;
-        const pitchCount = 2;
-        const dealCap = signedAgent.dealCap || 15000000;
-        // AGENTS PITCH ANY GOOD ROLE (principals, supporting, recurring) — Lead roles are
-        // NOT the priority; they only appear if nothing else is available in the deal cap.
-        const withinCap = saveData.callboard.filter((c) => (c.salary || 0) <= dealCap);
-        const goodRoles = withinCap
-          .filter((c) => c.roleType !== 'Lead')
-          .sort((a, b) => (b.salary || 0) - (a.salary || 0));
-        const eligible = goodRoles.length >= pitchCount
-          ? goodRoles
-          : withinCap.sort((a, b) => (b.salary || 0) - (a.salary || 0));
-        const picked = eligible.slice(0, pitchCount);
-
-        picked.forEach((proj) => {
-          const agentAudition: AuditionApplication = {
+      const appliedIds = new Set(remainingAuditions.map((a) => a.projectId));
+      const plan = agentPitchPlan(
+        signedAgent,
+        saveData.callboard.map((c: any) => ({ id: c.id, title: c.title, roleType: c.roleType, salary: c.salary, genre: c.genre, category: c.category, budget: c.budget })),
+        p.dateWeek,
+        appliedIds,
+      );
+      if (plan.due) {
+        plan.picks.forEach((pick) => {
+          const proj: any = saveData.callboard.find((c: any) => c.id === pick.id);
+          if (!proj) return;
+          remainingAuditions.unshift({
             id: `aud_agent_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-            projectId: proj.id,
-            movieTitle: proj.title,
-            posterUrl: proj.posterUrl,
-            roleType: proj.roleType,
-            salary: proj.salary,
-            filmingWeeks: proj.filmingWeeks,
-            weeksRemaining: proj.decisionTimeWeeks,
-            status: 'Waiting',
-            appliedWeek: p.dateWeek,
-            appliedYear: p.dateYear,
-            studio: proj.studio,
-            director: proj.director,
-            agentPitched: true,
-          };
-          remainingAuditions.unshift(agentAudition);
+            projectId: proj.id, movieTitle: proj.title, posterUrl: proj.posterUrl,
+            roleType: proj.roleType, salary: proj.salary, filmingWeeks: proj.filmingWeeks,
+            weeksRemaining: proj.decisionTimeWeeks, status: 'Waiting',
+            appliedWeek: p.dateWeek, appliedYear: p.dateYear,
+            studio: proj.studio, director: proj.director, agentPitched: true,
+          } as AuditionApplication);
           newInboxMessages.unshift({
             id: `msg_agent_pitch_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-            category: 'CAREER',
-            sender: signedAgent.name,
-            senderRole: signedAgent.specialty || 'Talent Agent',
-            senderAvatar: signedAgent.avatarUrl,
-            subject: `🎯 AGENT PITCH: ${proj.title} (${proj.roleType})`,
-            body: `Your agent ${signedAgent.name} (${signedAgent.agencyName}) submitted you for the ${proj.roleType} role in "${proj.title}" (${proj.studio || 'Studio'}) — ${signedAgent.specialty || 'talent agent'}.\n\nNo energy spent: your agent handled the submission. The audition is waiting in your Auditions tab with boosted odds.`,
-            date: dateInfo.fullDateText,
-            read: false,
+            category: 'CAREER', sender: signedAgent.name,
+            senderRole: signedAgent.specialty || 'Talent Agent', senderAvatar: signedAgent.avatarUrl,
+            subject: `🎯 AGENT SUBMISSION: ${proj.title} (${proj.roleType})`,
+            body: `${signedAgent.name} (${signedAgent.agencyName}, ${signedAgent.specialty || 'talent'}) submitted you for the ${proj.roleType} role in "${proj.title}" (${proj.studio || 'Studio'}). Matched to their desk; no energy spent. Agent commission is capped at 10% if you book it.`,
+            date: dateInfo.fullDateText, read: false,
           });
-          careerAuditions.push(`🎯 AGENT PITCH: ${signedAgent.name} submitted you for '${proj.title}' (${proj.roleType})`);
+          careerAuditions.push(`🎯 AGENT SUBMISSION: ${signedAgent.name} submitted you for '${proj.title}' (${proj.roleType})`);
         });
-
-        if (picked.length > 0) {
-          p.representation = {
-            ...p.representation,
-            agent: { ...signedAgent, lastPitchWeek: p.dateWeek },
-          };
-        }
+        p.representation = { ...p.representation, agent: { ...signedAgent, lastPitchWeek: p.dateWeek } };
       }
-
-      // AGENT BOOKS RADIO INTERVIEWS every 4 weeks (separate from auditions)
       if (p.dateWeek % 4 === 0) {
         const radioMsgs = scheduleRadioInterview(p);
         radioMsgs.forEach((m) => newInboxMessages.unshift({
-          ...m,
-          id: `msg_rad_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-          category: 'MEDIA',
-          sender: signedAgent.name,
-          senderRole: signedAgent.agencyName,
+          ...m, id: `msg_rad_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          category: 'MEDIA', sender: signedAgent.name, senderRole: signedAgent.agencyName,
           senderAvatar: signedAgent.avatarUrl,
         }));
       }
+    }
+
+    // 5c. TEAM REVIEW — drop risk / poaching / conflicts / affordability,
+    // from real films and real retainers. Monthly, not spammy.
+    if (p.dateWeek % 4 === 0 && (p.representation?.agent?.signed || p.representation?.manager?.signed)) {
+      try {
+        const repStateTeam = RepresentationService.getState();
+        const recent = [...saveData.releasedMovies].slice(0, 3).map((m: any) => ({
+          title: m.movieTitle, gross: m.worldwideGross || 0, budget: m.budget || 1500000,
+        }));
+        const lastBookingWeek = Math.max(0, ...saveData.bookedProjects.map((b: any) => b.appliedWeek || 0));
+        const events = weeklyTeamReview({
+          fameXp: p.fameXp || 0, recentFilms: recent,
+          weeksSinceBooking: saveData.bookedProjects.length ? Math.max(0, p.dateWeek - lastBookingWeek) : 52,
+          agentTier: p.representation?.agent?.tier, agentName: p.representation?.agent?.name,
+          agentSpecialty: p.representation?.agent?.specialty,
+          managerName: p.representation?.manager?.name, managerSpecialty: p.representation?.manager?.specialty,
+          scandalSeverity: repStateTeam.pr.scandals.some((sc) => !sc.resolved && sc.severity === 'CRITICAL') ? 'CRITICAL' : 'NONE',
+          hasPublicist: repStateTeam.pr.hiredAgencyTier !== 'None',
+          hasLawyer: repStateTeam.lawFirm.hiredFirmTier !== 'None',
+          money: p.money || 0,
+          weeklyRetainers: (repStateTeam.pr.weeklyRetainerFee || 0) + (repStateTeam.lawFirm.weeklyRetainerFee || 0),
+          weeklyIncome: 0,
+        }, repSeededRng(`team-${p.dateYear}-${p.dateWeek}`));
+        events.forEach((ev) => {
+          if (ev.kind === 'DROPPED' && p.representation?.agent) {
+            p.representation = { ...p.representation, agent: undefined };
+          }
+          newInboxMessages.unshift({
+            id: `msg_team_${ev.kind}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            category: 'BUSINESS', sender: 'Your Team', senderRole: 'Representation',
+            subject: ev.kind === 'DROPPED' ? '⚠️ Your agent dropped you' : ev.kind === 'POACH' ? '👀 A bigger agency is circling' : ev.kind === 'CONFLICT' ? '⚔️ Team conflict' : ev.kind === 'AFFORDABILITY' ? '💸 Team costs warning' : '🧭 Team advice',
+            body: ev.text, date: dateInfo.fullDateText, read: false,
+          });
+          repContracts.push(ev.text);
+        });
+      } catch (e) { console.warn('team review error', e); }
     }
 
     // 6. Process Booked Projects Through Multi-Stage Pipeline
@@ -2564,20 +2570,27 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Wrapped filming! Automatic Immediate Theatrical Box Office Debut
           // REAL COMMISSIONS: agent takes % of acting salaries; manager takes % of franchise/sequel deals he packaged
           const grossSalary = book.salary;
-          let agentCommission = 0;
-          if (p.representation?.agent?.signed) {
-            agentCommission = Math.floor(grossSalary * ((p.representation.agent.commissionPercent || 0) / 100));
+          const lawStateNow = RepresentationService.getState();
+          const split = commissionSplit(grossSalary, {
+            agent: p.representation?.agent?.signed ? p.representation.agent : null,
+            manager: p.representation?.manager?.signed ? p.representation.manager : null,
+            lawyer: lawStateNow.lawFirm.hiredFirmTier !== 'None' ? { name: lawStateNow.lawFirm.hiredFirmTier } : null,
+          });
+          const agentCommission = split.lines.find((l) => l.role === 'Agent')?.amount || 0;
+          const managerCommission = split.lines.find((l) => l.role === 'Manager')?.amount || 0;
+          const lawyerCommission = split.lines.find((l) => l.role === 'Lawyer')?.amount || 0;
+          split.lines.forEach((l) => { commissionLedger.push(l); commissionExpensesThisWeek += l.amount; });
+          if (p.representation?.manager?.signed && managerCommission > 0) {
+            p.representation.manager.totalCommissionEarned = (p.representation.manager.totalCommissionEarned || 0) + managerCommission;
           }
-          let managerCommission = 0;
-          if ((book.isFranchise || book.isSequel) && p.representation?.manager?.signed) {
-            managerCommission = Math.floor(grossSalary * ((p.representation.manager.commissionPercent || 0) / 100));
-          }
-          const netPay = grossSalary - agentCommission - managerCommission;
-          salaryEarnedThisWeek += netPay;
+          const netPay = split.net;
+          salaryEarnedThisWeek += grossSalary; // gross income; commissions are expense bank lines
           // INBOX SALARY DEPOSIT NOTIFICATION - so player sees payment clearly (user request: "get paid but don't see it")
           const commissionLines = [
             agentCommission > 0 ? `\n• Agent Commission (${p.representation?.agent?.name}, ${p.representation?.agent?.commissionPercent}%): -$${agentCommission.toLocaleString()}` : '',
-            managerCommission > 0 ? `\n• Manager Packaging Fee (${p.representation?.manager?.name}, ${p.representation?.manager?.commissionPercent}%): -$${managerCommission.toLocaleString()}` : '',
+            managerCommission > 0 ? `\n• Manager Commission (${p.representation?.manager?.name}, ${normalizeManagerCommission(p.representation?.manager?.commissionPercent)}%): -$${managerCommission.toLocaleString()}` : '',
+            lawyerCommission > 0 ? `\n• Entertainment Lawyer (${lawStateNow.lawFirm.hiredFirmTier}, 5%): -$${lawyerCommission.toLocaleString()}` : '',
+            split.stackWarning ? `\n⚠️ ${split.stackWarning}` : '',
           ].filter(Boolean).join('');
           newInboxMessages.unshift({
             id: `msg_salary_deposit_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -2751,7 +2764,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         syndicationEarnedThisWeek += royaltyBreakdown.syndicationRoyalties;
         internationalEarnedThisWeek += royaltyBreakdown.internationalRoyalties;
 
-        royaltiesEarnedThisWeek += royaltyBreakdown.totalGrossRoyalties;
+        // Backend audit: studio statements short participations by ~8%;
+        // your lawyer recovers a share of the shortfall, the rest is lost.
+        // Agent/manager commission applies to backend+residuals (real).
+        {
+          const lawTierNow = RepresentationService.getState().lawFirm.hiredFirmTier;
+          const shortfall = Math.floor((royaltyBreakdown.backend || 0) * 0.08);
+          const audit = backendAudit(shortfall, lawTierNow);
+          const commissionable = (royaltyBreakdown.backend || 0) + (royaltyBreakdown.residuals || 0);
+          const rSplit = commissionSplit(commissionable, {
+            agent: p.representation?.agent?.signed ? p.representation.agent : null,
+            manager: p.representation?.manager?.signed ? p.representation.manager : null,
+            lawyer: null, // lawyer already took 5% at deal papering; audit is retainer work
+          });
+          rSplit.lines.forEach((l) => { commissionLedger.push(l); commissionExpensesThisWeek += l.amount; });
+          royaltiesEarnedThisWeek += royaltyBreakdown.totalGrossRoyalties - audit.lost;
+          if (audit.recovered > 0) repLawFirm.push(`Backend audit recovered $${audit.recovered.toLocaleString()} of $${shortfall.toLocaleString()} studio shortfall on '${movie.movieTitle}'.`);
+          else if (shortfall > 0 && lawTierNow === 'None') repLawFirm.push(`Studio shorted backend by $${shortfall.toLocaleString()} on '${movie.movieTitle}' — no lawyer, no audit, money lost.`);
+        }
 
         if (movie.inCinemas && addedGross > 0) {
           boxOfficeWeeklyGrossThisWeek += addedGross;
@@ -3481,6 +3511,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       securityExpensesThisWeek +
       prRetainerExpensesThisWeek +
       legalRetainerExpensesThisWeek +
+      commissionExpensesThisWeek +
       writerExpensesThisWeek +
       advisorExpensesThisWeek +
       healthExpensesThisWeek +
@@ -3521,7 +3552,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         charityDonatedThisWeek: charityDeltaThisWeek(repNow?.charities || []),
         studioExpensesThisWeek: studioExpenseDeltaThisWeek(studioFinTax?.financials || []),
         businessLossesThisWeek: negBusinessLoss,
-        retainersThisWeek: legalRetainerExpensesThisWeek + prRetainerExpensesThisWeek,
+        retainersThisWeek: legalRetainerExpensesThisWeek + prRetainerExpensesThisWeek + commissionExpensesThisWeek,
         accountantTier: empireNow?.taxState?.accountantTier || 'None',
         incorporated: !!empireNow?.holdingCompany?.isFormed,
         lawyerActive: (repNow?.lawFirm?.hiredFirmTier || 'None') !== 'None',
@@ -3705,6 +3736,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       weeklyTxList.push({ id: `tx_secexp_${Date.now()}_11`, title: 'Personal Security Detail', amount: -securityExpensesThisWeek, type: 'EXPENSE', category: 'SECURITY', dateText: dateInfo.fullDateText, week: newWeek });
     }
 
+    for (const [i, led] of commissionLedger.entries()) {
+      weeklyTxList.push({ id: `tx_comm_${Date.now()}_${i}`, title: `${led.role} Commission — ${led.name} (${led.percent}%)`, amount: -led.amount, type: 'EXPENSE', category: 'REPRESENTATION', dateText: dateInfo.fullDateText, week: newWeek });
+    }
     // Social payouts MUST appear as bank transaction lines (they used to
     // credit silently, which is why the money looked fake).
     for (const [i, led] of socialPayoutLedger.entries()) {

@@ -129,7 +129,7 @@ export const AGENT_POOL: AgentInfo[] = AGENT_SEEDS.map((s, i) => ({
   name: s.n,
   agencyName: s.agency,
   avatarUrl: portraitForName(s.n, `agent_${i + 1}`),
-  commissionPercent: s.cut,
+  commissionPercent: Math.min(10, s.cut), // guild cap: agents max 10%
   minTalentAverage: 0,
   minLeadRoles: 0,
   minFameXp: s.tier === 1 ? 0 : s.tier === 2 ? 300 : s.tier === 3 ? 1500 : 4000,
@@ -144,10 +144,10 @@ export const AGENT_POOL: AgentInfo[] = AGENT_SEEDS.map((s, i) => ({
   breachPenalty: s.penalty,
   leadFlowWeeks: s.lead,
   dealCap: s.cap * 1000000,
-  fanBonusPercent: s.fan,
+  fanBonusPercent: 0, // agents do not manufacture fans
   negotiationBonus: s.neg,
-  residualBonusPercent: s.res,
-  royaltyRangeText: s.royalty,
+  residualBonusPercent: 0, // residuals are guild formula, not agent magic
+  royaltyRangeText: 'Backend via contract',
   pitchMessage: `${s.n} of ${s.agency} believes in your star power. "${s.spec}." Review the offer below.`,
 }));
 
@@ -155,14 +155,14 @@ export const MANAGER_POOL: ManagerInfo[] = MANAGER_SEEDS.map((s, i) => ({
   id: `manager_${i + 1}`,
   name: s.n,
   company: s.company,
-  commissionPercent: s.cut,
+  commissionPercent: Math.min(15, Math.max(10, s.cut + 3)), // managers 10-15%, commission only
   signed: false,
   avatarUrl: portraitForName(s.n, `manager_${i + 1}`),
   tier: s.tier,
   tierName: TIER_NAMES[s.tier],
   rating: s.rating,
   specialty: s.spec,
-  yearlySalary: s.salary,
+  yearlySalary: 0, // managers take commission, not salary
   contractLengthWeeks: s.contract,
   weeksRemaining: s.contract,
   breachPenalty: s.penalty,

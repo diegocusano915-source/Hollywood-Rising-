@@ -89,7 +89,7 @@ export const RepresentationView: React.FC<RepresentationViewProps> = ({ onBack }
 
   const handleHireManager = (mgr: ManagerInfo) => {
     const totalCost = Math.floor(((mgr.yearlySalary || 0) * (mgr.contractLengthWeeks || 52)) / 52);
-    if (!window.confirm(`Sign with ${mgr.name} (${mgr.company})?\n\n• Salary: $${(mgr.yearlySalary || 0).toLocaleString()}/yr\n• Total paid upfront: $${totalCost.toLocaleString()}\n• Contract: ${((mgr.contractLengthWeeks || 52) / 52).toFixed(1)} year(s)\n• Breach penalty: $${(mgr.breachPenalty || 0).toLocaleString()}`)) {
+    if (!window.confirm(`Sign with ${mgr.name} (${mgr.company})?\n\n• Commission: ${mgr.commissionPercent}% of entertainment income (no salary)\n• Contract: ${((mgr.contractLengthWeeks || 52) / 52).toFixed(1)} year(s)\n• Breach penalty: $${(mgr.breachPenalty || 0).toLocaleString()}`)) {
       return;
     }
     const res = hireManager(mgr);
@@ -289,19 +289,19 @@ export const RepresentationView: React.FC<RepresentationViewProps> = ({ onBack }
                         <span className="font-black text-white">up to ${((agent.dealCap || 0) / 1000000).toFixed(0)}M</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
-                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Fan Bonus</span>
-                        <span className="font-black text-emerald-300">+{agent.fanBonusPercent}%</span>
+                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Specialty Fit</span>
+                        <span className="font-black text-emerald-300">{agent.specialty}</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
                         <span className="text-[9px] text-gray-500 uppercase block font-bold">Negotiation</span>
                         <span className="font-black text-cyan-300">+{agent.negotiationBonus}%</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
-                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Residual Bonus</span>
-                        <span className="font-black text-white">+{agent.residualBonusPercent}%</span>
+                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Commission Cap</span>
+                        <span className="font-black text-white">10% max</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
-                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Royalty Range</span>
+                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Backend</span>
                         <span className="font-black text-white">{agent.royaltyRangeText || '—'}</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
@@ -393,7 +393,7 @@ export const RepresentationView: React.FC<RepresentationViewProps> = ({ onBack }
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="bg-black/40 p-3 rounded-xl border border-white/10">
                   <span className="text-[9px] text-gray-500 uppercase font-bold block">Salary (upfront)</span>
-                  <span className="font-black text-white">${(currentManager.yearlySalary || 0).toLocaleString()}/yr</span>
+                  <span className="font-black text-white">Commission only</span>
                 </div>
                 <div className="bg-black/40 p-3 rounded-xl border border-white/10">
                   <span className="text-[9px] text-gray-500 uppercase font-bold block">Contract Left</span>
@@ -454,7 +454,7 @@ export const RepresentationView: React.FC<RepresentationViewProps> = ({ onBack }
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
                         <span className="text-[9px] text-gray-500 uppercase block font-bold">Salary / Year</span>
-                        <span className="font-black text-white">${(mgr.yearlySalary || 0).toLocaleString()}</span>
+                        <span className="font-black text-white">No salary</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
                         <span className="text-[9px] text-gray-500 uppercase block font-bold">Paid Upfront</span>
@@ -499,7 +499,7 @@ export const RepresentationView: React.FC<RepresentationViewProps> = ({ onBack }
       {/* Footer explanation */}
       <div className="p-4 rounded-2xl bg-black/40 border border-white/10 text-[10px] text-gray-500 leading-relaxed space-y-1">
         <p className="font-black text-gray-400 uppercase tracking-wider flex items-center gap-2"><Zap className="w-3.5 h-3.5 text-amber-400" /> How it works</p>
-        <p>• <strong className="text-gray-300">Agents</strong> auto-submit you to real Callboard roles (1 every few weeks by tier), take a % commission from your acting salaries, and unlock brand endorsements. Elite agents demand high Fame XP before they'll take you on.</p>
+        <p>• <strong className="text-gray-300">Agents</strong> auto-submit you to real Callboard roles (1 every few weeks by tier), take max 10% commission (guild cap), submit you by specialty/tier cadence; managers take 10-15% with no salary and run strategy/brand; lawyers paper deals at 5% and audit backend; publicists are retainer-only. Full stack can reach 30% before tax. Elite agents demand high Fame XP before they'll take you on.</p>
         <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Nike, Mercedes, Omega), and handle bankroll & interviews. Salary is paid <strong className="text-gray-300">upfront</strong> for the full contract term.</p>
         <p>• Breaking a contract early = breach penalty. When contracts end at term, no penalty.</p>
       </div>
