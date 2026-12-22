@@ -74,6 +74,7 @@ import { RelationshipEngine } from '../services/relationshipService';
 import { generatePerson } from '../services/personGeneratorService';
 import { ActiveJob, TransactionRecord } from '../types/network';
 import { ScandalItem } from '../types/representation';
+import { DramaState, DramaSnapshot, loadDramaState, saveDramaState, processDramaWeek, resolveDramaChoice } from '../services/npcDramaService';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -163,6 +164,8 @@ interface GameContextType {
   /** Awards-season race state + real social following (fan-vote bodies). */
   awardsSeason: AwardsSeasonState;
   socialFollowers: number;
+  dramaState: DramaState;
+  chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
   chooseAwardMoment: (choiceId: string) => { success: boolean; message: string };
   addTimelineEvent: (event: Omit<TimelineEvent, 'id'>) => void;
@@ -238,6 +241,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedFycMovieId, setSelectedFycMovieId] = useState<string | null>(null);
   const [awardCeremonyData, setAwardCeremonyData] = useState<AwardCeremonyResult | null>(null);
   const [taxStatementData, setTaxStatementData] = useState<import('../components/modals/TaxStatementModal').TaxStatementData | null>(null);
+  const [dramaState, setDramaState] = useState<DramaState>(() => loadDramaState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -273,6 +277,70 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const socialFollowersValue = useMemo(() => getSocialFollowers(), [saveData]);
+
+  const buildDramaSnapshot = (player: Player, rels: NpcProfile[], booked: BookedProject[], released: ReleasedMovie[]): DramaSnapshot => {
+    const partnerNpc = rels.find((r) => r.id === player.activeRelationshipId)
+      || rels.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+    let rivals: DramaSnapshot['rivals'] = [];
+    try { rivals = (EmpireService.getState(player).rivalries || []).map((r: any) => ({ name: r.name, heatLevel: r.heatLevel, rivalryScore: r.rivalryScore, resolved: r.resolved })); } catch { /* no rivals yet */ }
+    let scandals: DramaSnapshot['activeScandals'] = [];
+    try { scandals = RepresentationService.getActiveScandals().map((sc: any) => ({ title: sc.title || sc.headline || 'Scandal', severity: sc.severity || 'MINOR' })); } catch { /* none */ }
+    return {
+      week: player.dateWeek, year: player.dateYear,
+      playerName: `${player.firstName} ${player.lastName}`,
+      fans: player.fans || 0, fameXp: player.fameXp || 0,
+      publicReputation: player.publicReputation ?? 50, industryRespect: player.industryRespect ?? 50,
+      moviesCompleted: player.moviesCompleted || 0, awardsWon: player.awardsWon || 0,
+      rivals,
+      partner: partnerNpc ? { name: partnerNpc.name, stage: partnerNpc.stage, affection: partnerNpc.relationshipLevel } : null,
+      booked: booked.map((b: any) => ({ title: b.movieTitle, studio: b.studio, coStars: b.coStars || b.cast || [], status: b.status, hypeScore: b.hypeScore })),
+      released: released.map((m) => ({ title: m.movieTitle, studio: m.studio, worldwideGross: m.worldwideGross || 0, budget: m.budget, inCinemas: !!m.inCinemas, awardsNominated: m.awardsNominated, awardsWon: m.awardsWon || 0 })),
+      activeScandals: scandals,
+      agentName: player.representation?.agent?.signed ? player.representation.agent.name : null,
+      managerName: player.representation?.manager?.signed ? player.representation.manager.name : null,
+      socialFollowers: getSocialFollowers(),
+    };
+  };
+
+  const applyDramaEffects = (effects: ReturnType<typeof resolveDramaChoice>['effects'], baseSave: SaveData): SaveData => {
+    const player = { ...baseSave.player };
+    player.fans = Math.max(0, (player.fans || 0) + effects.fansDelta);
+    player.fameXp = Math.max(0, (player.fameXp || 0) + effects.fameXpDelta);
+    player.money = Math.max(0, (player.money || 0) + effects.moneyDelta);
+    player.publicReputation = Math.max(0, Math.min(100, (player.publicReputation ?? 50) + effects.publicRepDelta));
+    player.industryRespect = Math.max(0, Math.min(100, (player.industryRespect ?? 50) + effects.industryDelta));
+    player.sequelLeverage = Math.max(0, (player.sequelLeverage || 0) + effects.awardsMomentumDelta);
+    let relationships = baseSave.relationships;
+    if (effects.partnerAffectionDelta !== 0) {
+      const partnerNpc = relationships.find((r) => r.id === player.activeRelationshipId)
+        || relationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+      if (partnerNpc) relationships = relationships.map((r) => r.id === partnerNpc.id
+        ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + effects.partnerAffectionDelta)) } : r);
+    }
+    let releasedMovies = baseSave.releasedMovies;
+    if (effects.boxOfficeBuzzDelta !== 0) {
+      releasedMovies = releasedMovies.map((m) => m.inCinemas
+        ? { ...m, audienceRating: Math.max(0, Math.min(100, m.audienceRating + effects.boxOfficeBuzzDelta)) } : m);
+    }
+    if (effects.socialDriftPct !== 0) {
+      try {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + effects.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      } catch { /* socials not created yet */ }
+    }
+    return { ...baseSave, player, relationships, releasedMovies };
+  };
+
+  const chooseDrama = (arcId: string, choiceId: string) => {
+    const snap = buildDramaSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
+    const res = resolveDramaChoice(dramaState, arcId, choiceId, snap);
+    saveDramaState(res.state); setDramaState(res.state);
+    updateSave(applyDramaEffects(res.effects, saveData));
+    return { success: true, message: res.message };
+  };
 
   const launchAwardCampaign = (
     movieId: string,
@@ -3665,6 +3733,44 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     p.fans = Math.max(0, startFans + fansGainedThisWeek);
     p.fameXp = Math.max(0, startFame + fameGainedThisWeek + Math.min(0, relFameDelta));
 
+    // NPC DRAMA ENGINE — arcs from real state only; effects land on real
+    // fans/money/reputation/partner/box-office buzz/social followers.
+    try {
+      const dramaSnap = buildDramaSnapshot(p, updatedRelationships, updatedBookedProjects, finalReleasedMovies);
+      const dramaRes = processDramaWeek(loadDramaState(), dramaSnap);
+      saveDramaState(dramaRes.state); setDramaState(dramaRes.state);
+      dramaRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      dramaRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_drama_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'SOCIAL', sender: 'Hollywood Insider', senderRole: 'Drama Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      const de = dramaRes.effects;
+      p.fans = Math.max(0, p.fans + de.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + de.fameXpDelta);
+      p.money = Math.max(0, p.money + de.moneyDelta);
+      p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + de.publicRepDelta));
+      p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + de.industryDelta));
+      p.sequelLeverage = Math.max(0, (p.sequelLeverage || 0) + de.awardsMomentumDelta);
+      if (de.partnerAffectionDelta !== 0) {
+        const partnerNpc = updatedRelationships.find((r) => r.id === p.activeRelationshipId)
+          || updatedRelationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+        if (partnerNpc) updatedRelationships = updatedRelationships.map((r) => r.id === partnerNpc.id
+          ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + de.partnerAffectionDelta)) } : r);
+      }
+      if (de.boxOfficeBuzzDelta !== 0) {
+        finalReleasedMovies.forEach((m) => { if (m.inCinemas) m.audienceRating = Math.max(0, Math.min(100, m.audienceRating + de.boxOfficeBuzzDelta)); });
+      }
+      if (de.socialDriftPct !== 0) {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + de.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      }
+    } catch (e) { console.error('NPC drama tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -4418,6 +4524,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         launchFycCampaign,
         awardsSeason: awardsSeasonValue,
         socialFollowers: socialFollowersValue,
+        dramaState,
+        chooseDrama,
         launchAwardCampaign,
         chooseAwardMoment,
         addTimelineEvent,
