@@ -18,6 +18,8 @@ import {
   StudioDecision,
 } from '../types/game';
 import { Player } from '../types/game';
+import { estimateClaims, fileClaims, processRebateWeek, takeBridgeLoan, complianceCost, pendingRebateTotal } from './rebateEngine';
+export { REBATE_JURISDICTIONS, jurisdictionForLocation, qualifyRebate, bridgeQuote, pendingRebateTotal, CARD_CASHBACK_PCT } from './rebateEngine';
 
 const KEY = 'HR_PERSONAL_STUDIO_V2';
 
@@ -152,7 +154,7 @@ export function defaultStudioState(): PersonalStudioState {
     financials: [],
     sold: false,
     logoMark: 'star', logoColor: '#f59e0b', motto: '', prestige: 0, lotTier: 1,
-    staff: [], incubator: [], rivals: [], eventLog: [], debtOwed: 0, insolventWeeks: 0, bankrupt: false,
+    staff: [], incubator: [], rivals: [], eventLog: [], debtOwed: 0, insolventWeeks: 0, bankrupt: false, rebateClaims: [],
   };
 }
 
@@ -282,12 +284,21 @@ export function setBudgetAndToProduction(state: PersonalStudioState, projectId: 
   proj.finance = { ...finance, debtOwed: parts.debt };
   state.debtOwed = (state.debtOwed || 0) + parts.debt;
   addFin(state, { type: 'COST', category: 'Budget', projectId, projectTitle: proj.title, amount: budget }, week, year);
-  if (parts.incentive > 0) addFin(state, { type: 'INCOME', category: 'TaxIncentive', projectId, projectTitle: proj.title, amount: parts.incentive }, week, year);
+  // Roadmap 9: rebates are NOT banked up front. Estimated from shoot
+  // locations now, filed at wrap, audited, paid weeks later (or denied).
+  state.rebateClaims = state.rebateClaims || [];
+  if (proj.locations.length) {
+    for (const c of estimateClaims(proj, week, year)) {
+      const ex = state.rebateClaims.find((x) => x.id === c.id);
+      if (!ex) state.rebateClaims.unshift(c);
+      else if (ex.status === 'ESTIMATED' || ex.status === 'INELIGIBLE') Object.assign(ex, c);
+    }
+  }
   if (parts.presale > 0) addFin(state, { type: 'INCOME', category: 'Presale', projectId, projectTitle: proj.title, amount: parts.presale }, week, year);
   logEvent(state, `🎥 "${proj.title}" into production: $${budget.toLocaleString()} budget (${finance.equityPct}% equity, ${finance.debtPct}% debt at ${finance.interestRate}%).`);
   recomputeStudioValue(state);
   saveStudioState(state);
-  return { success: true, message: `Budget set! Equity due now $${parts.cashDueNow.toLocaleString()} (debt $${parts.debt.toLocaleString()}, incentive $${parts.incentive.toLocaleString()}, presale $${parts.presale.toLocaleString()}).`, cashDueNow: parts.cashDueNow };
+  return { success: true, message: `Budget set! Equity due now $${parts.cashDueNow.toLocaleString()} (debt $${parts.debt.toLocaleString()}, presale $${parts.presale.toLocaleString()}). Tax rebate is estimated from shoot locations and paid months after wrap if audit passes — bridge it in Finance if cash is tight.`, cashDueNow: parts.cashDueNow };
 }
 
 // Cast offer status color: green if within budget & >= actor fee, gray if close, red if too low
@@ -335,6 +346,14 @@ export function processStudioWeek(state: PersonalStudioState, player: Player, we
     moneyDelta -= oh.total + interest;
     addFin(state, { type: 'COST', category: 'Overhead', projectTitle: state.name, amount: oh.total + interest }, wk, yr);
   }
+
+  // Rebate payouts / bridge interest (roadmap 9): delayed real cash.
+  const reb = processRebateWeek(state, wk, yr);
+  if (reb.moneyDelta !== 0) {
+    moneyDelta += reb.moneyDelta;
+    addFin(state, { type: 'INCOME', category: 'TaxRebate', projectTitle: state.name, amount: reb.moneyDelta }, wk, yr);
+  }
+  reb.messages.forEach((m) => { messages.push(m); logEvent(state, m); });
 
   // Incubator unknowns develop toward their ceiling; breakout on buzz.
   (state.incubator || []).forEach((t) => {
@@ -559,7 +578,7 @@ export function toggleLocation(proj: StudioProject, name: string, allocationPct:
 }
 
 // START FILMING: validates cast accepted + locations set, computes ratings, moves to Distribution
-export function startFilming(state: PersonalStudioState, projectId: string): { success: boolean; message: string } {
+export function startFilming(state: PersonalStudioState, projectId: string, week = 1, year = 2026): { success: boolean; message: string } {
   const proj = state.projects.find((p) => p.id === projectId);
   if (!proj) return { success: false, message: 'Project not found.' };
   if (proj.cast.length === 0) return { success: false, message: 'Hire at least one actor first.' };
@@ -571,8 +590,10 @@ export function startFilming(state: PersonalStudioState, projectId: string): { s
   proj.ratings = computeProjectRatings(proj, state);
   proj.overallRating = computeOverallRating(proj.ratings);
   proj.stage = 'Distribution';
+  const rebateMsgs = fileClaims(state, proj, week, year);
+  rebateMsgs.forEach((m) => logEvent(state, m));
   saveStudioState(state);
-  return { success: true, message: `🎬 Filming wrapped! "${proj.title}" moved to Distribution (Rating ${proj.overallRating}/100).` };
+  return { success: true, message: `🎬 Filming wrapped! "${proj.title}" moved to Distribution (Rating ${proj.overallRating}/100). ${rebateMsgs.join(' ')}` };
 }
 
 // RENEWAL CHECK: movie ×2 / series ×3 target on completion
@@ -1205,3 +1226,42 @@ export function resolveDecision(state: PersonalStudioState, projectId: string | 
   saveStudioState(state);
   return { success: true, message: `${choice.label}. ${choice.note}`, newMoney: money - choice.cost };
 }
+
+// ---------- Roadmap 9: rebate compliance + bridge ----------
+export function setRebateCompliance(state: PersonalStudioState, projectId: string, localCrewPct: number, culturalPoints: number, money: number, week = 1, year = 2026) {
+  const proj = state.projects.find((p) => p.id === projectId);
+  if (!proj) return { success: false, message: 'Project not found.', newMoney: money };
+  if (proj.stage !== 'Production' && proj.stage !== 'Development') return { success: false, message: 'Compliance is set before wrap — this shoot already wrapped.', newMoney: money };
+  const crew = Math.max(0, Math.min(100, Math.round(localCrewPct)));
+  const culture = Math.max(0, Math.min(31, Math.round(culturalPoints)));
+  const newCost = complianceCost(proj.totalBudget, crew, culture);
+  const oldCost = complianceCost(proj.totalBudget, proj.localCrewPct ?? 50, proj.culturalPoints ?? 0);
+  const delta = Math.max(0, newCost - oldCost);
+  if (money < delta) return { success: false, message: `Local crew/cultural compliance costs $${delta.toLocaleString()} more — you don't have it.`, newMoney: money };
+  proj.localCrewPct = crew; proj.culturalPoints = culture;
+  if (delta > 0) addFin(state, { type: 'COST', category: 'RebateCompliance', projectId: proj.id, projectTitle: proj.title, amount: delta }, week, year);
+  // Refresh estimates with new compliance
+  state.rebateClaims = state.rebateClaims || [];
+  if (proj.locations.length && proj.totalBudget > 0) {
+    for (const c of estimateClaims(proj, week, year)) {
+      const ex = state.rebateClaims.find((x) => x.id === c.id);
+      if (!ex) state.rebateClaims.unshift(c);
+      else if (ex.status === 'ESTIMATED' || ex.status === 'INELIGIBLE') Object.assign(ex, c);
+    }
+  }
+  saveStudioState(state);
+  const est = (state.rebateClaims || []).filter((c) => c.projectId === proj.id && c.status === 'ESTIMATED').reduce((a, c) => a + c.estimatedAmount, 0);
+  return { success: true, message: `Compliance set: ${crew}% local crew, ${culture} cultural points${delta ? ` (-$${delta.toLocaleString()})` : ''}. Estimated rebate $${est.toLocaleString()} if locations qualify.`, newMoney: money - delta };
+}
+
+export function bridgeRebateClaim(state: PersonalStudioState, claimId: string, week = 1, year = 2026) {
+  const r = takeBridgeLoan(state, claimId, week, year);
+  if (r.success) {
+    const claim = (state.rebateClaims || []).find((c) => c.id === claimId);
+    addFin(state, { type: 'INCOME', category: 'BridgeLoan', projectId: claim?.projectId, projectTitle: claim?.projectTitle, amount: r.moneyDelta }, week, year);
+    logEvent(state, r.message);
+    saveStudioState(state);
+  }
+  return r;
+}
+export { pendingRebateTotal as pendingRebates };

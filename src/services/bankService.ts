@@ -7,6 +7,8 @@
  * as transaction lines by the caller.
  */
 import { BankAccount, BankAlert, BankLoan, GeneratedLoanOffer, LoanKind, SavingsGoal, TransactionRecord } from '../types/network';
+import { cashbackForCharge, CARD_CASHBACK_PCT } from './rebateEngine';
+export { CARD_CASHBACK_PCT, cashbackForCharge };
 
 export const NPC_BANKS = [
   { name: 'Century Trust Bank', tagline: 'Old money, strict underwriting', rateAdj: -0.4, feePct: 0.01, maxDtiPct: 36 },
@@ -212,6 +214,23 @@ export function processBankWeek(bank: BankAccount, cashAvailable: number, week: 
     }
     bank.cardBalances[cardId] = Math.max(0, balance);
   }
+  // Cashback (roadmap 9): accrued on charges, paid as statement credit
+  // every 4 weeks — reduces the card balance, never invented cash.
+  bank.cardCashbackPending = bank.cardCashbackPending || {};
+  if (week % 4 === 0) {
+    for (const [cardId, pending] of Object.entries(bank.cardCashbackPending)) {
+      if (!pending || pending <= 0) continue;
+      const bal = bank.cardBalances[cardId] || 0;
+      const credit = Math.min(pending, bal);
+      if (credit > 0) {
+        bank.cardBalances[cardId] = bal - credit;
+        bank.cardCashbackPending[cardId] = pending - credit;
+        bank.cardCashbackEarned = (bank.cardCashbackEarned || 0) + credit;
+        txs.push(tx(`Cashback statement credit (${CARD_CASHBACK_PCT[cardId] || 0}%)`, credit, 'INCOME', 'CASHBACK', week));
+        logs.push(`💳 Cashback statement credit +$${credit.toLocaleString()} applied to card balance.`);
+      }
+    }
+  }
   const util = cardUtilizationPct(bank);
   if (util > 80) { bank.creditScore = clampScore(bank.creditScore - 3); }
   else if (util > 0 && util < 30 && Object.keys(bank.cardBalances).length) { bank.creditScore = clampScore(bank.creditScore + 1); }
@@ -252,7 +271,7 @@ export function fileBankruptcy(bank: BankAccount, week: number): { discharged: n
     else { discharged += loan.balanceRemaining; loan.status = 'DISCHARGED'; bank.loanHistory = [loan, ...(bank.loanHistory || [])]; }
   }
   const cardDebt = Object.values(bank.cardBalances || {}).reduce((a, b) => a + b, 0);
-  discharged += cardDebt; bank.cardBalances = {};
+  discharged += cardDebt; bank.cardBalances = {}; bank.cardCashbackPending = {};
   bank.activeLoans = keep;
   bank.creditScore = clampScore(Math.min(bank.creditScore, 400) - 60);
   bank.bankruptcy = { filedWeek: week, dischargedDebt: discharged, untilWeek: week + 52 };

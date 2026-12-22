@@ -18,8 +18,8 @@ const CARD_TIERS = [
   { id: 'card_basic', name: 'Beverly Hills Basic', minCredit: 300, limit: 2500, fee: 0, perk: 'Starter card · builds credit' },
   { id: 'card_silver', name: 'Rodeo Silver Rewards', minCredit: 500, limit: 10000, fee: 95, perk: '1% cashback dining' },
   { id: 'card_gold', name: 'Century Gold Reserve', minCredit: 620, limit: 30000, fee: 250, perk: '2% cashback · lounge access' },
-  { id: 'card_platinum', name: 'Hollywood Platinum', minCredit: 720, limit: 100000, fee: 695, perk: 'VIP concierge · red carpet' },
-  { id: 'card_black', name: 'Century Black', minCredit: 800, limit: 500000, fee: 5000, perk: 'Private jet booking line' },
+  { id: 'card_platinum', name: 'Hollywood Platinum', minCredit: 720, limit: 100000, fee: 695, perk: '3% cashback · VIP concierge' },
+  { id: 'card_black', name: 'Century Black', minCredit: 800, limit: 500000, fee: 5000, perk: '4% cashback · private jet line' },
 ];
 const $ = (v: number) => `$${Math.round(v).toLocaleString()}`;
 const signed = (v: number) => `${v >= 0 ? '+' : '−'}$${Math.abs(Math.round(v)).toLocaleString()}`;
@@ -101,12 +101,14 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
     const amt = Math.min(5000, Math.max(100, Math.floor(c.limit * 0.02)));
     const bal = bank.cardBalances?.[c.id] || 0;
     if (bal + amt > c.limit) return say('Over limit — pay balance down first.');
+    const cb = Bank.cashbackForCharge(c.id, amt);
     patchBank({
       cardBalances: { ...(bank.cardBalances || {}), [c.id]: bal + amt },
+      cardCashbackPending: { ...(bank.cardCashbackPending || {}), [c.id]: (bank.cardCashbackPending?.[c.id] || 0) + cb },
       cardUsageCount: (bank.cardUsageCount || 0) + 1,
       transactionHistory: [Bank.tx(`${c.name} purchase`, -amt, 'EXPENSE', 'CREDIT_CARD', week), ...(bank.transactionHistory || [])].slice(0, 200),
     });
-    say(`Charged ${$(amt)} to ${c.name}. Minimum ${$(Bank.cardMinimumPayment(bal + amt))}/wk auto-pays.`);
+    say(`Charged ${$(amt)} to ${c.name}${cb ? ` · +${$(cb)} cashback pending (statement credit every 4 wks)` : ''}. Minimum ${$(Bank.cardMinimumPayment(bal + amt))}/wk auto-pays.`);
   };
   const payCard = (c: typeof CARD_TIERS[0]) => {
     const bal = bank.cardBalances?.[c.id] || 0; if (bal <= 0) return say('No balance.');
@@ -358,7 +360,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
 
         {tab === 'CARDS' && (
           <div className="space-y-3">
-            <p className="text-[11px] text-gray-400">Real balances: charges add debt, minimums auto-pay weekly, interest 24% APR on balance. Utilization {Bank.cardUtilizationPct(bank)}% — keep under 30% to build credit.</p>
+            <p className="text-[11px] text-gray-400">Real balances: charges add debt, minimums auto-pay weekly, interest 24% APR on balance. Cashback accrues on charges and pays as a statement credit every 4 weeks. Utilization {Bank.cardUtilizationPct(bank)}% — keep under 30% to build credit.</p>
             {CARD_TIERS.map((c) => {
               const owned = (bank.creditCards || []).includes(c.id);
               const bal = bank.cardBalances?.[c.id] || 0;
@@ -375,6 +377,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                   <div className="flex justify-between mt-3 text-[11px] font-mono">
                     <span>Balance <b>{$(bal)}</b></span><span>Limit <b>{$(c.limit)}</b></span>
                     {owned && bal > 0 && <span>Min due <b>{$(Bank.cardMinimumPayment(bal))}/wk</b></span>}
+                    {owned && (bank.cardCashbackPending?.[c.id] || 0) > 0 && <span className="text-emerald-300">Cashback pending <b>{$(bank.cardCashbackPending?.[c.id] || 0)}</b></span>}
                   </div>
                   {owned && <div className="h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden"><div className={`h-full rounded-full ${bal / c.limit > 0.8 ? 'bg-red-400' : 'bg-emerald-400'}`} style={{ width: `${Math.min(100, (bal / c.limit) * 100)}%` }} /></div>}
                   <div className="flex gap-2 mt-4">
