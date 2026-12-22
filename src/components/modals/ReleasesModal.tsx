@@ -306,11 +306,11 @@ export const ReleasesModal: React.FC = () => {
                       </div>
                       <div>
                         <span className="text-[9px] text-gray-400 block font-bold uppercase">Streaming Rev</span>
-                        <span className="font-extrabold text-sky-300">${((movie.streamingRevenue || 1200000) / 1000000).toFixed(1)}M</span>
+                        <span className="font-extrabold text-sky-300">${((movie.streamingRevenue || 0) / 1000000).toFixed(1)}M</span>
                       </div>
                       <div>
                         <span className="text-[9px] text-gray-400 block font-bold uppercase">Lifetime Royalties</span>
-                        <span className="font-extrabold text-emerald-400">${(movie.lifetimeRoyalties || (movie.playerEarnings * 0.05)).toLocaleString()}</span>
+                        <span className="font-extrabold text-emerald-400">${(movie.lifetimeRoyalties || 0).toLocaleString()}</span>
                       </div>
                     </div>
 

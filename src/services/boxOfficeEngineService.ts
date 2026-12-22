@@ -14,6 +14,53 @@
 import { BoxOfficeItem, BoxOfficeRecordItem, StudioPerformance } from '../types/world';
 import { ReleasedMovie } from '../types/game';
 import { AWARD_ACTOR_POOL } from '../database/representationDatabase';
+import { createRun, advanceRunWeek, runConsequences, RunState } from './boxOfficeRunService';
+
+const hashSeed = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+
+/** Apply a weekly-run state onto a chart item. Cumulative = sum of weekly grosses, never pre-seeded. */
+function applyRun(item: BoxOfficeItem, run: RunState) {
+  const last = run.weeklyLog[run.weeklyLog.length - 1];
+  (item as any).runState = run;
+  item.weeklyGross = last ? last.worldwide : 0;
+  item.domesticGross = run.cumulativeDomestic;
+  item.internationalGross = run.cumulativeInternational;
+  item.worldwideGross = run.cumulativeWorldwide;
+  item.lifetimeGross = run.cumulativeWorldwide;
+  item.weeksReleased = Math.max(1, run.week);
+  item.weeksInRelease = item.weeksReleased;
+  item.inTheaters = run.status === 'in_theaters';
+  item.openingWeekendGross = run.opening.actuals || item.openingWeekendGross || 0;
+  (item as any).screens = run.screens;
+  (item as any).perScreenAverage = run.pta;
+  (item as any).admissions = run.weeklyLog.reduce((a, w) => a + w.admissions, 0);
+  (item as any).weeklyLog = run.weeklyLog;
+  (item as any).breakevenPct = runConsequences(run).breakevenPct;
+  (item as any).backendDue = run.backendDue;
+  (item as any).runStatus = run.status;
+  (item as any).openingDetail = run.opening;
+}
+function ensureRun(item: BoxOfficeItem, week: number, year: number): RunState {
+  if ((item as any).runState) return (item as any).runState as RunState;
+  const budget = item.budget || 30000000;
+  const run = createRun({
+    id: item.id, title: item.title, budget, paSpend: item.marketing || Math.floor(budget * 0.5),
+    genre: (item.genres && item.genres[0]) || 'Drama', studioPower: 70,
+    awareness: Math.min(95, 25 + Math.log10(Math.max(10, budget)) * 7),
+    firstChoice: Math.min(90, 15 + (item.audienceRating || 60) * 0.6),
+    cinemaScore: item.audienceRating || 65, criticRating: item.criticRating || 60,
+    audienceRating: item.audienceRating || 65, fanRush: 0.45,
+    releaseWeek: item.releaseWeek || week, releaseYear: item.releaseYear || year,
+    backendPercent: (item as any).backendPercent || 0,
+    platformRelease: budget < 8000000,
+  }, hashSeed(item.id));
+  // Legacy migration: keep already-earned cumulative, earn weekly from here
+  run.cumulativeDomestic = item.domesticGross || 0;
+  run.cumulativeInternational = item.internationalGross || 0;
+  run.cumulativeWorldwide = item.worldwideGross || run.cumulativeDomestic + run.cumulativeInternational;
+  run.week = Math.max(0, (item.weeksReleased || 1) - 1);
+  return run;
+}
 
 // REALISTIC THEATER FLOOR: a movie stops earning when weekly gross drops below this
 // (theaters drop slow titles). The chart floor equals the run floor - no junk on the chart.
@@ -21,8 +68,8 @@ const THEATER_FLOOR_WEEKLY_GROSS = 1250000;
 const MIN_CHART_WEEKLY_GROSS = THEATER_FLOOR_WEEKLY_GROSS;
 // Flat theatrical run caps: player movies 15 weeks, NPC movies 10 weeks.
 // No LEGS extensions — long runs must be earned at the floor, not by timer.
-export const PLAYER_MAX_WEEKS = 15;
-export const NPC_MAX_WEEKS = 10;
+export const PLAYER_MAX_WEEKS = 20; // earned run: hits leg to 20, flops pulled 4-6
+export const NPC_MAX_WEEKS = 20;
 
 const STORAGE_KEY = 'HOLLYWOOD_BOX_OFFICE_STATE_V1';
 
@@ -424,17 +471,15 @@ export class BoxOfficeEngineService {
   private static stateCache: BoxOfficeState | null = null;
 
   public static getState(): BoxOfficeState {
-    if (this.stateCache && this.stateCache.items && this.stateCache.items.length >= 200) {
-      return this.stateCache;
-    }
+    if (this.stateCache) return this.stateCache;
 
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (data) {
         const parsed: BoxOfficeState = JSON.parse(data);
-        if (parsed.items && parsed.items.length > 0) {
-          // Top up active items if under 200
-          parsed.items = this.ensureTop200Full(parsed.items, parsed.lastProcessedWeek || 1, parsed.lastProcessedYear || 2026);
+        if (parsed.items) {
+          // Migration: purge invented seed/filler films; chart = real releases only
+          parsed.items = parsed.items.filter((i: any) => !String(i.id).startsWith('bo_seed') && !String(i.id).startsWith('npc_fill'));
           this.stateCache = parsed;
           return parsed;
         }
@@ -444,7 +489,7 @@ export class BoxOfficeEngineService {
     }
 
     // Default Fallback Initial State
-    const seedChart = GENERATE_FULL_SEED_CHART();
+    const seedChart: BoxOfficeItem[] = []; // no seeded blockbusters: chart fills from real weekly releases
     const initialState: BoxOfficeState = {
       version: 1,
       lastProcessedWeek: 1,
@@ -452,98 +497,24 @@ export class BoxOfficeEngineService {
       items: seedChart,
       records: INITIAL_BOX_OFFICE_RECORDS,
       studios: this.calculateStudioPerformances(seedChart),
-      weeklyLogs: ['Hollywood Box Office & Release System initialized.'],
+      weeklyLogs: ['Box office chart starts empty — films appear only when they actually release.'],
     };
 
     this.saveState(initialState);
     return initialState;
   }
 
-  // Ensure Top 200 is always filled with 200 active movies
+  // Real chart only: films that actually released and are still earning.
+  // (Formerly invented filler to reach 200 — killed; chart size varies.)
   private static ensureTop200Full(
     items: BoxOfficeItem[],
-    week: number,
-    year: number
+    _week: number,
+    _year: number
   ): BoxOfficeItem[] {
-    // Active movies (inTheaters && weeklyGross >= realistic floor) - dynamic run caps
-    let validActive = items.filter((item) => {
-      if (!item.inTheaters) return false;
-      if ((item.weeklyGross || 0) < MIN_CHART_WEEKLY_GROSS && !item.isPlayerMovie) return false;
-      if (item.isPlayerMovie) {
-        return (item.weeksReleased || 1) <= PLAYER_MAX_WEEKS;
-      }
-      return (item.weeksReleased || 1) <= NPC_MAX_WEEKS;
-    });
-
-    const activeIds = new Set(validActive.map((i) => i.id));
-
-    // Top up to 200 items if under 200
-    while (validActive.length < 200) {
-      const newIndex = validActive.length + 1;
-      const studioObj = HOLLYWOOD_STUDIOS[Math.floor(Math.random() * HOLLYWOOD_STUDIOS.length)];
-      const genres = GENRES_LIST[Math.floor(Math.random() * GENRES_LIST.length)];
-      const prefix = MOVIE_TITLE_PREFIXES[Math.floor(Math.random() * MOVIE_TITLE_PREFIXES.length)];
-      const noun = MOVIE_TITLE_NOUNS[Math.floor(Math.random() * MOVIE_TITLE_NOUNS.length)];
-      const title = `${prefix} ${noun}`;
-      const director = DIRECTORS[Math.floor(Math.random() * DIRECTORS.length)];
-
-      const budget = Math.floor((40 + Math.random() * 210) * 1000000);
-      const marketing = Math.floor(budget * (0.4 + Math.random() * 0.5));
-      const criticRating = Math.floor(52 + Math.random() * 44);
-      const audienceRating = Math.floor(55 + Math.random() * 42);
-      const actor = AWARD_ACTOR_POOL[Math.floor(Math.random() * AWARD_ACTOR_POOL.length)];
-
-      // Estimate weekly gross based on target rank position - REALISTIC FLOOR
-      const targetRank = newIndex;
-      const baseWeekly = Math.max(MIN_CHART_WEEKLY_GROSS, Math.floor(95000000 / Math.pow(targetRank, 1.22)));
-      const openingGross = Math.max(baseWeekly * 2.2, Math.floor(budget * (0.18 + Math.random() * 0.35)));
-      const weeksReleased = Math.floor(1 + Math.random() * 9);
-
-      const newItem: BoxOfficeItem = {
-        id: `npc_fill_w${week}_y${year}_${newIndex}_${Math.random().toString(36).substring(2, 6)}`,
-        title,
-        type: 'Movie',
-        currentRank: targetRank,
-        previousRank: targetRank,
-        weeklyGross: baseWeekly,
-        openingWeekendGross: openingGross,
-        domesticGross: Math.floor(openingGross * 1.8 + baseWeekly * weeksReleased * 0.5),
-        internationalGross: Math.floor(openingGross * 2.2 + baseWeekly * weeksReleased * 0.6),
-        worldwideGross: 0,
-        lifetimeGross: 0,
-        weeksReleased,
-        weeksInRelease: weeksReleased,
-        movement: 'NEW',
-        studio: studioObj.name,
-        genres,
-        posterUrl: POSTERS[newIndex % POSTERS.length],
-        budget,
-        marketing,
-        criticRating,
-        audienceRating,
-        wordOfMouth: audienceRating,
-        inTheaters: true,
-        releaseWeek: Math.max(1, week - weeksReleased + 1),
-        releaseYear: year,
-        director,
-        leadActor: actor.name,
-      };
-      newItem.worldwideGross = newItem.domesticGross + newItem.internationalGross;
-      newItem.lifetimeGross = newItem.worldwideGross;
-
-      validActive.push(newItem);
-      activeIds.add(newItem.id);
-    }
-
-    // Re-sort by weeklyGross descending
-    validActive.sort((a, b) => b.weeklyGross - a.weeklyGross);
-
-    // Reassign ranks 1 through 200
-    validActive.forEach((item, index) => {
-      item.currentRank = index + 1;
-    });
-
-    return validActive;
+    const active = items.filter((item) => item.inTheaters && (item.weeklyGross || 0) > 0);
+    active.sort((a, b) => b.weeklyGross - a.weeklyGross);
+    active.forEach((item, index) => { item.currentRank = index + 1; });
+    return active;
   }
 
   /**
@@ -641,30 +612,36 @@ export class BoxOfficeEngineService {
       const title = `${prefix} ${noun}`;
       const director = DIRECTORS[Math.floor(Math.random() * DIRECTORS.length)];
 
-      const budget = Math.floor((40 + Math.random() * 210) * 1000000);
-      const marketing = Math.floor(budget * (0.4 + Math.random() * 0.5));
-      const criticRating = Math.floor(50 + Math.random() * 46);
-      const audienceRating = Math.floor(55 + Math.random() * 42);
+      const tierRoll = Math.random();
+      const budget = Math.floor((tierRoll < 0.25 ? 2 + Math.random() * 13 : tierRoll < 0.7 ? 20 + Math.random() * 80 : 120 + Math.random() * 180) * 1000000);
+      const marketing = Math.floor(budget * (0.35 + Math.random() * 0.55));
+      const criticRating = Math.floor(18 + Math.random() * 78);
+      const audienceRating = Math.floor(25 + Math.random() * 72);
       const actor = AWARD_ACTOR_POOL[Math.floor(Math.random() * AWARD_ACTOR_POOL.length)];
 
-      // Opening Weekend Calculation based on budget, marketing, ratings & seasonality
-      const isSummerOrHoliday = (week >= 20 && week <= 35) || (week >= 48 && week <= 52);
-      const seasonMult = isSummerOrHoliday ? 1.35 : 1.0;
-      const baseOpening = (budget * 0.16) + (marketing * 0.25);
-      const ratingMult = (criticRating * 0.4 + audienceRating * 0.6) / 100;
-      const openingGross = Math.max(4000000, Math.floor(baseOpening * ratingMult * seasonMult * (0.8 + Math.random() * 0.5)));
+      // Weekly run engine: opening earned from screens x PTA, cumulative starts at week 1 only
+      const npcId = `npc_rel_w${week}_y${year}_${i}_${Math.random().toString(36).substring(2, 6)}`;
+      const run = advanceRunWeek(createRun({
+        id: npcId, title, budget, paSpend: marketing, genre: genres[0],
+        studioPower: studioObj.reputation, awareness: Math.min(96, 20 + Math.log10(budget) * 8 + Math.random() * 12),
+        firstChoice: Math.min(92, 12 + audienceRating * 0.65), cinemaScore: audienceRating,
+        criticRating, audienceRating, fanRush: 0.25 + Math.random() * 0.6,
+        franchise: Math.random() < 0.25, releaseWeek: week, releaseYear: year,
+        platformRelease: budget < 8000000,
+      }, hashSeed(npcId)), { holiday: (week >= 48 && week <= 52) || week === 21 });
+      const openingGross = run.opening.actuals;
 
       const item: BoxOfficeItem = {
-        id: `npc_rel_w${week}_y${year}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+        id: npcId,
         title,
         type: 'Movie',
         currentRank: 0,
         previousRank: null,
-        weeklyGross: openingGross,
-        domesticGross: Math.floor(openingGross * 1.8),
-        internationalGross: Math.floor(openingGross * 2.4),
-        worldwideGross: Math.floor(openingGross * 4.2),
-        lifetimeGross: Math.floor(openingGross * 4.2),
+        weeklyGross: run.weeklyLog[0]?.worldwide || openingGross,
+        domesticGross: run.cumulativeDomestic,
+        internationalGross: run.cumulativeInternational,
+        worldwideGross: run.cumulativeWorldwide,
+        lifetimeGross: run.cumulativeWorldwide,
         weeksReleased: 1,
         weeksInRelease: 1,
         movement: 'NEW',
@@ -683,7 +660,7 @@ export class BoxOfficeEngineService {
         director,
         leadActor: actor.name,
       };
-
+      applyRun(item, run);
       newReleases.push(item);
     }
 
@@ -697,6 +674,9 @@ export class BoxOfficeEngineService {
     playerReleasedMovies: ReleasedMovie[] = []
   ): BoxOfficeState {
     const state = this.getState();
+    if (state.lastProcessedWeek === currentWeek && state.lastProcessedYear === currentYear && (state as any).processedOnce) {
+      return state; // idempotent: double call must not double-decay
+    }
     const logs: string[] = [];
 
     // 1. Synchronize Player Released Movies into Box Office System
@@ -710,10 +690,10 @@ export class BoxOfficeEngineService {
       const pId = pMovie.id;
       if (!existingPlayerMovieIds.has(pId)) {
         // Fresh Player Movie entering Box Office!
-        const opening = pMovie.openingWeekendGross || 25000000;
-        const dom = pMovie.domesticGross || Math.floor(opening * 2.5);
-        const ww = pMovie.worldwideGross || Math.floor(opening * 5.2);
-        const intl = ww - dom;
+        const opening = pMovie.openingWeekendGross || 0;
+        const dom = pMovie.domesticGross || opening;
+        const ww = pMovie.worldwideGross || dom;
+        const intl = Math.max(0, ww - dom);
 
         const playerItem: BoxOfficeItem = {
           id: `player_bo_${pMovie.id}`,
@@ -735,7 +715,7 @@ export class BoxOfficeEngineService {
           posterUrl: pMovie.posterUrl || POSTERS[0],
           isPlayerMovie: true,
           budget: pMovie.budget || 30000000,
-          marketing: Math.floor((pMovie.budget || 30000000) * 0.5),
+          marketing: (pMovie as any).paSpend || Math.floor((pMovie.budget || 30000000) * 0.5),
           criticRating: pMovie.criticRating || 85,
           audienceRating: pMovie.audienceRating || 88,
           wordOfMouth: pMovie.audienceRating || 88,
@@ -746,7 +726,9 @@ export class BoxOfficeEngineService {
           director: pMovie.director || 'Player Director',
         };
         (playerItem as any).isFirstWeek = true;
-
+        (playerItem as any).backendPercent = (pMovie as any).backendPercent || (pMovie as any).profitSharePercent || 0;
+        if ((pMovie as any).runState) applyRun(playerItem, (pMovie as any).runState);
+        else { const r = ensureRun(playerItem, currentWeek, currentYear); applyRun(playerItem, r); }
         mergedItems.unshift(playerItem);
         logs.push(`🎬 PLAYER RELEASE: '${pMovie.movieTitle}' opened with $${(opening / 1000000).toFixed(1)}M!`);
       } else {
@@ -769,112 +751,47 @@ export class BoxOfficeEngineService {
       logs.push(`📽️ HOLLYWOOD RELEASE: ${rel.studio} released '${rel.title}' ($${(rel.openingWeekendGross! / 1000000).toFixed(1)}M Opening).`);
     });
 
-    // 3. Process Weekly Decay & Leg Simulation for Active Theatrical Releases
-    const isSummerOrHoliday = (currentWeek >= 20 && currentWeek <= 35) || (currentWeek >= 48 && currentWeek <= 52);
-    const seasonFactor = isSummerOrHoliday ? 1.25 : 1.0;
-
+    // 3. Weekly run: every film earns week by week (screens x PTA, WOM legs,
+    // staggered intl, flop pulled 4-6w, sleeper legs to 20w). No pre-seeded gross.
+    const holiday = (currentWeek >= 48 && currentWeek <= 52) || currentWeek === 21 || currentWeek === 47;
+    const competition = Math.min(1, npcReleases.length / 4);
     mergedItems.forEach((item) => {
       if (item.type !== 'Movie') return;
-
-      // AWARD RE-RELEASE (Oscar bump): award-winning movies re-enter theaters for 2 weeks
       const awardBoost = (item as any).awardBoostWeeks || 0;
-      if (awardBoost > 0 && !item.inTheaters) {
-        item.inTheaters = true;
-        item.movement = 'RE-ENTRY';
-        logs.push(`🏆 OSCAR BUMP: '${item.title}' re-enters theaters after its award win!`);
+      if ((item as any).isFirstWeek === true) {
+        (item as any).isFirstWeek = false;
+        item.movement = 'NEW';
+        if (!(item as any).runState) applyRun(item, advanceRunWeek(ensureRun(item, currentWeek, currentYear), { holiday, competition }));
+        return;
       }
-
-      if (item.inTheaters) {
-        if ((item as any).isFirstWeek === true) {
-          // First week opening
-          item.weeksReleased = 1;
-          item.weeksInRelease = 1;
-          (item as any).isFirstWeek = false;
-          item.movement = 'NEW';
-        } else {
-          // Week 2+ Decay Calculation & Cumulative Gross Increase
-          item.weeksReleased = (item.weeksReleased || item.weeksInRelease || 1) + 1;
-          item.weeksInRelease = item.weeksReleased;
-
-          // Word of Mouth (Audience Score) determines drop %
-          const wom = item.wordOfMouth || item.audienceRating || 70;
-          // High WOM (90+) gives lower drop (~32%), Low WOM (40) gives higher drop (~68%)
-          const baseDropPct = Math.max(0.28, Math.min(0.72, 0.82 - (wom * 0.0055)));
-
-          // Critic Rating bonus
-          const criticBonus = ((item.criticRating || 70) > 80) ? 0.08 : 0;
-          let decayMult = Math.max(0.20, (1 - baseDropPct) + criticBonus) * seasonFactor;
-
-          // THEATER EXPANSION (player agency): halves the weekly drop for 2 weeks
-          if ((item as any).expansionWeeksLeft && (item as any).expansionWeeksLeft > 0) {
-            decayMult = (1 + decayMult) / 2; // half the drop
-            (item as any).expansionWeeksLeft -= 1;
-          }
-
-          const oldWeekly = item.weeklyGross || 5000000;
-          (item as any).previousWeeklyGross = oldWeekly;
-          const newWeekly = Math.round(oldWeekly * decayMult);
-          item.weeklyGross = newWeekly;
-
-          // AWARD RE-RELEASE BUMP (Oscar bump): winning movies surge for 2 weeks
-          const awardBoostWeeks = (item as any).awardBoostWeeks || 0;
-          if (awardBoostWeeks > 0) {
-            const bump = (item as any).awardBumpRemaining || 12000000;
-            item.weeklyGross = Math.max(item.weeklyGross, bump);
-            (item as any).awardBoostWeeks = awardBoostWeeks - 1;
-            (item as any).awardBumpRemaining = Math.floor(bump * 0.55);
-          }
-
-          // Accumulate domestic, international, worldwide, and lifetime gross
-          const addDom = Math.round(newWeekly * 0.45);
-          const addIntl = Math.round(newWeekly * 0.55);
-          const prevDom = item.domesticGross || item.grossDomestic || 0;
-          const prevIntl = item.internationalGross || item.grossInternational || 0;
-          const prevWW = item.worldwideGross || item.grossWorldwide || item.lifetimeGross || 0;
-
-          // Enforce $5 Billion lifetime cap on movies
-          const MAX_MOVIE_LIFETIME = 500000000000;
-          item.domesticGross = Math.min(MAX_MOVIE_LIFETIME * 0.45, prevDom + addDom);
-          item.internationalGross = Math.min(MAX_MOVIE_LIFETIME * 0.55, prevIntl + addIntl);
-          item.worldwideGross = Math.min(MAX_MOVIE_LIFETIME, Math.max(prevWW, item.domesticGross + item.internationalGross));
-          item.lifetimeGross = item.worldwideGross;
-
-          // DYNAMIC THEATRICAL RUNS: movies leave when they stop earning (realistic).
-          // Flops die fast, hits run long — flat caps (player 15w, NPC 10w).
-          const isPlayerMovie = !!item.isPlayerMovie;
-          const maxWeeks = isPlayerMovie ? PLAYER_MAX_WEEKS : NPC_MAX_WEEKS;
-
-          // Below the theater floor the movie stops earning; flops still get a short run (min 2-3 weeks)
-          const belowFloor = (item.weeklyGross || 0) < THEATER_FLOOR_WEEKLY_GROSS;
-          const minRunWeeks = isPlayerMovie ? 3 : 2;
-          const boosting = ((item as any).awardBoostWeeks || 0) > 0;
-          if (!boosting && (item.weeksReleased >= maxWeeks || (belowFloor && item.weeksReleased >= minRunWeeks))) {
-            item.inTheaters = false;
-            item.weeklyGross = 0;
-            item.movement = 'OUT';
-            logs.push(`🏛️ THEATRICAL RUN CONCLUDED: '${item.title}' ends its ${item.weeksReleased}-week run with $${(item.worldwideGross / 1000000).toFixed(1)}M Total Gross.`);
-          }
-        }
-      } else {
-        item.weeklyGross = 0;
+      if (!item.inTheaters && awardBoost <= 0) { item.weeklyGross = 0; return; }
+      const run = ensureRun(item, currentWeek, currentYear);
+      if (awardBoost > 0) { run.status = 'in_theaters'; (item as any).awardBoostWeeks = awardBoost - 1; }
+      (item as any).previousWeeklyGross = item.weeklyGross || 0;
+      const expansion = (item as any).expansionWeeksLeft > 0;
+      if (expansion) (item as any).expansionWeeksLeft -= 1;
+      advanceRunWeek(run, { holiday, competition, awardBump: awardBoost > 0, pvodActive: run.pvodActive });
+      if (expansion && run.weeklyLog.length) {
+        // Theater expansion: extra screens bought real extra gross this week
+        const last = run.weeklyLog[run.weeklyLog.length - 1];
+        const extra = Math.round(last.worldwide * 0.18);
+        last.worldwide += extra; last.domestic += extra;
+        run.cumulativeDomestic += extra; run.cumulativeWorldwide += extra;
       }
-
-      // Mandatory Cap Enforcement (flat caps: player 15w, NPC 10w; floor enforced for NPC)
-      const hardMax = item.isPlayerMovie ? PLAYER_MAX_WEEKS : NPC_MAX_WEEKS;
-      const isBoosting = ((item as any).awardBoostWeeks || 0) > 0;
-      if (!isBoosting && ((item.weeksReleased && item.weeksReleased >= hardMax) ||
-          (item.weeksInRelease && item.weeksInRelease >= hardMax) ||
-          (!item.isPlayerMovie && (item.weeklyGross || 0) < MIN_CHART_WEEKLY_GROSS && (item.weeksReleased || 0) >= 2))) {
-        item.inTheaters = false;
-        item.weeklyGross = 0;
+      applyRun(item, run);
+      if (run.status !== 'in_theaters') {
         item.movement = 'OUT';
+        const cons = runConsequences(run);
+        logs.push(run.status === 'pulled'
+          ? `📉 PULLED: '${item.title}' yanked from theaters week ${run.week} — $${(run.cumulativeWorldwide / 1e6).toFixed(1)}M total (${cons.verdict}, breakeven ${cons.breakevenPct}%).`
+          : `🏛️ RUN ENDED: '${item.title}' ${run.week} weeks, $${(run.cumulativeWorldwide / 1e6).toFixed(1)}M (${cons.verdict}, breakeven ${cons.breakevenPct}%).`);
       }
     });
 
     // 4. Sort Active Theatrical Releases ONLY for the active Box Office Chart!
     let activeTheatrical = mergedItems.filter((i) => i.type === 'Movie' && i.inTheaters && i.weeklyGross > 0);
 
-    // Top up to 200 items if needed
+    // Real releases only — chart size varies, no filler
     activeTheatrical = this.ensureTop200Full(activeTheatrical, currentWeek, currentYear);
 
     // Assign Ranks & Movements for Active Chart
@@ -910,11 +827,12 @@ export class BoxOfficeEngineService {
       version: 1,
       lastProcessedWeek: currentWeek,
       lastProcessedYear: currentYear,
-      items: activeTheatrical, // Always contains 200 ACTIVE movies
+      items: activeTheatrical, // only films that actually released
       records: updatedRecords,
       studios: updatedStudios,
       weeklyLogs: logs,
-    };
+      processedOnce: true,
+    } as BoxOfficeState;
 
     this.saveState(newState);
     return newState;

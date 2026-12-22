@@ -68,6 +68,15 @@ export class RoyaltyEngineService {
 
     // 2. BACKEND PROFIT SHARE / BOX OFFICE BONUSES
     let backend = 0;
+    // Run-engine backend: accrued from rentals above breakeven (budget+P&A),
+    // paid with catch-up — no $35k cap swallowing a hit's backend.
+    const runBackendDue = (chartItem as any)?.backendDue ?? (movie as any)?.runState?.backendDue ?? 0;
+    if (runBackendDue > 0) {
+      backend = Math.round(runBackendDue);
+      const run = (chartItem as any)?.runState || (movie as any)?.runState;
+      if (run) { run.backendPaid = (run.backendPaid || 0) + backend; run.backendDue = 0; }
+      logs.push(`💰 BACKEND STATEMENT: $${backend.toLocaleString()} paid (rentals cleared breakeven).`);
+    }
     // Hollywood Rule: Backend ONLY pays if the film is PROFITABLE! (Gross > Budget * 2.2)
     const isProfitable = worldwideGross > budget * 2.2;
 
@@ -79,7 +88,7 @@ export class RoyaltyEngineService {
         // Backend share scaled realistically
         backend = Math.round(studioNetWeekly * (backendPct / 100));
         // Cap backend weekly to sensible scale ($2,000 - $35,000)
-        backend = Math.min(35000, backend);
+        backend = backend; // uncapped: contract % of studio net
       } else if ((movie as any).boxOfficeBonus && worldwideGross >= 100000000 && weeksInCinemas === 4) {
         // One-time Box Office Milestone Bonus
         backend = Math.round((movie as any).boxOfficeBonus);

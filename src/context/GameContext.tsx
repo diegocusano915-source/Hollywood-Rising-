@@ -58,6 +58,8 @@ import { MarketEngineService } from '../services/marketEngineService';
 import { NetworkService } from '../services/networkService';
 import { BoxOfficeEngineService, PLAYER_MAX_WEEKS } from '../services/boxOfficeEngineService';
 import { RoyaltyEngineService } from '../services/royaltyService';
+import { createRun, advanceRunWeek, runConsequences } from '../services/boxOfficeRunService';
+import { evaluateSubmission, quoteSalary, shootConflict, flopQuoteDecay } from '../services/castingRealisticService';
 import { AwardsService } from '../services/awardsService';
 import { AwardCeremonyResult } from '../types/game';
 import { FameService, FAME_XP_MULTIPLIER } from '../services/fameService';
@@ -603,6 +605,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    // Shoot-calendar conflict: overlapping productions cannot both book you
+    const conflict = shootConflict(
+      saveData.bookedProjects.filter((b) => !b.isFilmingComplete).map((b) => ({ title: b.movieTitle, shootStartWeek: saveData.player.dateWeek, shootWeeks: b.weeksRemaining || b.totalFilmingWeeks || 4 })),
+      { id: proj.id, title: proj.title, genre: proj.genre, budget: proj.budget, roleType: proj.roleType, shootStartWeek: saveData.player.dateWeek + 1, shootWeeks: proj.filmingWeeks }
+    );
+    if (conflict && saveData.bookedProjects.filter((b) => !b.isFilmingComplete).length >= 3) {
+      return { success: false, message: `SCHEDULE CONFLICT: "${conflict}" overlaps this shoot and your slate is full.`, reasons: [`Shoot weeks overlap "${conflict}".`] };
+    }
     soundService.playClick();
 
     // Deduct 20 Energy
@@ -621,7 +631,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       movieTitle: proj.title,
       posterUrl: proj.posterUrl,
       roleType: proj.roleType,
-      salary: proj.salary,
+      salary: Math.max(proj.salary, quoteSalary(
+        { name: `${p.firstName} ${p.lastName}`, acting: p.talents?.acting || 0, fameXp: p.fameXp || 0, union: p.isUnionMember, quote: (p as any).quote, pastRoles: saveData.releasedMovies.map((m) => ({ genre: m.genre || '', roleType: m.roleType, gross: m.worldwideGross, budget: m.budget })) },
+        { id: proj.id, title: proj.title, genre: proj.genre, budget: proj.budget, roleType: proj.roleType, shootStartWeek: saveData.player.dateWeek + 1, shootWeeks: proj.filmingWeeks },
+        (p as any).representation?.agent?.signed ? { name: (p as any).representation.agent.name, tier: 2, negotiationBonus: (p as any).representation.agent.negotiationBonus || 0, leadFlow: 50 } : null
+      )),
+      genre: proj.genre,
+      budget: proj.budget,
+      backendPercent: proj.proposedContract?.backendPercent,
+      profitSharePercent: proj.proposedContract?.profitSharePercent,
+      boxOfficeBonus: proj.proposedContract?.boxOfficeBonus,
+      pipelineStage: 'submission',
+      shootStartWeek: saveData.player.dateWeek + 1,
       filmingWeeks: proj.filmingWeeks,
       weeksRemaining: proj.decisionTimeWeeks,
       status: 'Waiting',
@@ -1755,8 +1776,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         else if (aud.roleType === 'Support') requiredScore = 24;
         else requiredScore = 18; // Minor/Cameo still needs an actual performance
 
-        // Skill > luck: narrower random spread makes talent the deciding factor
-        const isAccepted = (score + Math.random() * 14 + 3) >= requiredScore;
+        // Real pipeline: submission -> shortlist -> callback -> offer vs named rivals.
+        // A rival who outscores you books the role. Reasons cite actual scores.
+        const rivalPool = [
+          { name: 'Jonas Merek', acting: 62, fameXp: 900, fit: 64 }, { name: 'Sasha Lane', acting: 71, fameXp: 1600, fit: 70 },
+          { name: 'Devon Cole', acting: 55, fameXp: 420, fit: 58 }, { name: 'Mira Vasquez', acting: 78, fameXp: 2400, fit: 74 },
+          { name: 'Elliot Shaw', acting: 48, fameXp: 210, fit: 52 }, { name: 'Priya Nandi', acting: 66, fameXp: 1100, fit: 68 },
+        ];
+        const rivals = rivalPool.filter((_, i) => (String(aud.projectId).charCodeAt(0) + i) % 2 === 0).slice(0, 3);
+        const pipeline = evaluateSubmission(
+          { name: `${p.firstName} ${p.lastName}`, acting: p.talents.acting, talents: { [aud.genre || 'Drama']: Math.max(p.talents.drama, p.talents.comedy) }, fameXp: p.fameXp || 0, union: p.isUnionMember, quote: (p as any).quote, pastRoles: saveData.releasedMovies.map((m) => ({ genre: m.genre || '', roleType: m.roleType, gross: m.worldwideGross, budget: m.budget })) },
+          { id: aud.projectId, title: aud.movieTitle, genre: aud.genre || 'Drama', budget: aud.budget || 5000000, roleType: aud.roleType, shootStartWeek: newWeek, shootWeeks: aud.filmingWeeks },
+          rivals,
+          p.representation?.agent?.signed ? { name: p.representation.agent.name, tier: 2, negotiationBonus: (p.representation.agent as any).negotiationBonus || 0, leadFlow: 50 } : null,
+          newWeek * 31 + String(aud.projectId).length
+        );
+        const isAccepted = pipeline.playerOffer && !RepresentationService.hasActiveCriticalScandal();
+        (aud as any)._pipelineReasons = pipeline.reasons;
+        (aud as any)._pipelineWinner = pipeline.winner;
         // PRODUCTION HUB CAP: max 3 active productions (3 movies, or 2 movies + 1 series),
         // and only ONE series at a time. If the hub is full, the studio moves on.
         const activeProds = newBookings.filter(
@@ -1830,7 +1867,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             `• Storytelling instinct that connected deeply with the narrative`,
             `• Fearless commitment to the character's most challenging scenes`,
           ];
-          const selectionReasons: string[] = [];
+          const selectionReasons: string[] = [...(((aud as any)._pipelineReasons as string[]) || []).slice(0, 3)];
           // Pick 2-3 unique reasons from pool based on player stats
           const poolForPlayer = [...acceptancePool];
           // Prioritize stat-based reasons first
@@ -1969,6 +2006,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             agentPitched: aud.agentPitched,
             category: aud.category,
             isTvSeries: (aud as any).isTvSeries,
+            genre: aud.genre,
+            budget: aud.budget,
+            backendPercent: aud.backendPercent,
+            profitSharePercent: aud.profitSharePercent,
+            boxOfficeBonus: aud.boxOfficeBonus,
           });
 
           newTimelineEvents.push({
@@ -2040,7 +2082,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             `• Develop Persona: Cultivate a distinct public image that casting remembers.`,
             `• Master Audition Technique: Practice cold reads and self-tape quality.`,
           ];
-          const rejectionFeedback: string[] = [];
+          const rejectionFeedback: string[] = [...(((aud as any)._pipelineReasons as string[]) || []).map((r) => `• ${r}`)];
           const playerGuidance: string[] = [];
           // THE TRAINING KEY: when the course tracker is low, the rejection
           // tells the player exactly what unlocks bigger roles (real data).
@@ -2233,13 +2275,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const baseOpening = Math.max(1500000, Math.floor(
         (baseBudget * 0.16 * performanceMultiplier) + (hypeAtRelease * 8000 * (starRatingPct / 100)) + (Math.sqrt(fameVal) * 100000)
       ));
-      const MAX_PLAYER_GROSS = 500000000000; // up to $500B for legends
-      const worldwideGross = Math.min(MAX_PLAYER_GROSS, Math.floor(baseOpening * (2.5 + Math.random() * 2) * fameMult * (0.7 + performanceMultiplier)));
-      const domesticGross = Math.floor(worldwideGross * (0.4 + Math.random() * 0.12));
-      const openingGross = Math.floor(worldwideGross * (0.18 + Math.random() * 0.1));
-
       const audienceRating = Math.min(100, Math.max(25, Math.floor(35 + (actingTalent * 0.4) + (starRatingPct * 0.25) + Math.random() * 10)));
       const criticRating = Math.min(100, Math.max(20, Math.floor(30 + (dramaTalent * 0.45) + (starRatingPct * 0.25) + Math.random() * 12)));
+      // Weekly run: gross earned week by week, never pre-seeded. Week 1 only at debut.
+      const paSpend = Math.floor(baseBudget * (baseBudget >= 80000000 ? 0.65 : baseBudget >= 20000000 ? 0.5 : 0.35));
+      const runState = advanceRunWeek(createRun({
+        id: book.id, title: book.movieTitle, budget: baseBudget, paSpend,
+        genre: book.genre || 'Drama', studioPower: 75,
+        awareness: Math.min(96, 18 + hypeAtRelease * 0.55 + Math.sqrt(fameVal) * 0.9),
+        firstChoice: Math.min(92, 12 + starRatingPct * 0.65),
+        cinemaScore: audienceRating, criticRating, audienceRating,
+        fanRush: book.isFranchise ? 0.62 : 0.38, franchise: !!book.isFranchise,
+        releaseWeek: newWeek, releaseYear: newYear,
+        backendPercent: book.backendPercent || book.profitSharePercent || 0,
+        platformRelease: baseBudget < 8000000,
+      }, newWeek * 131 + book.movieTitle.length));
+      const openingGross = runState.opening.actuals;
+      const domesticGross = runState.cumulativeDomestic;
+      const worldwideGross = runState.cumulativeWorldwide;
 
       // RELEASE FAME (slow burn): raw pool value, still subject to the global
       // slow-burn multiplier at the end of the week. Sequels/seasons DIVIDE
@@ -2277,8 +2330,16 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Studios don't rush franchise calls: 12–20 weeks of watching the run
         sequelEligibleAfter: 12 + Math.floor(Math.random() * 9),
         sequelOffered: false,
-        sequelTarget: Math.floor(baseBudget * 1.8),
+        sequelTarget: baseBudget + paSpend,
         budget: book.budget || baseBudget,
+        backendPercent: book.backendPercent,
+        profitSharePercent: book.profitSharePercent,
+        boxOfficeBonus: book.boxOfficeBonus,
+        paSpend,
+        screens: runState.screens,
+        perScreenAverage: runState.pta,
+        weeklyLog: runState.weeklyLog,
+        runStatus: runState.status,
         releaseWeek: newWeek,
         releaseYear: newYear,
         isFranchise: book.isFranchise || currentPart > 1,
@@ -2289,6 +2350,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         parentMovieTitle: book.parentMovieTitle || book.movieTitle,
       };
 
+      (newReleasedMovie as any).runState = runState;
       newReleasedMovies.unshift(newReleasedMovie);
 
       careerMovies.push(`THEATRICAL DEBUT: '${book.movieTitle}' opened at $${(openingGross / 1000000).toFixed(1)}M Box Office! (Star Rating: ${starRatingPct}%)`);
@@ -2310,7 +2372,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         senderRole: 'VP Theatrical Distribution',
         senderAvatar: book.posterUrl,
         subject: `THEATRICAL DEBUT: "${book.movieTitle}" Opens at $${(openingGross / 1000000).toFixed(1)}M!`,
-        body: `THEATRICAL DEBUT REPORT\n\nMovie: "${book.movieTitle}"\nRole: ${book.roleType}\nStudio: ${book.studio || 'Studio'}\nDirector: ${book.director || 'Director'}\n\nBOX OFFICE OPENING RESULTS:\n• Star Track Record: ${starRatingPct}%\n• Opening Weekend Gross: $${openingGross.toLocaleString()}\n• Domestic Projection: $${domesticGross.toLocaleString()}\n• Worldwide Projection: $${worldwideGross.toLocaleString()}\n• Rotten Tomatoes Audience: ${audienceRating}%\n• Rotten Tomatoes Critics: ${criticRating}%\n\nYour salary of $${book.salary.toLocaleString()} has been fully paid. Residuals will accrue weekly in your IMDb Releases tab!`,
+        body: `THEATRICAL DEBUT REPORT\n\nMovie: "${book.movieTitle}"\nRole: ${book.roleType}\nStudio: ${book.studio || 'Studio'}\nDirector: ${book.director || 'Director'}\n\nBOX OFFICE OPENING RESULTS:\n• Star Track Record: ${starRatingPct}%\n• Opening Weekend Gross: $${openingGross.toLocaleString()}\n• Tracking: $${(runState.opening.trackingLow/1e6).toFixed(1)}M-$${(runState.opening.trackingHigh/1e6).toFixed(1)}M · Previews: $${(runState.opening.previews/1e6).toFixed(1)}M · CinemaScore: ${runState.opening.cinemaScore}\n• Screens: ${runState.screens.toLocaleString()} · Per-screen: $${runState.pta.toLocaleString()}\n• Earned so far (week 1): $${worldwideGross.toLocaleString()} worldwide — the run earns weekly for up to 20 weeks, flops get pulled\n• Rotten Tomatoes Audience: ${audienceRating}%\n• Rotten Tomatoes Critics: ${criticRating}%\n\nYour salary of $${book.salary.toLocaleString()} has been fully paid. Residuals will accrue weekly in your IMDb Releases tab!`,
         date: dateInfo.fullDateText,
         read: false,
       });
@@ -2637,10 +2699,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
 
+        if (movie.inCinemas && !nextInCinemas && (chartItem as any).runState) {
+          const cons = runConsequences((chartItem as any).runState);
+          (p as any).quote = flopQuoteDecay({ name: `${p.firstName} ${p.lastName}`, acting: p.talents?.acting || 0, fameXp: p.fameXp || 0, quote: (p as any).quote }, finalWorldwide, movie.budget || 1500000);
+          careerMovies.push(`RUN VERDICT: '${movie.movieTitle}' ${cons.verdict} — quote ${cons.quoteChangePct >= 0 ? '+' : ''}${cons.quoteChangePct}%, studio trust ${cons.studioTrustDelta >= 0 ? '+' : ''}${cons.studioTrustDelta}${cons.offerDroughtWeeks ? `, offer drought ${cons.offerDroughtWeeks}w` : ''}`);
+        }
         return {
           ...movie,
           weeksInCinemas: nextWeeks,
           weeklyGross: chartItem.weeklyGross || 0,
+          screens: (chartItem as any).screens,
+          perScreenAverage: (chartItem as any).perScreenAverage,
+          admissions: (chartItem as any).admissions,
+          breakevenPct: (chartItem as any).breakevenPct,
+          weeklyLog: (chartItem as any).weeklyLog,
+          runStatus: (chartItem as any).runStatus,
+          runState: (chartItem as any).runState,
           domesticGross: finalDomestic,
           internationalGross: finalInternational,
           worldwideGross: finalWorldwide,
@@ -2695,9 +2769,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // for the rolled 12–20 weeks, then greenlights Part N+1 when worldwide
       // gross clears 1.8x the budget. SERIES: same watch period plus the
       // original rating + gross target.
+      const breakevenTarget = baseBudget + ((movie as any).paSpend || Math.floor(baseBudget * 0.5));
+      const rentalsApprox = (movie.worldwideGross || 0) * 0.45;
       const targetMet = isTv
-        ? checks >= eligibleAfter && (movie.audienceRating || 0) >= 60 && (movie.worldwideGross || 0) > baseBudget * 1.8
-        : checks >= eligibleAfter && (movie.worldwideGross || 0) > baseBudget * 1.8;
+        ? checks >= eligibleAfter && (movie.audienceRating || 0) >= 60 && rentalsApprox > breakevenTarget
+        : checks >= eligibleAfter && rentalsApprox > breakevenTarget;
       if (!targetMet) return { ...movie, sequelCheckWeeks: checks, sequelEligibleAfter: eligibleAfter };
 
       // TARGET MET — GREENLIGHT TIME (studio offer, or manager-negotiated offer)
@@ -2710,7 +2786,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // RENEWAL PAY — no flat raise: the network pays by (a) how the season
         // performed vs target, (b) a raise that GROWS with each new season,
         // (c) real negotiation spread. Two identical shows renew differently.
-        const tvRatio = (movie.worldwideGross || 0) / Math.max(1, baseBudget * 1.8); // 1.0 = just hit target
+        const tvRatio = ((movie.worldwideGross || 0) * 0.45) / Math.max(1, baseBudget + ((movie as any).paSpend || baseBudget * 0.5)); // 1.0 = just hit target
         const tvHeat = Math.min(2.5, Math.max(0.8, tvRatio));
         const tvRaise = 1.10 + 0.08 * nextSeason; // S2 +18%, S3 +26%, S4 +34%...
         const studioSalary = Math.max(
@@ -2775,7 +2851,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // SEQUEL PAY — no flat raise: the studio pays by (a) box office heat
       // (gross vs greenlight target), (b) a raise that grows with each part,
       // (c) real negotiation spread. Two franchises never pay the same.
-      const boxRatio = (movie.worldwideGross || 0) / Math.max(1, baseBudget * 1.8); // 1.0 = just hit target
+      const boxRatio = ((movie.worldwideGross || 0) * 0.45) / Math.max(1, baseBudget + ((movie as any).paSpend || baseBudget * 0.5)); // 1.0 = just hit target
       const franchiseHeat = Math.min(2.5, Math.max(0.8, boxRatio));
       const installmentRaise = 1.20 + 0.12 * nextPart; // P2 +44%, P3 +56%, P4 +68%, P5 +80%
       const studioSalary = Math.max(
@@ -2819,7 +2895,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? `🤝 MANAGER NEGOTIATED: "${nextFranchiseTitle}" deal ready for review`
           : `FRANCHISE SEQUEL GREENLIT: "${nextFranchiseTitle}"!`,
           body: managerSigned
-            ? `YOUR MANAGER CLOSED THE DEAL\n\nAfter ${checks} weeks at the box office, "${movie.movieTitle}" met its greenlight target ($${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M gross vs $${(baseBudget * 1.8 / 1000000).toFixed(1)}M target), ${managerName} (${managerCompany}) negotiated directly with ${movie.studio || 'the studio'}.\n\nNEGOTIATED TERMS:\n• Production Budget: $${(nextBudget / 1000000).toFixed(1)}M\n• Salary: $${salary.toLocaleString()} (+25% over standard studio offer)\n• Backend: ${sequelProject.backendPercent}% | Profit Share: ${sequelProject.profitSharePercent}%\n• Box Office Bonus: $${sequelProject.boxOfficeBonus.toLocaleString()}\n\nReview the full agreement in your Production Hub — accept, reject, or negotiate further.`
+            ? `YOUR MANAGER CLOSED THE DEAL\n\nAfter ${checks} weeks at the box office, "${movie.movieTitle}" met its greenlight target ($${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M gross vs $${((baseBudget + ((movie as any).paSpend || baseBudget*0.5)) / 1000000).toFixed(1)}M breakeven (budget+P&A, rentals)), ${managerName} (${managerCompany}) negotiated directly with ${movie.studio || 'the studio'}.\n\nNEGOTIATED TERMS:\n• Production Budget: $${(nextBudget / 1000000).toFixed(1)}M\n• Salary: $${salary.toLocaleString()} (+25% over standard studio offer)\n• Backend: ${sequelProject.backendPercent}% | Profit Share: ${sequelProject.profitSharePercent}%\n• Box Office Bonus: $${sequelProject.boxOfficeBonus.toLocaleString()}\n\nReview the full agreement in your Production Hub — accept, reject, or negotiate further.`
             : `BREAKING STUDIO GREENLIGHT!\n\nAfter ${checks} weeks at the box office, "${movie.movieTitle}" met its greenlight target ($${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M worldwide gross, ${movie.audienceRating}% audience rating), ${movie.studio || 'the studio'} has officially greenlit Part ${nextPart} of the franchise!\n\nSEQUEL DEAL OFFER:\n• Production Budget: $${(nextBudget / 1000000).toFixed(1)}M\n• Upfront Lead Salary: $${salary.toLocaleString()} (+50% raise or better)\n• Backend Profit Share: ${sequelProject.profitSharePercent}%\n\nVisit your Production Hub to review and accept the sequel agreement!`,
         date: dateInfo.fullDateText,
         read: false,
@@ -3761,14 +3837,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const actingTalent = updatedPlayer.talents?.acting || 50;
     const dramaTalent = updatedPlayer.talents?.drama || 50;
 
-    const openingGross = Math.floor(
-      ((baseBudget * 0.16) + (finalHype * 320000) + fameBonus) * screenMult
-    );
-    const domesticGross = Math.floor(openingGross * (2.2 + Math.random() * 0.8));
-    const worldwideGross = Math.floor(domesticGross * (1.8 + Math.random() * 1.2));
-
     const audienceRating = Math.min(100, Math.max(35, Math.floor(65 + (actingTalent * 0.25) + Math.random() * 15)));
     const criticRating = Math.min(100, Math.max(30, Math.floor(60 + (dramaTalent * 0.25) + Math.random() * 20)));
+    // P&A is real money (already deducted above); gross earned weekly, week 1 at debut
+    const paSpend = Math.max(config.marketingBudget || 0, Math.floor(baseBudget * 0.35));
+    const runState = advanceRunWeek(createRun({
+      id: proj.id, title: proj.movieTitle, budget: baseBudget, paSpend,
+      genre: proj.genre || 'Drama', studioPower: 75,
+      awareness: Math.min(96, 18 + finalHype * 0.6 + Math.sqrt(updatedPlayer.fameXp || 0) * 0.9),
+      firstChoice: Math.min(92, 14 + audienceRating * 0.6),
+      cinemaScore: audienceRating, criticRating, audienceRating,
+      fanRush: proj.isFranchise ? 0.62 : 0.38, franchise: !!proj.isFranchise,
+      releaseWeek: saveData.player.dateWeek, releaseYear: saveData.player.dateYear,
+      backendPercent: proj.backendPercent || proj.profitSharePercent || 0,
+      platformRelease: baseBudget < 8000000,
+    }, saveData.player.dateWeek * 137 + proj.movieTitle.length));
+    const openingGross = runState.opening.actuals;
+    const domesticGross = runState.cumulativeDomestic;
+    const worldwideGross = runState.cumulativeWorldwide;
 
     const newReleasedMovie: ReleasedMovie = {
       id: `rel_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -3794,7 +3880,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       sequelCheckWeeks: 0,
       sequelEligibleAfter: 12 + Math.floor(Math.random() * 9),
       sequelOffered: false,
-      sequelTarget: Math.floor(baseBudget * 1.8),
+      sequelTarget: baseBudget + paSpend,
+      backendPercent: proj.backendPercent,
+      profitSharePercent: proj.profitSharePercent,
+      boxOfficeBonus: proj.boxOfficeBonus,
+      paSpend,
+      screens: runState.screens,
+      perScreenAverage: runState.pta,
+      weeklyLog: runState.weeklyLog,
+      runStatus: runState.status,
       releaseWeek: saveData.player.dateWeek + (config.releaseWeekOffset || 0),
       releaseYear: saveData.player.dateYear,
     };
@@ -3803,6 +3897,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updatedBooked = saveData.bookedProjects.filter((b) => b.id !== projectId);
 
     // Add to releasedMovies
+    (newReleasedMovie as any).runState = runState;
     const updatedReleased = [newReleasedMovie, ...(saveData.releasedMovies || [])];
 
     // Award Fame XP - unified base values with the weekly auto-release path
