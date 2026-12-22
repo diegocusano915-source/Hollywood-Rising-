@@ -263,20 +263,22 @@ export const RelationshipsModal: React.FC = () => {
               <Heart className="w-4.5 h-4.5 w-4 h-4 text-white fill-current" />
             </div>
             <div>
-              <b className="text-white text-sm block">Star Match</b>
-              <span className="text-[7px] text-gray-500 tracking-[2px]">HOLLYWOOD LOVE · EARNED, NEVER FAKED</span>
+              <b className="text-white text-sm block">Relationships</b>
+              <span className="text-[7px] text-gray-500 tracking-[2px]">FIND YOUR PERSON · EARNED, NEVER FAKED</span>
             </div>
           </div>
           <button onClick={() => setActiveModal('none')} className="p-2 rounded-xl text-gray-400 hover:text-white cursor-pointer"><X className="w-5 h-5" /></button>
         </div>
 
-        {/* tabs */}
-        <div className="flex gap-1 px-2.5 py-2 border-b border-white/10 bg-black/30">
-          {([['DISCOVER', '🔥'], ['PEOPLE', '👥'], ['TALK', '💬'], ['GIFTS', '🎁'], ['MARRIAGE', '💍'], ['FAMILY', '👶']] as const).map(([t, ic]) => (
-            <button key={t} onClick={() => setTab(t as any)}
-              className={`flex-1 py-2 rounded-lg text-[7.5px] font-black cursor-pointer ${tab === t ? 'bg-gradient-to-b from-rose-500 to-rose-700 text-white' : 'bg-white/5 text-gray-400 border border-white/10'}`}>
-              <span className="block text-[13px] leading-none mb-0.5">{ic}</span>{t}
-            </button>
+        {/* tabs — Discover / Partner / Family first (mockup), rest kept */}
+        <div className="flex gap-1.5 px-3 py-2 border-b border-white/10 bg-black/30">
+          {([['DISCOVER','Discover'],['PEOPLE','Partner'],['FAMILY','Family']] as const).map(([t,lab])=>(
+            <button key={t} onClick={()=>setTab(t as any)} className={`flex-1 py-2.5 rounded-full text-[11px] font-black cursor-pointer ${tab===t?'bg-rose-400 text-white':'bg-white/5 text-gray-400 border border-white/10'}`}>{lab}</button>
+          ))}
+        </div>
+        <div className="flex gap-1 px-3 py-1.5 border-b border-white/10 bg-black/20">
+          {([['TALK','💬 Talk'],['GIFTS','🎁 Gifts'],['MARRIAGE','💍 Marriage']] as const).map(([t,lab])=>(
+            <button key={t} onClick={()=>setTab(t as any)} className={`flex-1 py-1.5 rounded-lg text-[9px] font-black cursor-pointer ${tab===t?'bg-rose-500/80 text-white':'bg-white/5 text-gray-500 border border-white/10'}`}>{lab}</button>
           ))}
         </div>
 
@@ -314,9 +316,12 @@ export const RelationshipsModal: React.FC = () => {
                           <span className="text-[5px] text-gray-500">FIT</span>
                         </span>
                       </div>
-                      <div className="absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-[#0d0710] to-transparent">
-                        <h3 className="text-lg font-black text-white">{prep.name}, <span className="text-rose-400">{prep.age}</span></h3>
-                        <p className="text-[8.5px] text-gray-300">{prep.occupation} · {prep.country} · {prep.gender} · {prep.fameTier} fame</p>
+                      <div className="absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-[#0d0710] to-transparent flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-lg font-black text-white truncate">{prep.name}, <span className="text-rose-400">{prep.age}</span></h3>
+                          <p className="text-[8.5px] text-gray-300 truncate">{prep.occupation} · {prep.country} · {prep.gender} · {prep.fameTier} fame</p>
+                        </div>
+                        <span className="px-2.5 py-1.5 rounded-full bg-amber-400 text-black text-[10px] font-black shrink-0">{comp}% match</span>
                       </div>
                     </div>
                     <div className="p-3 bg-black/40 space-y-2">
@@ -332,15 +337,25 @@ export const RelationshipsModal: React.FC = () => {
                         {breakdown.reasons.map((r) => <p key={r} className="text-[7.5px] text-gray-400">• {r}</p>)}
                         <p className="text-[7px] text-gray-600">Values: {(prep.values || []).join(' · ')} · Seeking: {prep.orientation} · Your preference: {player.datingProfile?.preference}</p>
                       </div>
+                      {(()=>{const fameClose=Math.max(5,Math.min(98,Math.round(100-Math.abs(Math.log10((player.fameXp||0)+10)-Math.log10((prep.fameXp||0)+10))*35)));const bars=[['Chemistry',breakdown.chemistry],['Compatibility',comp],['Affinity',prep.relationshipLevel||0],['Fame closeness',fameClose]] as const;return(
+                      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2.5 space-y-1.5">
+                        <b className="text-[7px] font-black text-rose-300 tracking-wider block">COMPATIBILITY — FROM REAL TRAITS</b>
+                        {bars.map(([lab,v])=>(<div key={lab} className="flex items-center gap-2"><span className="w-24 text-[8px] text-gray-400">{lab}</span><span className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden"><i className="block h-full rounded-full bg-rose-400" style={{width:`${Math.max(0,Math.min(100,v))}%`}}/></span><b className="w-8 text-right text-[8px] text-white">{Math.round(v)}%</b></div>))}
+                      </div>);})()}
+                      <div className="pt-1">
+                        <b className="text-[7px] font-black text-gray-500 tracking-wider block mb-1.5">RELATIONSHIP STAGES</b>
+                        <div className="flex items-start">{['Talking','Dates','Exclusive','Engaged','Married'].map((st,i)=>(<div key={st} className="flex-1 flex flex-col items-center gap-1"><span className={`w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-black ${i===0?'bg-rose-400 text-white':'bg-white/10 text-gray-500'}`}>{i===0?'♥':i+1}</span><span className={`text-[7px] ${i===0?'text-rose-300 font-bold':'text-gray-500'}`}>{st}</span></div>))}</div>
+                      </div>
                       <div className="flex gap-4 justify-center pt-1">
                         <button onClick={() => handlePass(prep)} className="w-12 h-12 rounded-full bg-white/8 border border-white/15 flex items-center justify-center cursor-pointer hover:bg-white/15">
                           <XCircle className="w-5 h-5 text-gray-400" />
                         </button>
-                        <button onClick={() => handleMatch(prep)} className="w-16 h-16 rounded-full flex items-center justify-center cursor-pointer bg-gradient-to-br from-rose-500 to-rose-700 shadow-lg shadow-rose-500/40 hover:scale-105 transition-transform">
-                          <Heart className="w-7 h-7 text-white fill-current" />
+                        <button onClick={() => handleMatch(prep)} className="h-12 px-6 rounded-full flex items-center gap-2 cursor-pointer bg-rose-400 shadow-lg shadow-rose-500/40 hover:scale-105 transition-transform text-white text-xs font-black">
+                          <Heart className="w-5 h-5 fill-current" /> Ask on a date
                         </button>
                       </div>
                       <p className="text-[6.5px] text-gray-600 text-center">TRAITS + FIT FIXED PER PERSON — SAME VALUES INSIDE THE MATCH ROLL · DECLINES ARE REAL</p>
+                      <p className="text-[8px] text-gray-400 bg-white/[0.03] border border-white/10 rounded-xl px-2.5 py-2">Family: {partner&&partner.stage==='Married'?`married to ${partner.name}`:'single'} · {partner?.children?.length?`${partner.children.length} kid(s)`:'no kids yet'} · prenup available before marriage</p>
                     </div>
                   </div>
                 );

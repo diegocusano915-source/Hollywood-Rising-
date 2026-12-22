@@ -1,5 +1,5 @@
 /**
- * HOLLYWOOD RISING - SOCIAL MEDIA HUB (V2)
+ * HOLLYWOOD RISING - SOCIAL SPACE (V3)
  * World scene -> Socials hub -> grid of 7 platforms -> pick one -> opens its interface.
  * All platforms start at 0 followers. All content tied to real game events only.
  */
@@ -63,6 +63,17 @@ export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
   };
 
   const premiumTier = socialsState.premium?.tier || 'none';
+  const fmt=(n:number)=>n>=1e6?`${(n/1e6).toFixed(2)}M`:n>=1e3?`${(n/1e3).toFixed(1)}K`:`${n}`;
+  const rawCounts:Record<PlatformId,number>={twitter:socialsState.followers.Twitter||0,instagram:socialsState.followers.Instagram||0,youtube:socialsState.youtubeSubscribers||0,facebook:socialsState.facebookFriends||0,marquee:socialsState.marqueeConnections||0,reddit:socialsState.redditKarma||0,telegram:socialsState.telegramChannelSubs||0,tiktok:socialsState.followers.TikTok||0};
+  const totalAudience=platforms.filter(p=>p.id!=='marquee'&&SocialsService.hasAccount(p.id,player)).reduce((a,p)=>a+rawCounts[p.id],0);
+  const balances:Record<PlatformId,number|null>={twitter:socialsState.twitterBalance||0,instagram:socialsState.instagramBalance||0,youtube:socialsState.youtubeBalance||0,facebook:socialsState.facebookBalance||0,marquee:null,reddit:null,telegram:socialsState.telegramBalance||0,tiktok:socialsState.tiktokBalance||0};
+  const creatorBank=Object.values(balances).reduce((a:number,b)=>a+(b||0),0);
+  const unread=(arr?:any[])=> (arr||[]).filter((n:any)=>!n.read).length;
+  const notifs:Record<PlatformId,number>={twitter:unread(socialsState.twitterRealistic?.notifications),instagram:unread(socialsState.instagramRealistic?.notifications),youtube:unread(socialsState.youtubeSlowBurn?.notifications),facebook:unread(socialsState.facebookRealistic?.notifications),marquee:0,reddit:unread(socialsState.redditRealistic?.notifications),telegram:unread(socialsState.telegramRealistic?.notifications),tiktok:unread(socialsState.tiktokRealistic?.notifications)};
+  const writerName=(id:PlatformId)=>{const w=socialsState.writers.find((w:any)=>w.hired&&(w.platform||'twitter')===id);return w?w.name.split(' ')[0]:'none';};
+  const managerName=(id:PlatformId)=>{const m:any={facebook:socialsState.facebookRealistic?.manager?.managerName,reddit:socialsState.redditRealistic?.manager?.managerName,telegram:socialsState.telegramRealistic?.manager?.managerName,tiktok:socialsState.tiktokRealistic?.manager?.managerName}[id as string];return m?m.replace(/ \(you\)$/,' (you)').split(' ')[0]==='Page'||m.includes('(you)')?'you':m.split(' ')[0]:'you';};
+  const accrued:Record<PlatformId,number>={twitter:socialsState.twitterAccruedLastWeek||0,instagram:socialsState.instagramAccruedLastWeek||0,youtube:socialsState.socialWeeklyAccrued?.youtube||0,facebook:socialsState.facebookAccruedLastWeek||0,marquee:0,reddit:0,telegram:socialsState.telegramAccruedLastWeek||0,tiktok:socialsState.tiktokAccruedLastWeek||0};
+
 
   const openPlatform = (pid: PlatformId) => {
     if (SocialsService.hasAccount(pid, player)) {
@@ -172,51 +183,51 @@ export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
         </button>
         <div className="flex items-center gap-2 text-xs font-black text-white uppercase tracking-wider">
           <Sparkles className="w-5 h-5 text-amber-400" />
-          <span>Social Media Hub</span>
+          <span>Social Space</span>
         </div>
       </div>
 
-      {/* Banner */}
-      <div className="p-4 rounded-3xl border border-amber-500/30 bg-gradient-to-br from-amber-950/30 via-black/70 to-black/70 space-y-1">
-        <h2 className="text-sm font-black uppercase tracking-wider text-amber-200">Your Social Empire</h2>
-        <p className="text-[11px] text-gray-400 leading-relaxed">
-          <strong className="text-white">Create a separate account</strong> on each platform — your own handle, your own
-          followers, your own writer. Platforms grow only from their own activity; accounts you never open stay dark.
-        </p>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {premiumTier !== 'none' && (
-            <span className="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black flex items-center gap-1">
-              <Crown className="w-3 h-3" /> PREMIUM ACTIVE
-            </span>
-          )}
-          <span className="text-[9px] text-gray-500 font-bold">Tap a platform to open or create your account</span>
+      {/* Social Space summary — real totals only */}
+      <div className="space-y-1">
+        <p className="text-[10px] font-black tracking-[3px] text-amber-400">SOCIAL SPACE</p>
+        <h2 className="text-2xl font-black text-white">All your platforms</h2>
+        <p className="text-[11px] text-gray-400">One hub. Separate fans, writers &amp; managers per app.</p>
+      </div>
+      <div className="p-4 rounded-3xl border border-white/10 bg-[#171724] flex items-center gap-4">
+        <div className="flex-1 min-w-0">
+          <p className="text-[9px] font-black tracking-wider text-gray-400">TOTAL AUDIENCE</p>
+          <p className="text-2xl font-black text-white">{fmt(totalAudience)}</p>
+          <p className="text-[10px] text-gray-500">across opened accounts</p>
         </div>
+        <div className="w-px self-stretch bg-white/10" />
+        <div className="flex-1 min-w-0">
+          <p className="text-[9px] font-black tracking-wider text-gray-400">CREATOR BANK</p>
+          <p className="text-xl font-black text-amber-400">${creatorBank.toLocaleString()}</p>
+          <p className="text-[10px] text-gray-500">accrued, pays to bank</p>
+        </div>
+        {premiumTier!=='none' && <span className="px-2 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[8px] font-black flex items-center gap-1 shrink-0"><Crown className="w-3 h-3"/>PREMIUM</span>}
       </div>
 
-      {/* Platform Grid — 3 per row (locked until you create an account) */}
-      <div className="grid grid-cols-3 gap-2.5">
+      {/* All apps inside the Social Space */}
+      <div className="space-y-2">
         {platforms.map((p) => {
           const created = SocialsService.hasAccount(p.id, player);
           return (
-            <button
-              key={p.id}
-              onClick={() => openPlatform(p.id)}
-              className={`p-3 rounded-2xl border bg-gradient-to-br ${p.color} text-left transition-all cursor-pointer hover:scale-[1.03] aspect-square flex flex-col justify-between shadow-lg backdrop-blur-md ${created ? '' : 'opacity-80'}`}
-            >
-              <div className="flex items-start justify-between w-full">
-                <div className="p-2 rounded-xl bg-black/40 border border-white/10 text-amber-300">{p.icon}</div>
-                {!created && (
-                  <span className="text-[7px] font-black px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-0.5">
-                    <Lock className="w-2 h-2" /> SET UP
-                  </span>
-                )}
+            <button key={p.id} onClick={() => openPlatform(p.id)}
+              className={`w-full p-3 rounded-2xl border bg-[#14141f] text-left flex items-center gap-3 transition-all cursor-pointer hover:border-amber-400/40 ${created?'border-white/10':'border-white/10 opacity-80'}`}>
+              <div className="w-12 h-12 rounded-full bg-black border border-white/15 flex items-center justify-center text-amber-300 shrink-0 [&>svg]:w-6 [&>svg]:h-6">{p.icon}</div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-black text-white truncate">{p.name}</h3>
+                  {created && notifs[p.id]>0 && <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-black shrink-0">{notifs[p.id]}</span>}
+                  {!created && <span className="text-[7px] font-black px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-0.5 shrink-0"><Lock className="w-2 h-2"/>SET UP</span>}
+                </div>
+                <p className="text-[11px] font-black text-gray-200 truncate">{created?`${fmt(rawCounts[p.id])} ${p.followers.toLowerCase()}`:p.tagline}{created&&accrued[p.id]>0?<span className="text-emerald-400 font-bold"> · +${accrued[p.id].toLocaleString()} last wk</span>:null}</p>
+                <p className="text-[9px] text-gray-500 truncate">{created?`${SocialsService.getHandle(p.id,player)} · Writer: ${writerName(p.id)} · Mgr: ${managerName(p.id)}`:'Tap to create your account'}</p>
               </div>
-              <div className="space-y-0.5">
-                <h3 className="text-[11px] font-black text-white leading-tight">{p.name}</h3>
-                <p className="text-[8px] text-gray-400">{created ? SocialsService.getHandle(p.id, player) : p.tagline}</p>
-                <p className="text-[10px] font-black text-emerald-400">
-                  {created ? counts[p.id] : '—'} <span className="text-[8px] text-gray-500 font-normal">{p.followers}</span>
-                </p>
+              <div className="text-right shrink-0">
+                <p className="text-[11px] font-black text-amber-400">{p.id==='reddit'?'Buzz only':balances[p.id]==null?'—':`$${(balances[p.id]||0).toLocaleString()}`}</p>
+                <p className="text-gray-500 text-base leading-none">›</p>
               </div>
             </button>
           );

@@ -1,0 +1,13 @@
+import * as fs from 'fs';
+let pass=0,fail=0; const ok=(c:boolean,m:string)=>{c?pass++:(fail++,console.log('FAIL',m))};
+const soc=fs.readFileSync('src/components/world/SocialsView.tsx','utf8');
+const rel=fs.readFileSync('src/components/modals/RelationshipsModal.tsx','utf8');
+for(const a of ['twitter','instagram','youtube','facebook','reddit','telegram','tiktok']) ok(soc.includes(`id: '${a}'`),`app ${a} inside space`);
+ok(soc.includes('SOCIAL SPACE')&&soc.includes('All your platforms'),'social space header');
+ok(soc.includes('TOTAL AUDIENCE')&&soc.includes('CREATOR BANK'),'summary real totals');
+ok(soc.includes('Buzz only'),'reddit honest buzz');
+ok(soc.includes('Writer:')&&soc.includes('Mgr:'),'writer/manager per app');
+ok(!soc.includes('2.84M')&&!soc.includes('48.2K'),'no mockup fake numbers');
+for(const t of ['Discover','Partner','Family','Ask on a date','% match','COMPATIBILITY','RELATIONSHIP STAGES']) ok(rel.includes(t),`rel ${t}`);
+ok(!rel.includes('Maya Chen')&&!rel.includes('87% match'),'no mockup fake person');
+console.log(`social-space-ui: ${pass} passed, ${fail} failed`); if(fail)process.exit(1);
