@@ -1,0 +1,30 @@
+{
+  "note": "Generated SVG, fictional channels/brands, no celebrities/real logos. Replaceable keeping filenames.",
+  "files": [
+    "npc-actor-f.svg",
+    "npc-actor-m.svg",
+    "npc-drama-f.svg",
+    "npc-fanedit-f.svg",
+    "npc-hater-m.svg",
+    "npc-interviewer-m.svg",
+    "npc-news-m.svg",
+    "npc-reviewer-f.svg",
+    "npc-small-f.svg",
+    "npc-stan-f.svg",
+    "npc-streamer.svg",
+    "npc-studio.svg",
+    "play-bronze.svg",
+    "play-diamond.svg",
+    "play-gold.svg",
+    "play-red-diamond.svg",
+    "play-ruby.svg",
+    "play-silver.svg",
+    "thumb-award.svg",
+    "thumb-live.svg",
+    "thumb-qa.svg",
+    "thumb-set.svg",
+    "thumb-shorts.svg",
+    "thumb-trailer.svg",
+    "thumb-vlog.svg"
+  ]
+}
