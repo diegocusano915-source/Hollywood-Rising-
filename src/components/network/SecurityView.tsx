@@ -19,6 +19,7 @@ import {
   Flame,
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
+import { securityCoverage, threatLevel } from '../../services/wealthProtectionEngine';
 
 interface SecurityViewProps {
   onBack: () => void;
@@ -47,6 +48,15 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
   const hiredPackages = securityPackages.filter((s) => s.isHired);
   const hiredPersonnel = securityPersonnel.filter((p) => p.isHired);
 
+  const cov = securityCoverage(networkState);
+  const threat = threatLevel({ fans: player.fans || 0, netWorth: player.money || 0, scandal: 'NONE' });
+  const toggleInsurance = () => {
+    const next: NetworkFullState = JSON.parse(JSON.stringify(networkState));
+    const insured = !next.securityThreat?.insured;
+    next.securityThreat = { ...(next.securityThreat || { level: threat, protection: cov.protection, coverage: cov.coverage, updatedAbsWeek: 0, incidents: 0, breaches: 0 }), insured, insuranceWeekly: Math.max(250, Math.round((player.fans || 0) / 2000)) };
+    NetworkService.saveState(next); onUpdateState(next);
+    setFeedback(insured ? `Kidnap & property insurance ON — $${next.securityThreat.insuranceWeekly?.toLocaleString()}/wk, breach losses cut 75%.` : 'Insurance cancelled.');
+  };
   const totalProtectionRating = Math.min(
     100,
     hiredPackages.reduce((sum, s) => sum + s.protectionRatingBonus, 0) +
@@ -208,6 +218,12 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
         ))}
       </div>
 
+      <div className="p-4 rounded-3xl border border-rose-500/30 bg-rose-500/10 space-y-2 text-xs">
+        <div className="flex flex-wrap justify-between gap-2 font-black text-white"><span>THREAT {threat}/100 (fame + wealth + scandal)</span><span>PROTECTION {cov.protection}/100</span><span>${cov.weeklyCost.toLocaleString()}/wk</span></div>
+        <div className="grid grid-cols-3 gap-2">{Object.entries(cov.coverage).map(([k,v]) => <div key={k} className="bg-black/50 rounded-xl p-2"><span className="uppercase text-gray-400">{k}</span><div className="font-black text-white">{v}%</div></div>)}</div>
+        <p className="text-gray-300">Gaps get hit: incidents target your weakest coverage. Unknowns face no threat; fame creates it.</p>
+        <button onClick={toggleInsurance} className="w-full py-2 rounded-xl bg-rose-500/20 text-rose-200 border border-rose-400/40 font-black">{networkState.securityThreat?.insured ? 'CANCEL KIDNAP & PROPERTY INSURANCE' : 'BUY KIDNAP & PROPERTY INSURANCE'}</button>
+      </div>
       {/* TAB 1: PERSONNEL */}
       {activeTab === 'PERSONNEL' && (
         <div className="space-y-3">

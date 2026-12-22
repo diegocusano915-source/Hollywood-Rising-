@@ -58,7 +58,8 @@ import { LivingWorldService, processFilmingLocationsWeek } from '../services/liv
 import { SocialsService, processSocialHubWeek } from '../services/socialsService';
 import { ToastMessage, ToastCategory } from '../components/common/ToastContainer';
 import { MarketEngineService } from '../services/marketEngineService';
-import { NetworkService } from '../services/networkService';
+import { NetworkService, FINANCIAL_ADVISORS } from '../services/networkService';
+import { processWealthWeek } from '../services/wealthProtectionEngine';
 import { BoxOfficeEngineService, PLAYER_MAX_WEEKS } from '../services/boxOfficeEngineService';
 import { RoyaltyEngineService } from '../services/royaltyService';
 import { createRun, advanceRunWeek, runConsequences } from '../services/boxOfficeRunService';
@@ -1438,6 +1439,28 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loanRepaymentExpensesThisWeek += loanProcResult.cashDeducted;
       networkBank.push(...loanProcResult.logMessages);
     }
+
+    // Roadmap 10 wealth engine: syndication/security/advisor/estate/reputation
+    try {
+      const scandalsW = RepresentationService.getActiveScandals();
+      const sevW = scandalsW.some((sc) => sc.severity === 'CRITICAL') ? 'CRITICAL' : scandalsW.some((sc) => sc.severity === 'MODERATE') ? 'MODERATE' : scandalsW.length ? 'MINOR' : 'NONE';
+      const summaryW = NetworkService.calculateFinancialSummary(networkState, p.money);
+      const w = processWealthWeek(networkState, {
+        week: newWeek, year: newYear, cash: Math.max(0, p.money), fans: p.fans || 0,
+        scandal: sevW as any, netWorth: summaryW.netWorth, weeklyIncome: summaryW.weeklyIncome,
+        releasedMovies: saveData.releasedMovies || [],
+      }, FINANCIAL_ADVISORS);
+      if (w.cashDelta >= 0) syndicationEarnedThisWeek += w.cashDelta; else advisorExpensesThisWeek += -w.cashDelta;
+      p.fans = Math.max(0, (p.fans || 0) + w.fanDelta);
+      if (w.reputationDelta) p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + w.reputationDelta));
+      networkSecurity.push(...w.logs);
+      if (networkState.bankAccount && w.txs.length) {
+        networkState.bankAccount.transactionHistory = [
+          ...w.txs.map((t, i) => ({ id: `tx_wealth_${newWeek}_${i}_${Date.now()}`, description: t.description, amount: Math.abs(t.amount), type: (t.amount >= 0 ? 'INCOME' : 'EXPENSE') as 'INCOME' | 'EXPENSE', category: t.category, week: newWeek })),
+          ...(networkState.bankAccount.transactionHistory || []),
+        ].slice(0, 200);
+      }
+    } catch (e) { console.error('wealth engine', e); }
 
     networkState.lastProcessedWeek = newWeek;
     networkState.lastProcessedYear = newYear;
