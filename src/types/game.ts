@@ -186,6 +186,12 @@ export interface Player {
   childrenSchoolType?: 'Public School' | 'Private School' | 'Boarding School' | 'University';
   netWorth?: number;
   industryRespect?: number; // 0-100
+  /** Established Lead quote ($). Awards wins/nominations move it; casting reads it. */
+  quote?: number;
+  /** Billing earned through awards, e.g. 'Above-the-title billing'. */
+  awardBilling?: string;
+  /** Sequel/next-project leverage earned from awards (0-100-ish). */
+  sequelLeverage?: number;
   publicReputation?: number; // 0-100
   criticReputation?: number; // 0-100
 }
@@ -449,6 +455,9 @@ export interface TrophyItem {
     | 'Independent Spirit'
     | 'Festival Award'
     | 'Lifetime Achievement'
+    | "People's Choice Award"
+    | 'MTV Award'
+    | 'Breakthrough Award'
     | 'Hollywood Rising Award';
   category: string; // e.g., 'Best Actor in a Leading Role'
   year: number;
@@ -472,7 +481,19 @@ export interface AwardRecord {
     | 'Emmys'
     | 'Critics Choice'
     | 'Independent Spirit'
-    | 'Hollywood Rising Awards';
+    | 'Hollywood Rising Awards'
+    | 'Academy Awards (Oscars)'
+    | 'Golden Globe Awards'
+    | 'BAFTA Film Awards'
+    | 'SAG Awards'
+    | 'Primetime Emmy Awards'
+    | 'Critics Choice Awards'
+    | 'Independent Spirit Awards'
+    | 'Hollywood Rising Film Festival'
+    | "People's Choice Awards"
+    | 'MTV Movie & TV Awards'
+    | 'Breakthrough Awards'
+    | 'Lifetime Achievement Honour';
   category: string;
   winnerTitle: string;
   winnerName: string;
@@ -788,6 +809,9 @@ export interface SaveData {
   settings: GameSettings;
   trophies?: TrophyItem[];
   awardHistory?: AwardRecord[];
+  /** Awards-season race state (contenders, campaigns, results). Migrated
+   *  from trophies/history on load; old trophies/history are preserved. */
+  awardsSeason?: import('../services/awardsRealisticService').AwardsSeasonState;
   careerTimeline?: TimelineEvent[];
   notificationCenter?: NotificationCenterState;
 }
@@ -802,6 +826,10 @@ export interface AwardNominee {
   avatarUrl?: string;
   studio?: string;
   genre?: string;
+  /** Win odds derived from the actual race scores. */
+  oddsPct?: number;
+  /** Why voters scored this contender this way (real inputs only). */
+  reasons?: string[];
 }
 
 export interface AwardCategoryResult {
@@ -830,6 +858,9 @@ export interface AwardCeremonyResult {
   inboxMessages: InboxMessage[];
   newPlayerAwardsWon: number;
   playerEligible: boolean;
+  ceremonyId?: string;
+  prestige?: number;
+  consequenceNotes?: string[];
 }
 
 // ============ PERSONAL STUDIO V2 ============

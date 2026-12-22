@@ -16,6 +16,7 @@ import {
   PlayerTalents,
 } from '../types/game';
 import { generateWeeklyCourses } from './actingSchoolDatabase';
+import { ensureAwardsState } from '../services/awardsRealisticService';
 
 const STORAGE_KEY_PREFIX = 'hollywood_rising_slot_';
 
@@ -589,6 +590,13 @@ export class StorageService {
           }
           if (!parsed.trophies) parsed.trophies = [];
           if (!parsed.awardHistory) parsed.awardHistory = [];
+          // Awards-season migration: trophies/history are preserved as-is;
+          // race state is seeded from that real history on first load.
+          parsed.awardsSeason = ensureAwardsState(parsed.awardsSeason, {
+            playerName: `${parsed.player.firstName} ${parsed.player.lastName}`,
+            history: parsed.awardHistory,
+            trophies: parsed.trophies,
+          });
           if (!parsed.careerTimeline) parsed.careerTimeline = [];
           if (parsed.player.fameXp === undefined) parsed.player.fameXp = 0;
           if (parsed.player.industryRespect === undefined) parsed.player.industryRespect = 50;
@@ -632,6 +640,11 @@ export class StorageService {
         ...DEFAULT_SETTINGS,
         activeSlot: slot,
       },
+      trophies: [],
+      awardHistory: [],
+      awardsSeason: ensureAwardsState(null, {
+        playerName: `${newPlayer.firstName} ${newPlayer.lastName}`,
+      }),
     };
     this.saveGameData(data, slot);
     return data;

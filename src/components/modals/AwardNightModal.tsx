@@ -13,6 +13,8 @@ import { Trophy, Crown, SkipForward, Play, Sparkles } from 'lucide-react';
 import { ParticleOverlay } from '../common/ParticleOverlay';
 import { soundService } from '../../services/soundService';
 import { AwardCeremonyResult, AwardCategoryResult } from '../../types/game';
+import { useGame } from '../../context/GameContext';
+import { AWARD_MOMENT_CHOICES } from '../../services/awardsRealisticService';
 
 interface AwardNightModalProps {
   data: AwardCeremonyResult;
@@ -32,6 +34,10 @@ const CHAT_FILLERS = ['who else is watching live??', 'the crowd is SO loud tonig
 let msgSeq = 1;
 
 export const AwardNightModal: React.FC<AwardNightModalProps> = ({ data, onClose }) => {
+  const { chooseAwardMoment, awardsSeason } = useGame();
+  const [momentFeedback, setMomentFeedback] = useState<string | null>(null);
+  const pendingMoment = awardsSeason.pendingChoice && !awardsSeason.pendingChoice.resolved
+    ? awardsSeason.pendingChoice : null;
   const [phase, setPhase] = useState<Phase>('WELCOME');
   const [catIdx, setCatIdx] = useState(0);
   const [litNominees, setLitNominees] = useState(0);
@@ -63,7 +69,7 @@ export const AwardNightModal: React.FC<AwardNightModalProps> = ({ data, onClose 
 
   const pushChat = (text: string, gold = false) => {
     setChat((c) => [
-      { id: msgSeq++, handle: `@fan_${Math.floor(1000 + Math.random() * 9000)}`, text, gold },
+      { id: msgSeq++, handle: gold ? '@awardsnight' : '@livechat', text, gold },
       ...c.slice(0, 8),
     ]);
   };
@@ -446,7 +452,7 @@ export const AwardNightModal: React.FC<AwardNightModalProps> = ({ data, onClose 
                           {nom.name}
                           {nom.isPlayer && <span className="text-[7px] px-1 py-0.5 rounded bg-amber-500 text-black ml-1 align-middle">YOU</span>}
                         </p>
-                        <p className="text-[9px] text-gray-400 truncate">"{nom.movieTitle}" · {nom.score}/100</p>
+                        <p className="text-[9px] text-gray-400 truncate">"{nom.movieTitle}" · {nom.score}/100{nom.oddsPct != null ? ` · ${nom.oddsPct}% odds` : ''}</p>
                       </div>
                       {lit && nom.isPlayer && <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
                       {isWinnerNom && <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
@@ -542,6 +548,38 @@ export const AwardNightModal: React.FC<AwardNightModalProps> = ({ data, onClose 
                     </p>
                   </div>
                 </motion.div>
+              )}
+
+              {(data.consequenceNotes || []).length > 0 && (
+                <div className="p-3 rounded-2xl bg-black/50 border border-white/10 text-[10px] text-gray-300 space-y-1 text-left max-h-28 overflow-y-auto">
+                  {(data.consequenceNotes || []).map((note, i) => <p key={i}>{note}</p>)}
+                </div>
+              )}
+
+              {pendingMoment && !momentFeedback && (
+                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-400/50 space-y-2 text-left">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-amber-200">
+                    {pendingMoment.kind === 'speech' ? '🎤 Your acceptance speech' : '📸 Red carpet moment'}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {AWARD_MOMENT_CHOICES
+                      .filter((c) => pendingMoment.kind === 'speech' ? !c.id.startsWith('redcarpet') : c.id.startsWith('redcarpet'))
+                      .map((choice) => (
+                        <button
+                          key={choice.id}
+                          onClick={() => setMomentFeedback(chooseAwardMoment(choice.id).message)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-400 text-black text-[10px] font-black cursor-pointer hover:scale-105 transition-all"
+                        >
+                          {choice.label}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+              {momentFeedback && (
+                <p className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-400/40 text-[11px] text-emerald-200 text-left">
+                  {momentFeedback}
+                </p>
               )}
 
               <button
