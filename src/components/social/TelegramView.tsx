@@ -1,308 +1,366 @@
 /**
- * HOLLYWOOD RISING - TELEGRAM REBUILD (real Telegram-style)
- * Channels (subs start 0, player + writer post), stories 24h/48h Premium,
- * NPC stories, real-event DMs, groups, polls, Premium monthly/yearly.
+ * TELEGRAM — real Telegram interface (dark), wired to
+ * telegramRealisticService. Chat list left, channel bubbles with
+ * reactions/views/forwards, discussion group, paid Stars, scam/spam
+ * actions, mobile bottom nav. Event-only persisted feed; no algorithm;
+ * views = % of your subscribers. Fans/writer/manager distinct.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useGame } from '../../context/GameContext';
-import { SocialsService, SocialsState, PremiumService } from '../../services/socialsService';
-import { ArrowLeft, Send, MessageCircle, Users, Megaphone, Camera, Check, Crown, Radio, Search } from 'lucide-react';
+import { SocialsService, SocialsState } from '../../services/socialsService';
+import {
+  createTgRealisticState, playerPostTg, votePollTg, reactTg, groupMessageTg,
+  respondScam, calmFanWar, cleanSpam, togglePaidPosts, calcTelegramPayout,
+  fmtNum, TgPost, TgPostKind, TG_PAID_SUBS_GATE, TG_PREMIUM_SUBS_GATE,
+} from '../../services/telegramRealisticService';
+import {
+  ArrowLeft, Search, Send, Eye, Forward, Bell, Megaphone, Users, Star,
+  Shield, Crown, MessageCircle, Lock, Mic, BarChart3, Sparkles, Trash2,
+} from 'lucide-react';
 import { PremiumPanel, WriterSheet } from './HubPanels';
 import { SocialBankPanel } from './SocialBankPanel';
 
+type Tab = 'CHATS' | 'CHANNEL' | 'GROUP' | 'BANK' | 'PREMIUM';
+const bg = 'bg-[#0e1621]'; const panel = 'bg-[#17212b]'; const bubble = 'bg-[#182533]';
+const KINDS: Array<{ id: TgPostKind; label: string; icon: any }> = [
+  { id: 'ANNOUNCEMENT', label: 'Post', icon: Megaphone },
+  { id: 'VOICE_NOTE', label: 'Voice note', icon: Mic },
+  { id: 'POLL', label: 'Poll', icon: BarChart3 },
+  { id: 'EXCLUSIVE', label: 'Exclusive', icon: Sparkles },
+  { id: 'PAID', label: 'Paid ⭐', icon: Star },
+];
+
 export const TelegramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { player, releasedMovies, saveData, updateSave } = useGame();
+  const { player, releasedMovies } = useGame();
   const [state, setState] = useState<SocialsState>(() => SocialsService.getState());
-  const [tab, setTab] = useState<'CHATS' | 'CHANNEL' | 'STORIES' | 'PREMIUM'>('CHATS');
-  const [channelDraft, setChannelDraft] = useState('');
-  const [storyDraft, setStoryDraft] = useState('');
-  const [openChat, setOpenChat] = useState<any>(null);
-  const [chatMsg, setChatMsg] = useState('');
-  const [fb, setFb] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('CHATS');
+  const [query, setQuery] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const [kind, setKind] = useState<TgPostKind>('ANNOUNCEMENT');
+  const [groupDraft, setGroupDraft] = useState('');
+  const [openChannelId, setOpenChannelId] = useState<string>('player');
+  const [showNotifs, setShowNotifs] = useState(false);
 
-  const premium = state.premium || { tier: 'none' as const };
-  const subs = state.telegramChannelSubs || 0;
-  const stories = state.telegramStories || [];
+  const tgr = state.telegramRealistic || (state.telegramRealistic = createTgRealisticState());
+  const subs = state.followers.Telegram || 0;
+  const week = player.dateWeek || 1, year = player.dateYear || 2026;
   const latest = releasedMovies[0];
-  const username = `@${(player.firstName || 'actor').toLowerCase()}${(player.lastName || '').toLowerCase()}`;
+  const myName = `${player.firstName} ${player.lastName}`;
+  const unread = tgr.notifications.filter((n) => !n.read).length;
+  const payout = calcTelegramPayout(tgr.starsBalance, subs, (state.premium?.tier || 'none') !== 'none');
 
-  const postChannel = () => {
-    if (SocialsService.playerPostsLeft('telegram') <= 0) {
-      setFb("You've already posted twice on Telegram this week — END WEEK to post again.");
-      setTimeout(() => setFb(null), 3500);
-      return;
-    }
-    const text = channelDraft.trim() || (latest ? `📣 '${latest.movieTitle}' update — stay tuned!` : '📣 Channel announcement');
-    state.telegramStories = state.telegramStories || [];
-    state.telegramStories.unshift({
-      id: `tg_${Date.now()}`,
-      author: `${player.firstName} ${player.lastName}`,
-      text,
-      hoursLeft: premium.tier !== 'none' ? 48 : 24,
-      isPlayer: true,
-      week: player.dateWeek || 1,
-      year: player.dateYear || 2026,
-    });
-    const growth = Math.floor(1 + (player.fameXp || 0) * 0.15);
-    state.telegramChannelSubs = subs + growth;
-    SocialsService.notePlayerPost('telegram');
-    SocialsService.saveState(state);
-    setState({ ...state });
-    setChannelDraft('');
-    setFb(`📢 Posted to your channel! +${growth} subscribers.`);
-    setTimeout(() => setFb(null), 3500);
+  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(null), 5500); };
+  const save = () => {
+    state.telegramChannelSubs = state.followers.Telegram || 0;
+    SocialsService.saveState(state); setState({ ...state });
+  };
+  const applyDelta = (d: number) => {
+    if (d) state.followers.Telegram = Math.max(0, (state.followers.Telegram || 0) + d);
   };
 
-  const postStory = () => {
-    if (!storyDraft.trim()) return;
+  const chats = useMemo(() => {
+    const mine = {
+      id: 'player', name: `${myName} Official`, handle: '@you', subs,
+      avatar: '/assets/telegram/player-channel.svg', verified: true,
+      last: tgr.feed.find((p) => p.isPlayer)?.text || 'Your channel — post to your loyal core.',
+      unread: 0,
+    };
+    const group = {
+      id: 'group', name: tgr.groupName, handle: 'discussion group', subs: tgr.groupMembers,
+      avatar: '/assets/telegram/group.svg', verified: false,
+      last: tgr.group.find((m) => !m.removed)?.text || 'Fan discussion group.',
+      unread: tgr.spamThisWeek,
+    };
+    const npcs = tgr.channels.map((c) => ({
+      id: c.id, name: c.name, handle: c.handle, subs: c.subscribers,
+      avatar: c.avatar, verified: c.verified,
+      last: tgr.feed.find((p) => p.channelId === c.id)?.text || c.taste,
+      unread: 0,
+    }));
+    return [mine, group, ...npcs].filter((c) =>
+      !query || c.name.toLowerCase().includes(query.toLowerCase()) || c.handle.includes(query.toLowerCase()));
+  }, [tgr, subs, query, myName]);
+
+  const channelFeed = useMemo(() =>
+    [...tgr.feed].filter((p) => openChannelId === 'player' ? p.isPlayer : p.channelId === openChannelId)
+      .reverse(), [tgr.feed, openChannelId]);
+  const openChat = chats.find((c) => c.id === openChannelId) || chats[0];
+
+  const post = () => {
     if (SocialsService.playerPostsLeft('telegram') <= 0) {
-      setFb("You've already posted twice on Telegram this week — END WEEK to post again.");
-      setTimeout(() => setFb(null), 3500);
-      return;
+      flash("You've already posted twice on Telegram this week — END WEEK to post again."); return;
     }
-    state.telegramStories = state.telegramStories || [];
-    state.telegramStories.unshift({
-      id: `tg_st_${Date.now()}`,
-      author: `${player.firstName} ${player.lastName}`,
-      text: storyDraft.trim(),
-      hoursLeft: premium.tier !== 'none' ? 48 : 24,
-      isPlayer: true,
-      week: player.dateWeek || 1,
-      year: player.dateYear || 2026,
-    });
-    SocialsService.notePlayerPost('telegram');
-    SocialsService.saveState(state);
-    setState({ ...state });
-    setStoryDraft('');
-    setFb(`Story posted — visible for ${premium.tier !== 'none' ? '48' : '24'} hours.`);
-    setTimeout(() => setFb(null), 3000);
+    const text = draft.trim() || (latest
+      ? `📣 ${latest.movieTitle} update — you hear it here first.`
+      : '📣 Channel announcement — thank you for being here.');
+    const res = playerPostTg(tgr, kind, text, subs, week, year, myName);
+    if (res.success) { SocialsService.notePlayerPost('telegram'); applyDelta(res.subDelta); setDraft(''); }
+    flash(res.message); save();
+  };
+  const act = (fn: () => { message: string; subDelta?: number }) => {
+    const r = fn(); if (r.subDelta) applyDelta(r.subDelta); flash(r.message); save();
   };
 
-  const dms = [
-    { name: 'Agent', avatar: player.representation?.agent?.avatarUrl, msg: latest ? `Congrats on '${latest.movieTitle}'! Let's talk next steps. 🤝` : 'Checking in on your career plan.' },
-    { name: 'Director', avatar: '', msg: latest ? `Great work on '${latest.movieTitle}' — audiences love it.` : 'Looking forward to our next project.' },
-    { name: 'Fan Club HQ', avatar: '', msg: `Members are asking about your next release! 💛` },
-  ];
-
-  const [joinedGroups, setJoinedGroups] = useState<Set<string>>(
-    () => new Set((state as any).joinedGroups || [])
+  const PostBubble = ({ p }: { p: TgPost }) => (
+    <div className={`max-w-[85%] sm:max-w-[70%] ${bubble} rounded-2xl rounded-bl-md px-3 py-2 shadow`}>
+      {p.forwardedFrom && <p className="text-[10px] text-sky-400 font-bold">Forwarded from {p.forwardedFrom}</p>}
+      <p className="text-[11px] font-black text-sky-400">{p.channelName}
+        {p.exclusive && <span className="ml-1 text-amber-300">🔒 exclusive{p.leaked ? ' (leaked!)' : ''}</span>}
+        {p.isPaid && <span className="ml-1 text-amber-300">⭐ paid</span>}
+      </p>
+      <p className="text-[13px] text-white whitespace-pre-wrap leading-snug">{p.text}</p>
+      {p.poll && (
+        <div className="mt-2 space-y-1">
+          {p.poll.options.map((o, i) => {
+            const total = p.poll!.votes.reduce((a, b) => a + b, 0);
+            const pct = Math.round(p.poll!.votes[i] / Math.max(1, total) * 100);
+            return (
+              <button key={o} onClick={() => { const r = votePollTg(tgr, p.id, i); flash(r.message); save(); }}
+                className="w-full text-left bg-white/5 hover:bg-white/10 rounded-lg px-2 py-1.5 cursor-pointer">
+                <span className="flex justify-between text-[11px] text-gray-200"><span>{o}</span><span>{pct}%</span></span>
+                <span className="block h-1 rounded bg-white/10 mt-1">
+                  <span className="block h-1 rounded bg-sky-500" style={{ width: `${pct}%` }} />
+                </span>
+              </button>
+            );
+          })}
+          <p className="text-[9px] text-gray-500">{fmtNum(p.poll.votes.reduce((a, b) => a + b, 0))} votes</p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+        {p.reactions.map((r) => (
+          <button key={r.emoji} onClick={() => { reactTg(tgr, p.id, r.emoji); save(); }}
+            className="bg-sky-500/15 hover:bg-sky-500/30 rounded-full px-1.5 py-0.5 text-[10px] text-sky-200 cursor-pointer">
+            {r.emoji} {fmtNum(r.count)}
+          </button>
+        ))}
+        <span className="ml-auto flex items-center gap-2 text-[9px] text-gray-500">
+          <span className="flex items-center gap-0.5"><Forward className="w-3 h-3" />{fmtNum(p.forwards)}</span>
+          <span className="flex items-center gap-0.5"><Eye className="w-3 h-3" />{fmtNum(p.views)}</span>
+          <span>wk{p.week}</span>
+        </span>
+      </div>
+    </div>
   );
-  const persistJoined = (next: Set<string>) => {
-    (state as any).joinedGroups = Array.from(next);
-    SocialsService.saveState(state);
-  };
-  const toggleJoinGroup = (name: string) => {
-    setJoinedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      persistJoined(next);
-      setFb(next.has(name) ? `Joined ${name}! Group activity now appears in your chats.` : `Left ${name}.`);
-      return next;
-    });
-    setTimeout(() => setFb(null), 3000);
-  };
 
-  const groups = [
-    // Fan groups (8) — distinct from FB/Reddit
-    { name: `${player.lastName || 'Star'} Fan Group`, members: Math.max(200000, Math.floor((player.fans || 0) * 0.05) + 200000), online: 12000 },
-    { name: `${player.firstName}'s VIP Circle`, members: Math.max(50000, Math.floor((player.fans || 0) * 0.01) + 50000), online: 3400 },
-    { name: `${player.lastName} Merch Squad`, members: Math.max(30000, Math.floor((player.fans || 0) * 0.008) + 30000), online: 2100 },
-    { name: 'Movie Night Community', members: 15000000, online: 450000 },
-    { name: 'Hollywood Rising Community', members: 25000000, online: 800000 },
-    { name: 'Cast & Crew — Latest Film', members: 500000, online: 18000 },
-    { name: 'Awards Watch Party', members: 8000000, online: 240000 },
-    { name: 'Premiere Livestream Chat', members: 3000000, online: 90000 },
-    // Industry groups (8)
-    { name: 'Directors & Actors Exchange', members: 1200000, online: 15000 },
-    { name: 'Studio Insider Group', members: 4500000, online: 60000 },
-    { name: 'Casting Network', members: 3800000, online: 45000 },
-    { name: 'Film Producers Circle', members: 900000, online: 8000 },
-    { name: 'Cinema Critics Chat', members: 6000000, online: 70000 },
-    { name: 'Screenwriters Room', members: 1500000, online: 20000 },
-    { name: 'Stunt & Action Crew', members: 700000, online: 6000 },
-    { name: 'Film Festival Organizers', members: 400000, online: 3500 },
-    // Interest groups (8)
-    { name: 'Sci-Fi & Fantasy Fans', members: 20000000, online: 600000 },
-    { name: 'Horror Movie Lovers', members: 18000000, online: 500000 },
-    { name: 'Comedy Central Chat', members: 12000000, online: 350000 },
-    { name: 'Thriller & Mystery Fans', members: 9500000, online: 280000 },
-    { name: 'Documentary Discussion', members: 4200000, online: 90000 },
-    { name: 'Anime & Animation Hub', members: 16000000, online: 450000 },
-    { name: 'Westerns Appreciation', members: 2500000, online: 40000 },
-    { name: 'Musical Theatre Fans', members: 3500000, online: 55000 },
-  ];
-
-  // Joined groups -> live chats (stable keys, no re-render crash)
-  const joinedGroupChats = Array.from(joinedGroups).slice(0, 4).map((gname, i) => ({
-    name: gname,
-    members: groups.find((g) => g.name === gname)?.members || 1000000,
-    online: Math.floor(Math.random() * 50000) + 500,
-    msg: latest
-      ? `${['The group is discussing', 'Someone shared the trailer for', 'Live discussion happening about'][i % 3]} '${latest.movieTitle}' — join in!`
-      : 'New messages from the group!',
-  }));
-
-  const BottomNav = (
-    <div className="grid grid-cols-4 gap-1 pt-2 border-t border-white/10">
-      {([['CHATS', MessageCircle], ['CHANNEL', Megaphone], ['STORIES', Camera], ['PREMIUM', Crown]] as const).map(([id, Icon]) => (
-        <button key={id} onClick={() => setTab(id)} className={`flex flex-col items-center py-1.5 rounded-xl cursor-pointer ${tab === id ? 'text-sky-400' : 'text-gray-500 hover:text-white'}`}>
-          <Icon className="w-4 h-4" />
-          <span className="text-[8px] font-black">{id}</span>
+  const chatList = (
+    <div className={`${panel} flex flex-col min-h-0`}>
+      <div className="p-2 flex items-center gap-2">
+        <button onClick={onBack} className="p-1.5 rounded-full hover:bg-white/10 cursor-pointer" aria-label="Back">
+          <ArrowLeft className="w-4 h-4 text-gray-300" />
         </button>
-      ))}
+        <div className="flex-1 flex items-center gap-2 bg-[#242f3d] rounded-full px-3 py-1.5">
+          <Search className="w-3.5 h-3.5 text-gray-500" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search"
+            className="bg-transparent outline-none text-xs text-white w-full placeholder:text-gray-500" />
+        </div>
+        <button onClick={() => { setShowNotifs(!showNotifs); tgr.notifications.forEach((n) => n.read = true); save(); }}
+          className="relative p-1.5 rounded-full hover:bg-white/10 cursor-pointer" aria-label="Notifications">
+          <Bell className="w-4 h-4 text-gray-300" />
+          {unread > 0 && <span className="absolute -top-0.5 -right-0.5 bg-sky-500 text-white text-[8px] font-black rounded-full px-1">{unread}</span>}
+        </button>
+        <WriterSheet state={state} platform="telegram" onRefresh={() => setState({ ...SocialsService.getState() })} />
+      </div>
+      {showNotifs && (
+        <div className="mx-2 mb-2 bg-[#242f3d] rounded-xl p-2 space-y-1 max-h-40 overflow-y-auto">
+          {tgr.notifications.length === 0 && <p className="text-[11px] text-gray-400">No notifications. Quiet channel, quiet phone.</p>}
+          {tgr.notifications.slice(0, 8).map((n) => (
+            <p key={n.id} className="text-[11px] text-gray-200">{n.text}</p>
+          ))}
+        </div>
+      )}
+      <div className="overflow-y-auto min-h-0">
+        {chats.map((c) => (
+          <button key={c.id}
+            onClick={() => { setOpenChannelId(c.id); setTab(c.id === 'group' ? 'GROUP' : 'CHANNEL'); }}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-left cursor-pointer ${openChannelId === c.id && tab !== 'CHATS' ? 'bg-sky-600/80' : 'hover:bg-white/5'}`}>
+            <img src={c.avatar} alt="" className="w-11 h-11 rounded-full shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1 text-[13px] font-bold text-white truncate">
+                {c.name}{c.verified && <span className="text-sky-400 text-[10px]">✔</span>}
+              </span>
+              <span className="block text-[11px] text-gray-400 truncate">{c.last}</span>
+              <span className="block text-[9px] text-gray-500">{fmtNum(c.subs)} {c.id === 'group' ? 'members' : 'subscribers'} · {c.handle}</span>
+            </span>
+            {c.unread > 0 && <span className="bg-sky-500 text-white text-[9px] font-black rounded-full px-1.5 py-0.5">{c.unread}</span>}
+          </button>
+        ))}
+      </div>
+      <p className="p-2 text-[9px] text-gray-500">{tgr.audienceNote}</p>
+    </div>
+  );
+
+  const channelPane = (
+    <div className={`${bg} flex flex-col min-h-0 flex-1`}>
+      <div className={`${panel} px-3 py-2 flex items-center gap-2.5 border-b border-black/30`}>
+        <img src={openChat?.avatar} alt="" className="w-9 h-9 rounded-full" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-bold text-white truncate">{openChat?.name}
+            {openChat?.verified && <span className="text-sky-400"> ✔</span>}</p>
+          <p className="text-[10px] text-gray-400">{fmtNum(openChat?.subs || 0)} subscribers</p>
+        </div>
+        {openChannelId === 'player' && (
+          <span className="text-[9px] text-gray-400 text-right">
+            streak {tgr.consistencyStreak}wk<br />premium {fmtNum(tgr.premiumSubs)}
+          </span>
+        )}
+      </div>
+      {tgr.scam && (
+        <div className="mx-2 mt-2 bg-red-500/15 border border-red-500/40 rounded-xl p-2.5">
+          <p className="text-[11px] text-red-200 font-bold">🚨 Impersonator {tgr.scam.fakeHandle} ({fmtNum(tgr.scam.fakeSubs)} subs) scamming fans.</p>
+          <div className="flex gap-1.5 mt-1.5">
+            {(['REPORT', 'WARN', 'IGNORE'] as const).map((a) => (
+              <button key={a} onClick={() => act(() => respondScam(tgr, a, subs, week, year))}
+                className="px-2.5 py-1 rounded-lg bg-red-600/80 text-white text-[10px] font-black cursor-pointer">{a}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {tgr.fanWarActive && (
+        <div className="mx-2 mt-2 bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5">
+          <p className="text-[11px] text-amber-200 font-bold">⚔️ Fan war in the discussion group.</p>
+          <div className="flex gap-1.5 mt-1.5">
+            <button onClick={() => act(() => calmFanWar(tgr, 'SLOW_MODE', subs))}
+              className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-black cursor-pointer">Slow mode + mods</button>
+            <button onClick={() => act(() => calmFanWar(tgr, 'LET_COOK', subs))}
+              className="px-2.5 py-1 rounded-lg bg-white/10 text-white text-[10px] font-black cursor-pointer">Let them cook 🔥</button>
+          </div>
+        </div>
+      )}
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-2 min-h-[280px]">
+        {channelFeed.length === 0 && (
+          <div className="text-center py-10">
+            <Megaphone className="w-8 h-8 text-gray-600 mx-auto" />
+            <p className="text-xs text-gray-400 mt-2">Quiet channel. No algorithm will save it — post something real.</p>
+            <p className="text-[10px] text-gray-500">Views will be a % of your {fmtNum(subs)} subscribers.</p>
+          </div>
+        )}
+        {channelFeed.map((p) => <PostBubble key={p.id} p={p} />)}
+      </div>
+      {openChannelId === 'player' ? (
+        <div className={`${panel} p-2 space-y-1.5`}>
+          <div className="flex gap-1 flex-wrap">
+            {KINDS.map(({ id, label, icon: Icon }) => (
+              <button key={id} onClick={() => setKind(id)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold cursor-pointer ${kind === id ? 'bg-sky-600 text-white' : 'bg-white/5 text-gray-300'}`}>
+                <Icon className="w-3 h-3" />{label}
+                {id === 'PAID' && subs < TG_PAID_SUBS_GATE && <Lock className="w-3 h-3" />}
+              </button>
+            ))}
+            <button onClick={() => act(() => togglePaidPosts(tgr, subs))}
+              className="ml-auto px-2 py-1 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 cursor-pointer">
+              Paid posts {tgr.paidPostsEnabled ? 'ON ⭐' : 'OFF'}
+            </button>
+          </div>
+          <div className="flex items-end gap-2">
+            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2}
+              placeholder={kind === 'POLL' ? 'Poll question for your channel…' : 'Broadcast to your subscribers…'}
+              className="flex-1 bg-[#242f3d] rounded-2xl px-3 py-2 text-[13px] text-white outline-none resize-none placeholder:text-gray-500" />
+            <button onClick={post} aria-label="Send"
+              className="p-2.5 rounded-full bg-sky-600 hover:bg-sky-500 cursor-pointer">
+              <Send className="w-4 h-4 text-white" />
+            </button>
+          </div>
+          <p className="text-[9px] text-gray-500">
+            Paid posts unlock {fmtNum(TG_PAID_SUBS_GATE)} subs · premium tier {fmtNum(TG_PREMIUM_SUBS_GATE)} subs ·
+            Stars ≈ $0.013 each, 20% tax at payout. {payout.reason}
+          </p>
+        </div>
+      ) : (
+        <p className="p-2 text-[10px] text-gray-500 text-center">
+          {openChat?.name} · {fmtNum(openChat?.subs || 0)} subscribers — big channels forwarding you = subscriber spike.
+        </p>
+      )}
+    </div>
+  );
+
+  const groupPane = (
+    <div className={`${bg} flex flex-col min-h-0 flex-1`}>
+      <div className={`${panel} px-3 py-2 flex items-center gap-2.5 border-b border-black/30`}>
+        <img src="/assets/telegram/group.svg" alt="" className="w-9 h-9 rounded-full" />
+        <div className="flex-1 min-w-0">
+          <p className="text-[13px] font-bold text-white">{tgr.groupName}</p>
+          <p className="text-[10px] text-gray-400">{fmtNum(tgr.groupMembers)} members · admin lvl {tgr.manager.level} · spam removed {tgr.manager.spamRemoved}</p>
+        </div>
+        <button onClick={() => act(() => cleanSpam(tgr))}
+          className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 text-[10px] font-bold text-gray-200 cursor-pointer">
+          <Trash2 className="w-3 h-3" /> Clean spam
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-2 min-h-[280px]">
+        {tgr.group.length === 0 && (
+          <p className="text-center text-xs text-gray-400 py-10">Group is quiet. It wakes up when your channel posts real news.</p>
+        )}
+        {[...tgr.group].reverse().map((m) => (
+          <div key={m.id} className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3 py-2 shadow ${m.authorKind === 'PLAYER' ? 'bg-[#2b5278] rounded-br-md ml-auto' : `${bubble} rounded-bl-md`}`}>
+            <p className={`text-[10px] font-black ${m.authorKind === 'SPAM_BOT' ? 'text-red-400' : m.authorKind === 'MOD' ? 'text-emerald-400' : 'text-sky-400'}`}>
+              {m.author}{m.authorKind === 'MOD' ? ' · admin' : ''}
+            </p>
+            <p className={`text-[13px] leading-snug ${m.removed ? 'text-gray-500 line-through' : 'text-white'}`}>
+              {m.removed ? '🚫 Spam removed by admin' : m.text}
+            </p>
+            {m.reactions > 0 && <p className="text-[9px] text-gray-400 mt-0.5">❤️ {fmtNum(m.reactions)}</p>}
+          </div>
+        ))}
+      </div>
+      <div className={`${panel} p-2 flex items-end gap-2`}>
+        <input value={groupDraft} onChange={(e) => setGroupDraft(e.target.value)}
+          placeholder="Message the group…"
+          className="flex-1 bg-[#242f3d] rounded-2xl px-3 py-2.5 text-[13px] text-white outline-none placeholder:text-gray-500" />
+        <button aria-label="Send to group" onClick={() => {
+          if (!groupDraft.trim()) return;
+          const r = groupMessageTg(tgr, groupDraft.trim(), week, year);
+          setGroupDraft(''); flash(r.message); save();
+        }} className="p-2.5 rounded-full bg-sky-600 hover:bg-sky-500 cursor-pointer">
+          <Send className="w-4 h-4 text-white" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const bankPane = (
+    <div className="p-3 overflow-y-auto space-y-3">
+      <SocialBankPanel platform="telegram" accent="cyan" />
+      <div className={`${panel} rounded-xl p-3 text-[11px] text-gray-300 space-y-1`}>
+        <p className="font-black text-white flex items-center gap-1"><Star className="w-3.5 h-3.5 text-amber-300" /> Stars & premium</p>
+        <p>Stars balance: {fmtNum(tgr.starsBalance)} · premium subs: {fmtNum(tgr.premiumSubs)} @ {tgr.premiumPriceStars} Stars</p>
+        <p>{payout.reason}</p>
+        <p className="text-gray-500">Month-end auto-payout → Telegram Bank → bank transaction line. Never mislabeled as X.</p>
+      </div>
     </div>
   );
 
   return (
-    <div className="space-y-4 text-white select-none pb-14">
-      {fb && <div className="p-2.5 rounded-2xl bg-amber-500/20 border border-amber-400 text-amber-200 text-[11px] font-bold">{fb}</div>}
-
-      {openChat && (
-        <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col">
-          <div className="flex items-center justify-between p-3 border-b border-white/10">
-            <button onClick={() => setOpenChat(null)} className="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">← Back</button>
-            <span className="text-xs font-black">{openChat.name}</span>
-            <span className="text-[9px] text-emerald-400 font-bold">{openChat.members?.toLocaleString()} members</span>
-          </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="max-w-[80%] bg-sky-600/20 border border-sky-500/30 rounded-2xl rounded-tl-sm p-3 text-xs text-gray-200 self-start">
-              <p className="text-[9px] text-sky-300 font-bold mb-1">JaneDoe_99</p>
-              {latest ? `Did everyone see '${latest.movieTitle}'?? The box office numbers are unreal 🍿` : 'Welcome to the group!'}
-            </div>
-            <div className="max-w-[80%] bg-sky-600/20 border border-sky-500/30 rounded-2xl rounded-tl-sm p-3 text-xs text-gray-200 self-start">
-              <p className="text-[9px] text-sky-300 font-bold mb-1">CineLover88</p>
-              {latest ? `That opening scene though... 🔥 Absolute cinema.` : 'Glad to be here!'}
-            </div>
-            <div className="max-w-[80%] bg-sky-600/20 border border-sky-500/30 rounded-2xl rounded-tl-sm p-3 text-xs text-gray-200 self-start">
-              <p className="text-[9px] text-sky-300 font-bold mb-1">MovieBuff</p>
-              {latest ? `I've seen it 3 times already. Worth every dollar.` : 'The community is growing fast!'}
-            </div>
-          </div>
-          <div className="flex gap-2 p-3 border-t border-white/10">
-            <input
-              value={chatMsg}
-              onChange={(e) => setChatMsg(e.target.value)}
-              placeholder="Message the group..."
-              className="flex-1 bg-black/50 border border-white/10 rounded-2xl px-3 py-2.5 text-xs outline-none"
-            />
-            <button
-              onClick={() => { if (chatMsg.trim()) { setChatMsg(''); setFb('Message sent to the group!'); setTimeout(() => setFb(null), 2500); } }}
-              className="px-4 py-2 rounded-2xl bg-sky-600 text-white text-[10px] font-black cursor-pointer"
-            >
-              Send
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="flex items-center justify-between">
-        <button onClick={onBack} className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"><ArrowLeft className="w-4 h-4" /> Back</button>
-        <span className="text-sm font-black tracking-wide">✈️ Telegram</span>
-        <WriterSheet state={state} platform="telegram" onRefresh={() => setState({ ...SocialsService.getState() })} />
+    <div className={`${bg} text-white rounded-2xl overflow-hidden select-none`}>
+      {msg && <div className="m-2 p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-100 text-[11px] font-bold">{msg}</div>}
+      <div className="hidden sm:grid grid-cols-[300px_1fr] min-h-[560px] max-h-[720px]">
+        {chatList}
+        {tab === 'GROUP' ? groupPane
+          : tab === 'BANK' ? bankPane
+          : tab === 'PREMIUM' ? <div className="p-3 overflow-y-auto"><PremiumPanel state={state} onRefresh={() => setState({ ...SocialsService.getState() })} /></div>
+          : channelPane}
       </div>
-
-      {tab === 'CHATS' && (
-        <div className="space-y-2">
-          <h3 className="text-xs font-black uppercase text-gray-300">Chats</h3>
-          {dms.map((d) => (
-            <div key={d.name} className="p-3 rounded-2xl bg-black/50 border border-white/10 flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-xs font-black shrink-0">
-                {d.avatar ? <img src={d.avatar} alt="" className="w-full h-full rounded-full object-cover" /> : d.name[0]}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-black">{d.name} <span className="text-sky-400">✓</span></p>
-                <p className="text-[10px] text-gray-400 truncate">{d.msg}</p>
-              </div>
-              <span className="text-[9px] text-gray-500">Now</span>
-            </div>
-          ))}
-          {joinedGroupChats.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-black uppercase text-gray-300 pt-1">Joined groups</h3>
-              {joinedGroupChats.map((g) => (
-                <div key={g.name} className="p-3 rounded-2xl bg-sky-500/10 border border-sky-500/30 flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-xs font-black shrink-0"><Users className="w-4 h-4 text-sky-300" /></div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-black">{g.name} <span className="text-[9px] text-sky-300 font-bold">● live</span></p>
-                    <p className="text-[10px] text-gray-400">{g.members.toLocaleString()} members · {g.online.toLocaleString()} online · {g.msg}</p>
-                  </div>
-                  <button onClick={() => setOpenChat(g)} className="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-[9px] font-black cursor-pointer">Open</button>
-                </div>
-              ))}
-            </div>
-          )}
-          <h3 className="text-xs font-black uppercase text-gray-300 pt-2">Groups</h3>
-          {groups.map((g) => (
-            <div key={g.name} className="p-3 rounded-2xl bg-black/50 border border-white/10 flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-full bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-xs font-black shrink-0"><Users className="w-4 h-4 text-purple-300" /></div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-black">{g.name}</p>
-                <p className="text-[10px] text-gray-400">{g.members.toLocaleString()} members · {g.online.toLocaleString()} online</p>
-              </div>
-              <div className="flex gap-1.5 shrink-0">
-                <button
-                  onClick={() => toggleJoinGroup(g.name)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black cursor-pointer transition-all ${
-                    joinedGroups.has(g.name) ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'bg-sky-600 text-white'
-                  }`}
-                >
-                  {joinedGroups.has(g.name) ? '✓ Joined' : 'Join'}
-                </button>
-                <button onClick={() => setOpenChat(g)} className="px-2.5 py-1.5 rounded-lg bg-white/10 text-white text-[10px] font-black cursor-pointer">Open</button>
-              </div>
-            </div>
-          ))}
-          <p className="text-[9px] text-gray-500">DMs are real-event based — NPCs message you about actual things that happen.</p>
-        </div>
-      )}
-
-      {tab === 'CHANNEL' && (
-        <div className="space-y-3">
-          <div className="p-3 rounded-2xl bg-black/50 border border-sky-500/30 flex items-center justify-between">
-            <div>
-              <p className="text-sm font-black">{username} <span className="text-sky-400 text-xs">✓</span></p>
-              <p className="text-[10px] text-gray-400">{subs.toLocaleString()} channel subscribers</p>
-            </div>
-            <Megaphone className="w-6 h-6 text-sky-400" />
-          </div>
-          <textarea value={channelDraft} onChange={(e) => setChannelDraft(e.target.value)} rows={2} placeholder="Broadcast to your channel subscribers..." className="w-full bg-black/50 border border-white/10 rounded-2xl p-3 text-xs outline-none resize-none" />
-          <button onClick={postChannel} className="w-full py-2.5 rounded-2xl bg-sky-600 text-white text-[10px] font-black cursor-pointer">📣 Broadcast</button>
-          <div className="space-y-2">
-            <h4 className="text-[10px] font-black uppercase text-gray-400">Channel History (you + writer)</h4>
-            {stories.filter((s) => s.isPlayer).slice(0, 10).map((s) => (
-              <div key={s.id} className="p-3 rounded-2xl bg-black/40 border border-white/10">
-                <p className="text-[9px] text-gray-500">{s.author} · {s.hoursLeft}h left</p>
-                <p className="text-xs text-gray-200">{s.text}</p>
-              </div>
-            ))}
-            {stories.filter((s) => s.isPlayer).length === 0 && <p className="text-[10px] text-gray-500">No broadcasts yet.</p>}
-          </div>
-        </div>
-      )}
-
-      {tab === 'STORIES' && (
-        <div className="space-y-3">
-          <div className="flex gap-2">
-            <input value={storyDraft} onChange={(e) => setStoryDraft(e.target.value)} placeholder="Post a story (24h / 48h Premium)..." className="flex-1 bg-black/50 border border-white/10 rounded-2xl px-3 py-2.5 text-xs outline-none" />
-            <button onClick={postStory} className="px-4 py-2 rounded-2xl bg-sky-600 text-white text-[10px] font-black cursor-pointer">Post</button>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {stories.map((s) => (
-              <div key={s.id} className="p-3 rounded-2xl bg-black/50 border border-white/10 text-center">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-sky-400 to-purple-500 mx-auto flex items-center justify-center text-sm">📸</div>
-                <p className="text-[9px] font-black mt-1 truncate">{s.author}</p>
-                <p className="text-[8px] text-gray-500">{s.hoursLeft}h left</p>
-              </div>
-            ))}
-            {stories.length === 0 && <p className="col-span-3 text-center text-xs text-gray-500 py-6">No stories — all NPCs post their stories here too.</p>}
-          </div>
-        </div>
-      )}
-
-      <div className="px-3 sm:px-4 pb-2"><SocialBankPanel platform="telegram" accent="cyan" /></div>
-      {tab === 'PREMIUM' && <PremiumPanel state={state} onRefresh={() => setState({ ...SocialsService.getState() })} />}
-      {BottomNav}
+      <div className="sm:hidden flex flex-col min-h-[560px]">
+        {tab === 'CHATS' && chatList}
+        {tab === 'CHANNEL' && channelPane}
+        {tab === 'GROUP' && groupPane}
+        {tab === 'BANK' && bankPane}
+        {tab === 'PREMIUM' && <div className="p-3"><PremiumPanel state={state} onRefresh={() => setState({ ...SocialsService.getState() })} /></div>}
+      </div>
+      <div className={`${panel} grid grid-cols-5 border-t border-black/40 pb-[env(safe-area-inset-bottom)]`}>
+        {([['CHATS', MessageCircle, 'Chats'], ['CHANNEL', Megaphone, 'Channel'], ['GROUP', Users, 'Group'],
+          ['BANK', Star, 'Bank'], ['PREMIUM', Crown, 'Premium']] as const).map(([id, Icon, label]) => (
+          <button key={id} onClick={() => setTab(id)}
+            className={`flex flex-col items-center py-2 cursor-pointer ${tab === id ? 'text-sky-400' : 'text-gray-500'}`}>
+            <Icon className="w-5 h-5" /><span className="text-[9px] font-bold">{label}</span>
+          </button>
+        ))}
+      </div>
+      <p className="px-3 py-1.5 text-[9px] text-gray-600 flex items-center gap-1">
+        <Shield className="w-3 h-3" /> Manager: {tgr.manager.managerName} · scams handled {tgr.manager.scamsHandled} · wars calmed {tgr.manager.warsCalmed}
+        {tgr.writer ? ` · Writer: ${tgr.writer.personality}` : ''}
+      </p>
     </div>
   );
 };

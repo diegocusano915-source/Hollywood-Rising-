@@ -31,6 +31,10 @@ import {
   RdRealisticState, RdEvent, createRdRealisticState, migrateRdRealisticState,
   processRdWeek, ensureRdWriter, rdWriterPost,
 } from './redditRealisticService';
+import {
+  TgRealisticState, TgEvent, createTgRealisticState, migrateTgRealisticState,
+  processTgWeek, ensureTgWriter, tgWriterPost,
+} from './telegramRealisticService';
 
 export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
@@ -702,6 +706,10 @@ export interface SocialsState {
   facebookPendingPayouts?: YouTubePendingPayout[];
   /** REDDIT REALISTIC v5 — subreddits/karma/AMA/leaks, NO payout. */
   redditRealistic?: RdRealisticState;
+  /** TELEGRAM REALISTIC v5 — channel/forwards/group/paid Stars. */
+  telegramRealistic?: TgRealisticState;
+  telegramPendingPayouts?: YouTubePendingPayout[];
+  telegramAccruedLastWeek?: number;
   facebookAccruedLastWeek?: number;
 }
 
@@ -1019,6 +1027,13 @@ export class SocialsService {
           this.state.redditKarma = this.state.redditRealistic.karma;
           if (Array.isArray(this.state.redditPosts)) this.state.redditPosts = this.state.redditPosts.filter((x:any)=>x.isPlayer);
           this.state.redditBalance = 0;
+          this.state.telegramRealistic = migrateTgRealisticState(this.state.telegramRealistic);
+          if (typeof this.state.telegramBalance !== 'number') this.state.telegramBalance = 0;
+          if (!Array.isArray(this.state.telegramPendingPayouts)) this.state.telegramPendingPayouts = [];
+          // Kill fake Telegram stories/groups era: only player stories survive,
+          // channel subs sync to the real separate Telegram follower count.
+          if (Array.isArray(this.state.telegramStories)) this.state.telegramStories = this.state.telegramStories.filter((x:any)=>x.isPlayer);
+          this.state.telegramChannelSubs = this.state.followers?.Telegram || this.state.telegramChannelSubs || 0;
           if (typeof this.state.facebookBalance !== 'number') this.state.facebookBalance = 0;
           if (!Array.isArray(this.state.facebookPendingPayouts)) this.state.facebookPendingPayouts = [];
           // Kill seeded fake NPC latest-videos (invented views/titles, real-brand channel)
@@ -1315,6 +1330,10 @@ export class SocialsService {
       youtubeSlowBurn: createYtSlowBurnState(),
       facebookRealistic: createFbRealisticState(),
       redditRealistic: createRdRealisticState(),
+      telegramRealistic: createTgRealisticState(),
+      telegramBalance: 0,
+      telegramPendingPayouts: [],
+      telegramAccruedLastWeek: 0,
       facebookBalance: 0,
       facebookPendingPayouts: [],
       facebookAccruedLastWeek: 0,
@@ -1756,6 +1775,9 @@ export class SocialsService {
     twPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
     /** FB mini-bank payouts cleared (own label — never laundered via X) */
     fbPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
+    /** Telegram payouts cleared (own label — never laundered via X) */
+    tgPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
+    telegramAccruedToBank?: number;
     facebookAccruedToBank?: number;
     /** YT ad revenue ACCRUED to the bank this week (display only — not wallet income) */
     youtubeAccruedToBank?: number;
@@ -1787,6 +1809,7 @@ export class SocialsService {
     const igPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     const twPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     const fbPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
+    const tgPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     let fanGrowth = 0;
     let weeklySponsorshipIncome = 0;
     let writerWeeklyCost = 0;
@@ -1938,7 +1961,7 @@ export class SocialsService {
     // engines (tier-capped impressions/reach/views → real follower
     // conversion) — the generic organic loop must NOT also grow them or
     // it would double-count followers.
-    const HQ_PLATFORMS = new Set(['twitter', 'instagram', 'youtube', 'facebook']); // FB owned by realistic engine; no generic double-count
+    const HQ_PLATFORMS = new Set(['twitter', 'instagram', 'youtube', 'facebook', 'telegram']); // FB/TG owned by realistic engines; no generic double-count
     const fameFactor = Math.floor((player.fameXp || 0) * 0.7);
     const platformWeights: Record<string, number> = { twitter: 0.35, instagram: 0.40, youtube: 0.15, facebook: 0.05, reddit: 0.03, telegram: 0.02 };
     const growthLines: string[] = [];
@@ -2569,6 +2592,7 @@ export class SocialsService {
       // Credit straight to the wallet via the existing transfer-arrival path
       for (const a of extraArrivals) {
         if (a.platform === 'facebook') fbPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
+        else if (a.platform === 'telegram') tgPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
         else twPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
         socialPosts.push(`💸 ${SocialsService.PLATFORM_LABEL[a.platform] || a.platform} bank transfer cleared: $${a.net.toLocaleString()} net.`);
       }
@@ -2866,6 +2890,69 @@ export class SocialsService {
       rdrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 🟠 ${n.text}`));
     }
 
+    // ---- TELEGRAM REALISTIC WEEK (channel, forwards, group, paid Stars) ----
+    // Channel subs independent: delta lands ONLY on followers.Telegram +
+    // telegramChannelSubs sync. No algorithm, no double counting.
+    if (this.hasAccount('telegram', player)) {
+      const tgr = state.telegramRealistic || (state.telegramRealistic = createTgRealisticState());
+      const events: TgEvent[] = [];
+      const movie = latestRealMovie as any;
+      if (movie?.movieTitle) {
+        const key = `${movie.movieTitle}:${movie.weeksInCinemas || 0}`;
+        if (key !== tgr.lastMovieKey) {
+          tgr.lastMovieKey = key;
+          const gross = movie.worldwideGross || 0; const critic = movie.criticRating || 0;
+          const flop = critic > 0 && critic < 40;
+          events.push({ type: flop ? 'FLOP' : gross >= 100_000_000 ? 'HIT' : 'BOX_OFFICE',
+            movieTitle: movie.movieTitle, gross: gross || undefined, criticScore: critic || undefined,
+            magnitude: gross >= 300_000_000 ? 3 : gross >= 100_000_000 ? 2 : gross >= 20_000_000 ? 1 : 0.5,
+            positive: !flop });
+          if (critic) events.push({ type: 'REVIEW', movieTitle: movie.movieTitle, criticScore: critic,
+            magnitude: critic >= 80 || critic < 40 ? 2 : 1, positive: critic >= 60 });
+        }
+      }
+      if ((player.awardsWon || 0) > tgr.lastAwardsWon) {
+        events.push({ type: 'AWARD_WIN', movieTitle: realTitle || undefined, magnitude: 3, positive: true });
+        tgr.lastAwardsWon = player.awardsWon || 0;
+      }
+      const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+      if (scandal) events.push({ type: 'SCANDAL', movieTitle: realTitle || undefined,
+        detail: typeof scandal === 'string' ? scandal : scandal.headline, magnitude: 2, positive: false });
+      const filmingNow = ((saveData as any)?.bookedProjects || []).some((b:any)=>!b.isFilmingComplete);
+      if (filmingNow && events.length === 0) events.push({ type: 'SET', movieTitle: realTitle || undefined, magnitude: 1, positive: true });
+      const tgWriter = hiredWriters.find((w) => (w.platform || 'twitter') === 'telegram');
+      if (tgWriter) {
+        const poolW = SOCIAL_WRITER_POOL.find((w) => w.id === tgWriter.id);
+        ensureTgWriter(tgr, tgWriter.id, poolW?.specialty || 'Film', poolW?.tier ?? 1);
+        const wr = tgWriterPost(tgr, state.followers.Telegram || 0, realTitle || undefined, player.dateWeek || 1, player.dateYear || 2026);
+        socialPosts.push(`✈️ Telegram writer (${wr.personality}): ${wr.note}`);
+      }
+      const cross = (state.followers.Twitter||0)+(state.followers.Instagram||0)+(state.followers.YouTube||0)+(state.followers.Facebook||0)+(state.followers.Reddit||0);
+      const tgrResult = processTgWeek(tgr, {
+        playerName: `${player.firstName} ${player.lastName}`,
+        tgSubs: state.followers.Telegram || 0,
+        homepageFans: player.fans || 0, fameXp: player.fameXp || 0,
+        crossPlatformFollowers: cross,
+        week: player.dateWeek || 1, year: player.dateYear || 2026,
+        events, playerPosted: !!tgWriter,
+        premium: PremiumService.getActive(state),
+      });
+      if (tgrResult.subDelta !== 0) {
+        state.followers.Telegram = Math.max(0, (state.followers.Telegram || 0) + tgrResult.subDelta);
+        fanGrowth += tgrResult.subDelta;
+      }
+      state.telegramChannelSubs = state.followers.Telegram || 0;
+      if (tgrResult.revenueUsd > 0) {
+        state.telegramBalance = (state.telegramBalance || 0) + tgrResult.revenueUsd;
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        state.socialLifetimeEarned.telegram += tgrResult.revenueUsd;
+      }
+      state.telegramAccruedLastWeek = tgrResult.revenueUsd;
+      (state as any).__tgAccrued = tgrResult.revenueUsd;
+      socialPosts.push(...tgrResult.lines);
+      tgrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 ✈️ ${n.text}`));
+    }
+
     const activePlatforms = (Object.keys(state.createdPlatforms) as PlatformType[]).filter((p) => state.createdPlatforms[p]);
 
     // 8. Record Social Analytics Snapshot
@@ -2906,6 +2993,8 @@ export class SocialsService {
     delete (state as any).__twAccrued;
     const fbAccrued = ((state as any).__fbAccrued) || 0;
     delete (state as any).__fbAccrued;
+    const tgAccrued = ((state as any).__tgAccrued) || 0;
+    delete (state as any).__tgAccrued;
 
     return {
       socialPosts,
@@ -2919,6 +3008,8 @@ export class SocialsService {
       igPayoutArrivals,
       twPayoutArrivals,
       fbPayoutArrivals,
+      tgPayoutArrivals,
+      telegramAccruedToBank: tgAccrued,
       facebookAccruedToBank: fbAccrued,
       youtubeAccruedToBank: accruedThisWeek,
       instagramAccruedToBank: igAccrued,
