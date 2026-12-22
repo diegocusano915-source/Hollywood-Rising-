@@ -3236,10 +3236,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const studioState = loadStudioState();
       if (studioState.unlocked && studioState.active) {
-        const studioResult = processStudioWeek(studioState, p);
-        if (studioResult.moneyDelta > 0) {
-          studioIncomeThisWeek += studioResult.moneyDelta; // lands via weekly reconciliation (real)
-          empireBusinesses.push(`🏢 Personal Studio income: +$${studioResult.moneyDelta.toLocaleString()}`);
+        const studioResult = processStudioWeek(studioState, p, newWeek, newYear);
+        if (studioResult.moneyDelta !== 0) {
+          studioIncomeThisWeek += studioResult.moneyDelta; // rentals in, overhead/payroll/cast out — real either way
+          empireBusinesses.push(studioResult.moneyDelta > 0
+            ? `🏢 Personal Studio net: +$${studioResult.moneyDelta.toLocaleString()}`
+            : `🏢 Personal Studio costs: -$${Math.abs(studioResult.moneyDelta).toLocaleString()} (lot, payroll, cast)`);
         }
         studioResult.messages.forEach((m) => {
           empireBusinesses.push(m);
