@@ -139,9 +139,20 @@ function scan(root: Element) {
   root.querySelectorAll<HTMLElement>('[style*="images.unsplash.com"]').forEach(rewriteBackgrounds);
 }
 
+const FALLBACK_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a2a3a"/><stop offset="1" stop-color="#101018"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/><circle cx="200" cy="160" r="62" fill="#4a4a5e"/><path d="M70 400c14-86 66-128 130-128s116 42 130 128z" fill="#4a4a5e"/></svg>');
+
 export function installOfflineImageInterceptor(): void {
   if (interceptorInstalled || typeof document === 'undefined') return;
   interceptorInstalled = true;
+  // Broken-image robustness: never show overflowing alt text / broken icons.
+  document.addEventListener('error', (e) => {
+    const el = e.target as HTMLImageElement;
+    if (!(el instanceof HTMLImageElement) || el.dataset.fallbackApplied) return;
+    el.dataset.fallbackApplied = '1';
+    el.alt = '';
+    el.src = FALLBACK_SVG;
+  }, true);
   const run = () => scan(document.documentElement);
   run();
   const mo = new MutationObserver((mutations) => {

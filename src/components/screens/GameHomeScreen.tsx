@@ -5,7 +5,7 @@
  * Persistent Bottom Navigation Bar across all scenes.
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useEffect, useRef } from 'react';
 import { useGame } from '../../context/GameContext';
 import {
   Film,
@@ -64,6 +64,9 @@ export const GameHomeScreen: React.FC = () => {
 
   // Compute Fame Level details
   const fameDetails = FameService.getFameLevelDetails(player.fameXp || 0);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); requestAnimationFrame(()=>scrollRef.current?.scrollTo({ top: 0 })); }, [activeMainTab]);
 
   const renderActiveScreen = () => {
     switch (activeMainTab) {
@@ -454,9 +457,9 @@ export const GameHomeScreen: React.FC = () => {
   };
 
   return (
-    <div className="h-full min-h-screen w-full flex flex-col justify-between overflow-hidden" style={{ backgroundColor: theme.background }}>
+    <div className="h-[100dvh] w-full flex flex-col justify-between overflow-hidden" style={{ backgroundColor: theme.background }}>
       {/* Active Tab Screen Content */}
-      <div className="flex-1 w-full overflow-y-auto min-h-0">
+      <div id="game-scroll" ref={scrollRef} className="flex-1 w-full overflow-y-auto min-h-0">
         {renderActiveScreen()}
       </div>
 

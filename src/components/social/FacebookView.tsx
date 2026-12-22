@@ -247,12 +247,12 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     <div className="min-h-screen bg-[#18191a] text-[#e4e6eb] select-none" style={{ fontFamily: "'Segoe UI', Helvetica, Arial, sans-serif" }}>
       {/* Top bar */}
       <header className="sticky top-0 z-40 bg-[#242526] shadow-[0_1px_4px_rgba(0,0,0,.5)]">
-        <div className="flex items-center gap-2 px-3 sm:px-4 h-14 max-w-[1600px] mx-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 h-14 max-w-[1600px] mx-auto">
           <button onClick={onBack} title="Back to Socials" className="flex items-center gap-2 shrink-0 cursor-pointer">
             <span className="w-10 h-10 rounded-full bg-[#0866ff] text-white flex items-end justify-center overflow-hidden">
               <span className="text-[34px] font-bold leading-[0.85] translate-y-[3px]">f</span></span>
             <ArrowLeft className="w-4 h-4 text-[#b0b3b8] hidden sm:block" /></button>
-          <label className="flex items-center gap-2 bg-[#3a3b3c] rounded-full pl-3 pr-2 py-2 w-[150px] sm:w-[240px] shrink-0">
+          <label className="flex items-center gap-2 bg-[#3a3b3c] rounded-full pl-3 pr-2 py-2 flex-1 min-w-0 max-w-[150px] sm:max-w-[240px] sm:flex-none sm:w-[240px]">
             <Search className="w-4 h-4 text-[#b0b3b8] shrink-0" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search Facebook"
               className="bg-transparent outline-none text-[15px] w-full min-w-0 placeholder:text-[#b0b3b8]" />
@@ -272,7 +272,7 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               <Bell className="w-5 h-5" />
               {unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e41e3f] text-white text-[11px] font-bold flex items-center justify-center">{unread}</span>}
             </button>
-            <img src={player.avatarUrl} alt="" className="w-10 h-10 rounded-full object-cover cursor-pointer" onClick={() => setTab('HOME')} />
+            <img src={player.avatarUrl} alt="" className="w-10 h-10 rounded-full object-cover cursor-pointer shrink-0" onClick={() => setTab('HOME')} />
           </div>
         </div>
         {showNotifs && (

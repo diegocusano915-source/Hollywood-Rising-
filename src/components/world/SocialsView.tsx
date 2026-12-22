@@ -28,6 +28,7 @@ export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
   const { player, settings } = useGame();
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
   const [selected, setSelected] = useState<PlatformId | null>(null);
+  useEffect(() => { const el=document.getElementById('game-scroll'); el?.scrollTo({ top: 0 }); requestAnimationFrame(()=>el?.scrollTo({ top: 0 })); }, [selected]);
   const [creating, setCreating] = useState<PlatformId | null>(null);
   const [handleInput, setHandleInput] = useState('');
   const [createMsg, setCreateMsg] = useState<string | null>(null);

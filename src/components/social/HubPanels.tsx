@@ -227,7 +227,7 @@ export const WriterSheet: React.FC<{ state: SocialsState; platform: string; onRe
     <>
       <button
         onClick={() => setOpen(true)}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${hired ? 'bg-purple-500/20 border-purple-400/50 text-purple-200' : 'bg-white/10 border-white/10 text-white'}`}
+        className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold cursor-pointer border shrink-0 whitespace-nowrap ${hired ? 'bg-purple-500/20 border-purple-400/50 text-purple-200' : 'bg-white/10 border-white/10 text-white'}`}
       >
         <PenTool className="w-4 h-4" /> WRITER{hired ? ' ✓' : ''}
       </button>
