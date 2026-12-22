@@ -9,6 +9,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { RepresentationFullState, FanClubTierId } from '../../types/representation';
 import { RepresentationService } from '../../services/representationService';
+import { CONVENTIONS, runConvention, startFanProject, engageFanClub } from '../../services/fanClubEngine';
 import {
   Heart,
   ArrowLeft,
@@ -360,6 +361,42 @@ export const FanClubView: React.FC<FanClubViewProps> = ({ representationState, o
                 );
               })}
             </div>
+          </div>
+
+          {/* Roadmap 11: loyalty / president / projects / conventions */}
+          <div className="p-6 rounded-3xl border border-white/10 bg-black/60 space-y-4">
+            <h3 className="text-sm font-black uppercase text-gray-300">Loyalty & Leadership</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <div className="p-3 rounded-2xl bg-black/40 border border-white/10"><p className="text-lg font-black text-rose-300">{Math.round(fanClub.loyalty ?? 55)}%</p><p className="text-[9px] uppercase text-gray-500 font-bold">Loyalty</p></div>
+              <div className="p-3 rounded-2xl bg-black/40 border border-white/10"><p className="text-lg font-black text-red-300">{fanClub.churnRate ?? 0}%</p><p className="text-[9px] uppercase text-gray-500 font-bold">Weekly churn</p></div>
+              <div className="p-3 rounded-2xl bg-black/40 border border-white/10"><p className="text-lg font-black text-emerald-300">+{fanClub.presaleBoostPct ?? 0}%</p><p className="text-[9px] uppercase text-gray-500 font-bold">Presale boost</p></div>
+              <div className="p-3 rounded-2xl bg-black/40 border border-white/10"><p className="text-lg font-black text-amber-300">${(fanClub.totalDuesEarned ?? 0).toLocaleString()}</p><p className="text-[9px] uppercase text-gray-500 font-bold">Dues earned</p></div>
+            </div>
+            {fanClub.president ? (
+              <div className="flex items-center gap-3 p-3 rounded-2xl bg-black/40 border border-white/10">
+                <img src={fanClub.president.portrait} alt="" className="w-10 h-10 rounded-full object-cover" />
+                <div className="min-w-0"><p className="text-xs font-black text-white truncate">President: {fanClub.president.name}</p>
+                <p className="text-[10px] text-gray-400">Approval {Math.round(fanClub.president.approval)}%{fanClub.president.drama ? ` — ${fanClub.president.drama}` : ''}</p></div>
+              </div>
+            ) : <p className="text-[11px] text-gray-500">Reach 25 members to elect a club president.</p>}
+            <div className="flex flex-wrap gap-2">
+              {(['CHARITY','BILLBOARD','SCREENING'] as const).map(k => (
+                <button key={k} onClick={() => { const st = RepresentationService.getState(); startFanProject(st.fanClub, k, player.dateYear * 52 + player.dateWeek); RepresentationService.saveState(st); showFeedback('Fan project launched — members are fundraising.'); onRefresh(); }} className="px-3 py-1.5 rounded-xl bg-rose-500/80 text-[11px] font-bold cursor-pointer">Start {k.toLowerCase()} project</button>
+              ))}
+            </div>
+            {(fanClub.projects || []).slice(0,3).map(pr => (
+              <p key={pr.id} className="text-[11px] text-gray-300">{pr.title}: ${pr.raised.toLocaleString()} / ${pr.goal.toLocaleString()} — {pr.status}{pr.status==='ACTIVE' ? ` (${pr.weeksLeft}w left)` : ''}</p>
+            ))}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {CONVENTIONS.map(c => (
+                <div key={c.name} className="p-3 rounded-2xl bg-black/40 border border-white/10 space-y-1">
+                  <p className="text-xs font-black text-white">{c.name}</p>
+                  <p className="text-[10px] text-gray-400">Cost ${c.cost.toLocaleString()} · cap {c.capacity.toLocaleString()} · ${c.ticketPrice}/ticket · needs {c.minMembers.toLocaleString()} members</p>
+                  <button disabled={fanClub.membersCount < c.minMembers || player.money < c.cost} onClick={() => { player.money -= c.cost; const st = RepresentationService.getState(); const r = runConvention(st.fanClub, c, player.dateYear * 52 + player.dateWeek); player.money += r.revenue; RepresentationService.saveState(st); persistNow(); updateSave({ ...saveData, player: { ...player } }); showFeedback(`${c.name}: ${r.attendance.toLocaleString()} attended, profit $${r.profit.toLocaleString()}.`); onRefresh(); }} className="px-3 py-1.5 rounded-xl bg-amber-500 text-black text-[11px] font-black disabled:opacity-40 cursor-pointer">Host</button>
+                </div>
+              ))}
+            </div>
+            {(fanClub.conventions || []).slice(0,2).map((cv,i) => <p key={i} className="text-[11px] text-gray-400">Last: {cv.name} — {cv.attendance.toLocaleString()} attended, profit ${cv.profit.toLocaleString()}</p>)}
           </div>
 
           {/* Host Fan Events */}

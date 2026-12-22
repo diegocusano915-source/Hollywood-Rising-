@@ -220,6 +220,12 @@ export interface FanClubState {
   hostedEventsCount: number;
   tierCounts: Record<FanClubTierId, number>;
   feed: FanClubFeedItem[];
+  // Roadmap 11: loyalty/churn/president/projects/presale/conventions
+  loyalty?: number; churnRate?: number; lastEngagedAbsWeek?: number;
+  president?: { name: string; gender: string; portrait: string; sinceAbsWeek: number; approval: number; termWeeks: number; drama: string | null } | null;
+  projects?: { id: string; kind: 'CHARITY' | 'BILLBOARD' | 'SCREENING'; title: string; goal: number; raised: number; weeksLeft: number; totalWeeks: number; status: 'ACTIVE' | 'COMPLETED' | 'FAILED'; startedAbsWeek: number }[];
+  conventions?: { name: string; absWeek: number; attendance: number; revenue: number; cost: number; profit: number }[];
+  presaleBoostPct?: number; totalDuesEarned?: number; totalPerkCosts?: number;
 }
 
 // 7. MERCHANDISE
