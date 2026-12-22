@@ -371,8 +371,8 @@ export const RedditView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               {feed.length === 0 && (
                 <div className={`${card} p-8 text-center space-y-2`}>
                   <p className="text-3xl">◉</p>
-                  <p className="font-bold">Quiet week, quiet feed.</p>
-                  <p className="text-xs text-[#818384]">Threads appear only from real events — releases, box office, awards, scandals, leaks. Nothing is invented. Post authentically or End Week.</p>
+                  <p className="font-bold">No threads match.</p>
+                  <p className="text-xs text-[#818384]">Clear the filter — r/movies, r/boxoffice and the gossip subs are posting.</p>
                 </div>
               )}
               {feed.map((p) => <PostCard key={p.id} p={p} />)}

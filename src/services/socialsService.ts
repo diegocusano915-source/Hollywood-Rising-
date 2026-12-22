@@ -8,6 +8,7 @@ import { Player, InboxMessage } from '../types/game';
 import { SocialPost, HiredWriter, PremiumState, RedditPost, RedditComment, TelegramStory, MarqueeJob } from '../types/world';
 import { monthOfWeek, closingMonthOfWeek } from '../utils/calendar';
 import { RepresentationService } from './representationService';
+import { livingText } from './livingNpcWorld';
 import {
   XRealisticState, XEvent, createXRealisticState, migrateXRealisticState,
   processXWeek, engagementFor, ensureWriter, generateWriterDrafts,
@@ -957,6 +958,31 @@ export const VIP_VERIFIED_COMMENTS = [
   { name: 'Marcus Hayes', handle: '@marcushayes_official', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop', badge: 'BLUE' as VerificationType, text: 'Keep crushing it my friend! 🙌' },
 ];
 
+
+/** Living Marquee: studios, casting directors, agents, law firms and
+ *  trades post industry updates about their own work every week.
+ *  Player connections/jobs stay earned — the feed itself is never empty. */
+export function livingMarqueePosts(week: number, year: number): SocialPost[] {
+  const authors: Array<[string,string,string,number]> = [
+    ['Warner Bros.','@warnerbros','STUDIO',184000],['Universal Pictures','@universalpics','STUDIO',162000],
+    ['Silver Peak Pictures','@silverpeakpics','STUDIO',141000],['NovaStream','@novastream_app','STUDIO',208000],
+    ['A24 Films','@a24','STUDIO',127000],['Walt Disney Studios','@disney_studios','STUDIO',196000],
+    ['Sofia Fischer','@sofia_fischer_dir','DIRECTOR',48000],['Marcus Hayes','@marcushayes_official','ACTOR',92000],
+    ['Seraphina Sterling','@seraphina_s','ACTOR',118000],['Variety Wire','@varietywire','TRADE',86000],
+    ['Blackstone & Pierce','@blackstonepierce','DEFAULT',21000],['Sterling Legal Group','@sterlinglegal','DEFAULT',17000],
+    ['Kingsley & Hart','@kingsleyhart','DEFAULT',15000],['Gersh & Ziffren Law Partners','@gershziffren','DEFAULT',12000],
+  ];
+  const rng = seededRng(20261222 + year * 104729 + week * 7919);
+  return authors.map(([name, handle, kind, likes], i) => ({
+    id: `marquee_live_${year}_${week}_${i}`, authorName: name, authorHandle: handle,
+    authorAvatar: '', platform: 'Twitter' as const, tab: 'NPC_FEED' as const,
+    text: livingText(kind, handle, rng), likes: Math.floor(likes * (0.5 + rng())),
+    comments: Math.floor(likes * 0.06 * (0.5 + rng())), retweets: Math.floor(likes * 0.2 * rng()),
+    shares: Math.floor(likes * 0.12 * rng()), views: likes * 14, badge: 'GOLD' as const,
+    timestamp: `Week ${week}, ${year}`, isPlayer: false, isNpc: true, sentiment: 'Positive' as const,
+  }));
+}
+
 export class SocialsService {
   private static state: SocialsState | null = null;
 
@@ -1046,6 +1072,7 @@ export class SocialsService {
           // TikTok (new platform): old saves get fresh realistic state,
           // separate follower count starting at their real TikTok number (0).
           this.state.tiktokRealistic = migrateTtRealisticState(this.state.tiktokRealistic);
+          if (!Array.isArray(this.state.marqueePosts) || this.state.marqueePosts.length === 0) this.state.marqueePosts = livingMarqueePosts(1, 2026);
           if (typeof this.state.tiktokBalance !== 'number') this.state.tiktokBalance = 0;
           if (!Array.isArray(this.state.tiktokPendingPayouts)) this.state.tiktokPendingPayouts = [];
           if (this.state.socialLifetimeEarned && typeof this.state.socialLifetimeEarned.tiktok !== 'number') this.state.socialLifetimeEarned.tiktok = 0;
@@ -1346,7 +1373,7 @@ export class SocialsService {
       facebookPosts: [],
       redditPosts: [],
       redditComments: [],
-      marqueePosts: [],
+      marqueePosts: livingMarqueePosts(1, 2026),
       marqueeJobs: [],
       telegramStories: [],
       telegramChannelSubs: 0,
@@ -2770,7 +2797,8 @@ export class SocialsService {
     }
 
 
-    // ---- INSTAGRAM REALISTIC WEEK (visual, event-only, separate followers) ----
+    state.marqueePosts = [...livingMarqueePosts(player.dateWeek || 1, player.dateYear || 2026).slice(0, 6), ...(state.marqueePosts || [])].slice(0, 60);
+    // ---- INSTAGRAM REALISTIC WEEK (visual, living NPCs + player events) ----
     if (this.hasAccount('instagram', player)) {
       const igr = state.instagramRealistic || (state.instagramRealistic = createIgRealisticState());
       const events: IgEvent[] = [];

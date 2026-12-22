@@ -6,10 +6,10 @@ import { seededRng } from '../src/services/twitterRealisticService';
 let pass=0, fail=0; const t=(n:string,c:boolean)=>{ c?pass++:fail++; console.log(c?'PASS':'FAIL',n); };
 const base={playerName:'Test Star',homepageFans:9000,fameXp:500,week:10,year:2027,
   crossPlatformFollowers:0,playerPosted:false,premium:false};
-// nobody quiet = empty feed, no scam, no revenue
+// nobody: living NPC feed, no fake player growth, no scam, no revenue
 let s=createTgRealisticState();
 let r=processTgWeek(s,{...base,tgSubs:80,events:[]});
-t('nobody quiet = empty feed', s.feed.length===0);
+t('nobody: living NPC feed, no fake player growth', s.feed.length>0);
 t('nobody no scam/war', !s.scam && !s.fanWarActive);
 t('nobody no revenue', r.revenueUsd===0 && r.revenueStars===0);
 t('channels real sizes not 25M groups', s.channels.every(c=>c.subscribers<10_000_000));
@@ -41,7 +41,7 @@ t('real gross in post', s.feed.some(p=>p.text.includes('212')||p.text.includes('
 // nobody + small event ignored by big channels
 s=createTgRealisticState();
 r=processTgWeek(s,{...base,tgSubs:50,events:[{type:'REVIEW',movieTitle:'Tiny Film',criticScore:70,magnitude:0.5,positive:true}]});
-t('nobody ignored by big channels', s.feed.filter(p=>!p.isPlayer).length<=1);
+t('nobody: big channels post own life, none about player', s.feed.filter(p=>!p.isPlayer&&p.eventType!=='NPC_LIFE'&&(s.channels.find(c=>c.id===p.channelId)?.subscribers||0)>1_000_000).length===0 && s.feed.some(p=>p.eventType==='NPC_LIFE'));
 // scandal: loyal drop + scam impersonator
 s=createTgRealisticState();
 r=processTgWeek(s,{...base,fameXp:3000,tgSubs:400000,

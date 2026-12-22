@@ -212,6 +212,15 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
             </button>
           </div>
           <p className="text-[10px] text-gray-500">⚠️ Once unlocked, the studio drains 25% energy every week while active. You can sell or close it anytime.</p>
+          {/* New studio preview — visible before unlock so the rebuild is seen */}
+          <div className="space-y-2 pt-1">
+            <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">🎬 Inside your studio (new)</p>
+            <div className="flex flex-wrap gap-1.5">
+              {['Indie → Rising Indie → Mini-Major → Major','Dashboard','Projects Board','Slate vs rival studios','Staff & talent incubator','Script quality & rewrites','Test screenings & reshoots','Trailer / poster / P&A','Opening-weekend ticker','Streaming auction','Tax rebates & bridge loans','Sequels & universes','Bidding wars & poaching','Financials & bankruptcy risk'].map((x)=>(
+                <span key={x} className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-gray-200">{x}</span>))}
+            </div>
+            <p className="text-[11px] text-gray-400 leading-relaxed">Name it, pick a logo and motto, hire your lot staff, greenlight scripts, fight rival slates on opening weekend, then sell to streamers or build a universe. Everything above unlocks with the studio — progress on each requirement is shown at the top.</p>
+          </div>
         </div>
       ) : (
         <>

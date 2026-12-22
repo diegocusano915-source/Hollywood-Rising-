@@ -347,7 +347,7 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         ))}
         {!trends.length && (
           <p className="px-4 py-3 text-sm text-[#71767b]">
-            Nothing is trending. Trends need real engagement from real events — nothing fake here.
+            Trends build from the living timeline — studios, trades and actors posting now.
           </p>
         )}
       </section>
@@ -568,6 +568,15 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           <span className="ml-auto text-sm text-[#71767b] hidden sm:block">{fmt(xFollowers)} followers</span>
         )}
       </div>
+      {/* All X sections visible on phone too — bank/writers never hidden */}
+      <div className="flex gap-1.5 px-3 py-2 overflow-x-auto border-b border-[#2f3336] lg:hidden">
+        {navItems.map(([id, label, Icon, badge]) => (
+          <button key={id} onClick={() => setSubView(id)}
+            className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-bold whitespace-nowrap cursor-pointer ${subView === id ? 'bg-[#1d9bf0] text-white' : 'bg-[#16181c] text-[#e7e9ea] border border-[#2f3336]'}`}>
+            <Icon className="w-4 h-4" />{label}{!!badge && <span className="bg-white text-[#1d9bf0] rounded-full px-1 text-[10px]">{badge}</span>}
+          </button>
+        ))}
+      </div>
       {subView === 'HOME' && (
         <div className="grid grid-cols-2">
           {([['FOR_YOU', 'For you'], ['FOLLOWING', 'Following']] as const).map(([id, label]) => (
@@ -627,12 +636,12 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               {feedPosts.length === 0 && (
                 <div className="px-8 py-10 max-w-[400px] mx-auto">
                   <h2 className="text-[31px] leading-tight font-black">
-                    {q ? `No results for “${query}”` : tab === 'FOR_YOU' ? 'Welcome to your timeline' : 'Quiet here'}
+                    {q ? `No results for “${query}”` : tab === 'FOR_YOU' ? 'Welcome to your timeline' : 'Following'}
                   </h2>
                   <p className="text-[#71767b] mt-2 text-[15px]">
                     {q
                       ? 'Try searching for something else. Only real posts from your save exist here.'
-                      : 'Nothing real happened this week, so nobody posted. Release a movie, win something, or cause a scandal — then watch this fill up.'}
+                      : 'Follow some studios and actors from Who to follow, or check For you — the industry is posting.'}
                   </p>
                 </div>
               )}
@@ -656,7 +665,7 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   {t.posts > 0 && <p className="text-[13px] text-[#71767b]">{fmt(t.posts)} posts</p>}
                 </button>
               ))}
-              {!trends.length && <p className="px-4 py-3 text-sm text-[#71767b]">No trends — trends need real engagement from real events.</p>}
+              {!trends.length && <p className="px-4 py-3 text-sm text-[#71767b]">Trends build from the living timeline below.</p>}
               <h2 className="px-4 pt-5 text-xl font-black border-t border-[#2f3336] mt-2">Most-followed actors</h2>
               {SocialsService.xLeaderboard(player).map((r: any) => (
                 <div key={r.rank} className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03]">

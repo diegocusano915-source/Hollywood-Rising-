@@ -13,6 +13,7 @@
  * Pure + seeded RNG for tests. Offline.
  */
 import { seededRng, pickNonRepetitive, isTooSimilar, fmtNum } from './twitterRealisticService';
+import { livingText, shuffled } from './livingNpcWorld';
 export { fmtNum };
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
@@ -22,7 +23,7 @@ export interface TtNpcCreator{
   loyalty:number;taste:string;memory:string[];verified:boolean;avatar:string;
   duetsYou:number;
 }
-export type TtEventType='PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'SET'|'TRAILER'|'MILESTONE';
+export type TtEventType='NPC_LIFE'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'SET'|'TRAILER'|'MILESTONE';
 export interface TtEvent{type:TtEventType;movieTitle?:string;gross?:number;criticScore?:number;detail?:string;magnitude:number;positive:boolean}
 export type TtVideoKind='PLAYER'|'NPC'|'EDIT'|'DUET'|'STITCH'|'TREND'|'LIVE_CLIP'|'SHOP'|'WRITER';
 export interface TtComment{id:string;author:string;authorFollowers:number;text:string;likes:number;side?:'YOURS'|'RIVAL'|'NEUTRAL'}
@@ -65,6 +66,8 @@ export function seedTtCreators():TtNpcCreator[]{
   const base:Array<Partial<TtNpcCreator>&Pick<TtNpcCreator,'id'|'name'|'handle'|'kind'|'followers'|'taste'>>=[
     {id:'novastream',name:'NovaStream',handle:'@novastream',kind:'STUDIO',followers:24_600_000,taste:'trailers, premiere clips',verified:true},
     {id:'silverpeak',name:'Silver Peak',handle:'@silverpeakpics',kind:'STUDIO',followers:11_200_000,taste:'casting, first looks',verified:true},
+    {id:'warnerbros_tt',name:'Warner Bros Studios',handle:'@warnerbros',kind:'STUDIO',followers:9_800_000,taste:'franchise trailers',verified:true},
+    {id:'universalpics_tt',name:'Universal Pictures',handle:'@universalpics',kind:'STUDIO',followers:8_600_000,taste:'blockbuster clips',verified:true},
     {id:'edit_queen',name:'Maya Edits',handle:'@maya.edits',kind:'EDITOR',followers:6_800_000,taste:'fancams, scene edits',loyalty:85},
     {id:'daily_edits',name:'Daily Film Edits',handle:'@dailyfilmedits',kind:'EDITOR',followers:940_000,taste:'edits, transitions',loyalty:70},
     {id:'film_critic',name:'The Long Take',handle:'@thelongtake',kind:'CRITIC',followers:2_300_000,taste:'60s reviews, no mercy',verified:true},
@@ -90,7 +93,7 @@ const TREND_POOL=[
   {name:'trailer reaction duet',sound:'first watch gasp audio'},
 ];
 export function createTtRealisticState(seed=20261222):TtRealisticState{
-  return {version:1,creators:seedTtCreators(),feed:[],
+  const state:TtRealisticState={version:1,creators:seedTtCreators(),feed:[],
     trends:TREND_POOL.slice(0,3).map((t,i)=>({id:`trend_${i}`,...t,ageWeeks:i,uses:0,peakWeek:1})),
     notifications:[],brandDeal:null,viewBuckets:[],totalViews:0,totalLikes:0,
     movieBuzz:0,adFatigue:0,shadowbanWeeks:0,strikes:0,fanWarActive:false,
@@ -99,12 +102,40 @@ export function createTtRealisticState(seed=20261222):TtRealisticState{
     textHistory:[],commentHistory:[],milestonesHit:[],lastMovieKey:'',lastAwardsWon:0,seed,
     followerHistory:[],
     audienceNote:'FYP scrollers, weak loyalty. Algorithm is king — followers barely matter, watch-through decides. Separate from homepage/X/IG/YT/FB/Reddit/Telegram.'};
+  seedLivingTtFeed(state,1,2026);
+  return state;
+}
+/** NPC creators/studios fill the FYP with their own videos weekly —
+ *  edits, trailers, reviews, gossip. Never an empty FYP. */
+export function seedLivingTtFeed(state:TtRealisticState,week:number,year:number,count=10):TtVideo[]{
+  const rng=seededRng(state.seed+year*104729+week*9871+state.feed.length*67);
+  const authors=shuffled(state.creators.filter(c=>c.kind!=='FAN'),rng).slice(0,count);
+  const before=state.feed.length;
+  const posts:TtVideo[]=[];
+  for(const c of authors){
+    const other=state.creators.filter(x=>x.id!==c.id)[Math.floor(rng()*(state.creators.length-1))];
+    const caption=livingText(c.kind,other.handle,rng,state.textHistory);
+    state.textHistory.push(caption);
+    const v=buildVideo(state,{kind:c.kind==='EDITOR'?'EDIT':c.kind==='STUDIO'?'NPC':'TREND',
+      creatorId:c.id,creatorName:c.name,handle:c.handle,avatar:c.avatar,caption,week,year,
+      durationSec:c.kind==='EDITOR'?28:62,quality:clamp(58+rng()*34,20,97),
+      watchThrough:clamp(55+rng()*38,20,97),followers:c.followers,isPlayer:false,
+      eventType:'NPC_LIFE',positive:c.kind!=='HATER'},rng);
+    c.followers+=Math.floor(v.views*0.0012*(rng()-0.3));
+    posts.push(v);
+  }
+  void before;
+  return posts;
 }
 export function migrateTtRealisticState(raw:any):TtRealisticState{
   if(!raw||raw.version!==1||!Array.isArray(raw.creators))return createTtRealisticState();
   const fresh=createTtRealisticState(raw.seed);
-  return {...fresh,...raw,creators:raw.creators.length?raw.creators:fresh.creators,
+  const creators=raw.creators.length?[...raw.creators]:fresh.creators;
+  for(const c of fresh.creators) if(!creators.some((x:any)=>x.id===c.id)) creators.push(c);
+  const state={...fresh,...raw,creators,
     manager:raw.manager||fresh.manager,trends:Array.isArray(raw.trends)&&raw.trends.length?raw.trends:fresh.trends};
+  if(!Array.isArray(state.feed)||state.feed.length===0){state.feed=[];seedLivingTtFeed(state,1,2026);}
+  return state;
 }
 export function viewsLast30(state:TtRealisticState,week:number,year:number){
   const key=year*52+week;
@@ -252,6 +283,7 @@ export function processTtWeek(state:TtRealisticState,input:TtWeekInput):TtWeekRe
   const lines:string[]=[];const notifs:TtNotification[]=[];
   let delta=0,qualified=0;
   const notify=(kind:string,text:string)=>{const n={id:`ttn_${input.year}_${input.week}_${notifs.length}`,week:input.week,year:input.year,kind,text,read:false};notifs.push(n);state.notifications.unshift(n);};
+  seedLivingTtFeed(state,input.week,input.year,8); // living FYP, always
   const posted=input.playerPosted||input.events.length>0;
   if(posted){state.consistencyStreak++;state.weeksSilent=0;}
   else{state.weeksSilent++;state.consistencyStreak=0;}
@@ -381,7 +413,7 @@ export function processTtWeek(state:TtRealisticState,input:TtWeekInput):TtWeekRe
     }
   }
   const payout=calcTtPayout(qualified,input.ttFollowers+delta,recent);
-  state.feed=state.feed.slice(0,70);state.notifications=state.notifications.slice(0,40);
+  state.feed=state.feed.slice(0,90);state.notifications=state.notifications.slice(0,40);
   state.commentHistory=state.commentHistory.slice(-120);
   if(delta!==0)state.followerHistory.unshift({week:input.week,year:input.year,
     followers:Math.max(0,input.ttFollowers+delta),delta,

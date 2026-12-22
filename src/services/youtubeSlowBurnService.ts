@@ -4,10 +4,12 @@
  * subs trickle, catalog compounds, breakout is rare and CAUSED by a real
  * event. Exact YPP: 1,000 subs + 4,000 watch hours/12mo OR 10M Shorts
  * views/90d. Subs are their OWN number (≠ homepage/X/IG), can DROP.
- * Event-only: no invented NPC videos/views. Fictional channels/brands,
+ * NPC channels upload their own videos weekly (living world); player
+ * growth stays slow-burn and event-caused. Fictional channels/brands,
  * generated assets in public/assets/youtube/. Pure + seeded RNG.
  */
 import { seededRng, pickNonRepetitive, isTooSimilar, fmtNum } from './twitterRealisticService';
+import { livingText, livingComment, shuffled, NPC_FILMS, pick } from './livingNpcWorld';
 export { fmtNum };
 const clamp = (v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 const A = (f:string)=>`/assets/youtube/${f}`;
@@ -42,7 +44,7 @@ export function nextMilestone(subs:number){ return YT_MILESTONES.find(m=>subs<m.
 export type YtNpcKind='REVIEWER'|'DRAMA'|'FAN_EDIT'|'STUDIO'|'ACTOR'|'INTERVIEW'|'NEWS'|'STAN'|'HATER';
 export interface YtNpc { id:string; name:string; handle:string; avatar:string; kind:YtNpcKind;
   subs:number; loyalty:number; taste:string; memory:string[]; verified:boolean }
-export type YtEventType='SET'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'MILESTONE'|'COMEBACK';
+export type YtEventType='NPC_LIFE'|'SET'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'MILESTONE'|'COMEBACK';
 export interface YtEvent { type:YtEventType; movieTitle?:string; gross?:number; criticScore?:number;
   detail?:string; rivalName?:string; rivalSubs?:number; magnitude:number; positive:boolean }
 export interface YtNpcVideo { id:string; channelId:string; channelName:string; handle:string; avatar:string;
@@ -70,6 +72,8 @@ export function seedYtNpcs():YtNpc[] {
   const b:Array<Partial<YtNpc>&Pick<YtNpc,'id'|'name'|'handle'|'kind'|'subs'|'taste'|'avatar'>>=[
     {id:'silverpeak_yt',name:'Silver Peak Studios',handle:'@silverpeak',kind:'STUDIO',subs:14_200_000,taste:'trailers',avatar:A('npc-studio.svg'),verified:true},
     {id:'novastream_yt',name:'NovaStream',handle:'@novastream',kind:'STUDIO',subs:22_800_000,taste:'premieres',avatar:A('npc-streamer.svg'),verified:true},
+    {id:'warnerbros_yt',name:'Warner Bros Studios',handle:'@warnerbros',kind:'STUDIO',subs:12_400_000,taste:'franchise trailers',avatar:A('npc-studio.svg'),verified:true},
+    {id:'universalpics_yt',name:'Universal Pictures',handle:'@universalpics',kind:'STUDIO',subs:11_100_000,taste:'blockbuster trailers',avatar:A('npc-streamer.svg'),verified:true},
     {id:'framebyframe',name:'Frame by Frame',handle:'@framebyframe',kind:'REVIEWER',subs:1_450_000,taste:'prestige drama',avatar:A('npc-reviewer-f.svg'),verified:true},
     {id:'thehotseat',name:'The Hot Seat',handle:'@thehotseat',kind:'INTERVIEW',subs:2_100_000,taste:'interviews',avatar:A('npc-interviewer-m.svg'),verified:true},
     {id:'teaspill',name:'Tea Spill Daily',handle:'@teaspilldaily',kind:'DRAMA',subs:940_000,taste:'scandal',avatar:A('npc-drama-f.svg')},
@@ -84,16 +88,53 @@ export function seedYtNpcs():YtNpc[] {
   return b.map(x=>({verified:false,loyalty:x.kind==='STAN'?90:x.kind==='HATER'?-70:0,memory:[],...x} as YtNpc));
 }
 export function createYtSlowBurnState(seed=20261222):YtSlowBurnState {
-  return {version:1,npcs:seedYtNpcs(),feed:[],comments:{},notifications:[],shorts:[],
+  const state:YtSlowBurnState={version:1,npcs:seedYtNpcs(),feed:[],comments:{},notifications:[],shorts:[],
     celebrations:[],milestonesHit:[],titleHistory:[],commentHistory:[],watchBuckets:[],
     demonetizedWeeks:0,lastUploadAbsWeek:0,silenceWeeks:0,lastMovieKey:'',lastAwardsWon:0,
     seed,liveCount:0,subHistory:[]};
+  seedLivingYtFeed(state,1,2026);
+  return state;
 }
 export function migrateYtSlowBurnState(raw:any):YtSlowBurnState {
   if(!raw||raw.version!==1||!Array.isArray(raw.npcs)) return createYtSlowBurnState();
   const fresh=createYtSlowBurnState(raw.seed);
-  // Purge legacy fake NPC latestVideos are handled in socialsService; here keep real state only.
-  return {...fresh,...raw,npcs:raw.npcs.length?raw.npcs:fresh.npcs};
+  const npcs=raw.npcs.length?[...raw.npcs]:fresh.npcs;
+  for(const n of fresh.npcs) if(!npcs.some((x:any)=>x.id===n.id)) npcs.push(n);
+  const state={...fresh,...raw,npcs};
+  if(!Array.isArray(state.feed)||state.feed.length===0){state.feed=[];state.comments=state.comments||{};seedLivingYtFeed(state,1,2026);}
+  return state;
+}
+/** NPC channels upload weekly about their own work — trailers, reviews,
+ *  interviews, edits, box-office briefs. Home feed is never empty;
+ *  aboutPlayer stays false so player growth remains earned. */
+export function seedLivingYtFeed(state:YtSlowBurnState,week:number,year:number,count=10):YtNpcVideo[]{
+  const rng=seededRng(state.seed+year*104729+week*8191+state.feed.length*61);
+  const authors=shuffled(state.npcs.filter(n=>n.kind!=='STAN'),rng).slice(0,count);
+  const thumbs=Object.values(YT_THUMBS);
+  const posts:YtNpcVideo[]=authors.map((npc,i)=>{
+    const film=pick(NPC_FILMS,rng);
+    const title=npc.kind==='STUDIO'?`${film} — Official Trailer`
+      :npc.kind==='REVIEWER'?`${film} — the performance everyone will argue about`
+      :npc.kind==='NEWS'?`${film} box office: the real numbers`
+      :npc.kind==='INTERVIEW'?`The ${film} cast interview — uncut`
+      :npc.kind==='ACTOR'?`My honest week filming ${film}`
+      :livingText(npc.kind,npc.handle,rng,state.titleHistory);
+    state.titleHistory.push(title);
+    const views=Math.floor(npc.subs*clamp(0.09+rng()*0.35,0.03,0.7)*(0.7+rng()*0.6));
+    const vid:YtNpcVideo={id:`ytlive_${year}_${week}_${npc.id}_${state.feed.length+i}`,
+      channelId:npc.id,channelName:npc.name,handle:npc.handle,avatar:npc.avatar,channelSubs:npc.subs,
+      kind:npc.kind,title,thumb:thumbs[i%thumbs.length],views,
+      likes:Math.floor(views*(0.03+rng()*0.05)),commentsCount:Math.floor(views*0.008),
+      week,year,eventType:'NPC_LIFE',aboutPlayer:false};
+    npc.subs=Math.max(10,npc.subs+Math.floor(views*0.003*(rng()-0.3)));
+    state.comments[vid.id]=shuffled(state.npcs.filter(n=>n.id!==npc.id),rng).slice(0,6).map((c,j)=>({
+      id:`ytlc_${vid.id}_${j}`,videoId:vid.id,authorId:c.id,authorName:c.name,handle:c.handle,avatar:c.avatar,
+      authorSubs:c.subs,text:livingComment(rng),likes:Math.floor(c.subs*0.004*rng()),
+      pinned:c.verified&&c.subs>1_000_000,hearted:false,week}));
+    return vid;
+  });
+  state.feed=[...posts,...state.feed].slice(0,80);
+  return posts;
 }
 /** Rolling exact windows: watch hours last 52w, Shorts views last ~13w (90d). */
 export function rollingYpp(state:YtSlowBurnState, absWeek:number){
@@ -207,7 +248,7 @@ export function processYtWeek(state:YtSlowBurnState,input:YtWeekInput):YtWeekRes
   else if(state.lastUploadAbsWeek>0){state.silenceWeeks=Math.max(0,absWeek-state.lastUploadAbsWeek);}
   if(state.demonetizedWeeks>0) state.demonetizedWeeks--;
 
-  // Event-only NPC videos. Quiet week = no NPC videos about you, no fake growth.
+  seedLivingYtFeed(state,input.week,input.year,8); // living NPC channels, always
   for(const ev of input.events){
     const actors=state.npcs.filter(n=>{
       const relevance=n.kind==='STAN'||n.kind==='FAN_EDIT'?0.9
@@ -291,7 +332,7 @@ export function processYtWeek(state:YtSlowBurnState,input:YtWeekInput):YtWeekRes
     lines.push(m.playButton?`🏆 ${m.award.toUpperCase()} — ${fmtNum(m.subs)} subs! NPC channels are celebrating.`
       :`🎉 ${m.award} — ${fmtNum(m.subs)} subs!`);
   }
-  state.feed=state.feed.slice(0,60);state.notifications=state.notifications.slice(0,40);
+  state.feed=state.feed.slice(0,80);state.notifications=state.notifications.slice(0,40);
   state.celebrations=state.celebrations.slice(0,12);
   if(delta!==0) state.subHistory.unshift({week:input.week,year:input.year,subs:newSubs,delta,
     reason:input.events.map(e=>e.type).join(',')||'quiet'});

@@ -13,6 +13,7 @@
  * Pure + seeded RNG for simulation tests.
  */
 import { seededRng, pickNonRepetitive, isTooSimilar, fmtNum } from './twitterRealisticService';
+import { livingText, livingComment, shuffled, NPC_TAGS } from './livingNpcWorld';
 export { fmtNum };
 
 export type IgNpcKind = 'STUDIO'|'STREAMER'|'BRAND'|'ACTOR'|'CRITIC'|'FANPAGE'|'STAN'|'HATER'|'PHOTOGRAPHER'|'MAGAZINE';
@@ -21,7 +22,7 @@ export interface IgNpc {
   badge: 'NONE'|'BLUE'|'GOLD'; kind: IgNpcKind; followers: number;
   loyalty: number; taste: string; memory: string[]; followingPlayer: boolean;
 }
-export type IgEventType = 'SET'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'VACATION'|'GYM'|'MILESTONE';
+export type IgEventType = 'NPC_LIFE'|'SET'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'VACATION'|'GYM'|'MILESTONE';
 export interface IgEvent {
   type: IgEventType; movieTitle?: string; gross?: number; criticScore?: number;
   detail?: string; rivalName?: string; rivalFollowers?: number;
@@ -63,6 +64,8 @@ export function seedIgNpcs(): IgNpc[] {
   const base: Array<Partial<IgNpc> & Pick<IgNpc,'id'|'name'|'handle'|'kind'|'followers'|'taste'|'avatar'>> = [
     { id:'novastream', name:'NovaStream', handle:'@novastream', kind:'STREAMER', followers:42_000_000, taste:'streaming premieres', badge:'GOLD', avatar:A('logo-novastream.svg') },
     { id:'silverpeak', name:'Silver Peak Studios', handle:'@silverpeakstudios', kind:'STUDIO', followers:18_400_000, taste:'blockbusters', badge:'GOLD', avatar:A('logo-silver-peak.svg') },
+    { id:'warnerbros', name:'Warner Bros Studios', handle:'@warnerbros', kind:'STUDIO', followers:15_800_000, taste:'franchises', badge:'GOLD', avatar:A('logo-silver-peak.svg') },
+    { id:'universalpics', name:'Universal Pictures', handle:'@universalpics', kind:'STUDIO', followers:13_400_000, taste:'blockbusters', badge:'GOLD', avatar:A('logo-novastream.svg') },
     { id:'apex', name:'Apex Luxury', handle:'@apexluxury', kind:'BRAND', followers:9_600_000, taste:'fashion', badge:'GOLD', avatar:A('logo-apex.svg') },
     { id:'lumiere', name:'Lumiere Beauty', handle:'@lumierebeauty', kind:'BRAND', followers:6_800_000, taste:'beauty', badge:'GOLD', avatar:A('logo-lumiere.svg') },
     { id:'orbitfit', name:'Orbit Fit', handle:'@orbitfit', kind:'BRAND', followers:3_900_000, taste:'fitness', badge:'BLUE', avatar:A('logo-orbit-fit.svg') },
@@ -84,15 +87,54 @@ export function seedIgNpcs(): IgNpc[] {
   } as IgNpc));
 }
 export function createIgRealisticState(seed = 20261222): IgRealisticState {
-  return { version:1, npcs:seedIgNpcs(), feed:[], comments:{}, notifications:[], brandDeals:[],
+  const state: IgRealisticState = { version:1, npcs:seedIgNpcs(), feed:[], comments:{}, notifications:[], brandDeals:[],
     hashtags:[], captionHistory:[], commentHistory:[], milestonesHit:[], storiesThisWeek:0,
     adPostsThisMonth:0, lastPostWeek:0, lastMovieKey:'', lastAwardsWon:0, closeFriendsLeaks:0,
     verified:false, seed, followerHistory:[] };
+  seedLivingIgFeed(state, 1, 2026);
+  return state;
 }
 export function migrateIgRealisticState(raw: any): IgRealisticState {
   if (!raw || raw.version !== 1 || !Array.isArray(raw.npcs)) return createIgRealisticState();
   const fresh = createIgRealisticState(raw.seed);
-  return { ...fresh, ...raw, npcs: raw.npcs.length ? raw.npcs : fresh.npcs };
+  const npcs = raw.npcs.length ? [...raw.npcs] : fresh.npcs;
+  for (const n of fresh.npcs) if (!npcs.some((x:any)=>x.id===n.id)) npcs.push(n);
+  const state = { ...fresh, ...raw, npcs };
+  if (!Array.isArray(state.feed) || state.feed.length===0) { state.feed=[]; state.comments=state.comments||{}; seedLivingIgFeed(state,1,2026); }
+  return state;
+}
+/** NPC studios/actors/brands posting their own stories, reels and feed
+ *  posts — every week, even when the player is a nobody. Never empty. */
+export function seedLivingIgFeed(state:IgRealisticState, week:number, year:number, count=10): IgFeedPost[] {
+  const rng = seededRng(state.seed + year*104729 + week*27183 + state.feed.length*89);
+  const authors = shuffled(state.npcs.filter(n=>n.kind!=='STAN'), rng).slice(0,count);
+  const images = Object.values(IG_IMAGES);
+  const posts: IgFeedPost[] = authors.map((npc,i)=>{
+    const other = state.npcs.filter(n=>n.id!==npc.id)[Math.floor(rng()* (state.npcs.length-1))];
+    const caption = livingText(npc.kind, other.handle, rng, state.captionHistory);
+    state.captionHistory.push(caption);
+    const kind: IgPostKind = i%4===0 ? 'STORY' : i%4===1 ? 'REEL' : 'FEED';
+    const eng = engagementForIg(npc.followers, 0.85, 1.5, rng);
+    const tags = [...new Set([...(caption.match(/#\w+/g)||[]), NPC_TAGS[Math.floor(rng()*NPC_TAGS.length)], '#film'])];
+    const post: IgFeedPost = { id:`iglive_${year}_${week}_${npc.id}_${state.feed.length+i}`, kind,
+      authorId:npc.id, authorName:npc.name, authorHandle:npc.handle, authorAvatar:npc.avatar,
+      authorFollowers:npc.followers, badge:npc.badge, image:images[i%images.length], caption,
+      hashtags:tags, week, year, ...eng, commentsCount:eng.comments,
+      views: kind==='FEED'?undefined:Math.floor(eng.reach*0.8),
+      explore: eng.reach > npc.followers*0.5, eventType:'NPC_LIFE' };
+    npc.followers = Math.max(10, npc.followers + Math.floor(eng.likes*0.0015*(rng()-0.3)));
+    state.comments[post.id] = shuffled(state.npcs.filter(n=>n.id!==npc.id),rng).slice(0,6).map((c,j)=>({
+      id:`iglc_${post.id}_${j}`, postId:post.id, authorId:c.id, authorName:c.name, authorHandle:c.handle,
+      authorAvatar:c.avatar, authorFollowers:c.followers, badge:c.badge, text:livingComment(rng),
+      likes:Math.floor(c.followers*0.005*rng()), pinned:c.badge!=='NONE'&&c.followers>1_000_000, week }));
+    for (const tag of tags) { const h=state.hashtags.find(x=>x.tag===tag);
+      if (h){h.posts+=Math.max(1,Math.floor(eng.comments/40));h.week=week;}
+      else state.hashtags.unshift({tag,posts:Math.max(1,Math.floor(eng.comments/40)),week}); }
+    return post;
+  });
+  state.feed = [...posts, ...state.feed].slice(0,80);
+  state.hashtags = state.hashtags.slice(0,10);
+  return posts;
 }
 const clamp = (v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
@@ -188,7 +230,7 @@ export function processIgWeek(state:IgRealisticState, input:IgWeekInput): IgWeek
   if (!state.verified && input.premium && input.igFollowers >= 10_000) {
     state.verified = true; notify('VERIFIED','✓ Verified on Instagram — Premium + 10K real followers.');
   }
-  // Quiet week = quiet feed. No events, no invented posts.
+  seedLivingIgFeed(state, input.week, input.year, 8); // living NPC world, always
   for (const ev of input.events) {
     // NPCs who care: relevance by kind/loyalty; big accounts ignore unknowns.
     const actors = state.npcs.filter((n)=>{
@@ -268,7 +310,7 @@ export function processIgWeek(state:IgRealisticState, input:IgWeekInput): IgWeek
       state.milestonesHit.push(m); notify('MILESTONE',`🎉 ${fmtNum(m)} IG followers — separate from homepage/X, earned visually.`);
     }
   }
-  state.feed = state.feed.slice(0,60); state.notifications = state.notifications.slice(0,40);
+  state.feed = state.feed.slice(0,80); state.notifications = state.notifications.slice(0,40);
   state.hashtags = state.hashtags.slice(0,10);
   if (delta!==0) state.followerHistory.unshift({week:input.week,year:input.year,followers:Math.max(0,input.igFollowers+delta),delta,reason:input.events.map(e=>e.type).join(',')||'quiet'});
   return { followerDelta:delta, lines, notifications:notifs, brandRevenue };

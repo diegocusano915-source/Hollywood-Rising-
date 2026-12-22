@@ -178,7 +178,7 @@ export const InstagramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     { v: 'CREATE', label: 'Create', Icon: SquarePlus },
     { v: 'PROFILE', label: 'Profile', Icon: User },
     { v: 'BANK', label: 'Gram Bank', Icon: DollarSign },
-    { v: 'MANAGERS', label: 'Managers', Icon: Users },
+    { v: 'MANAGERS', label: 'Writers', Icon: Users },
   ];
 
   const postCard = (post: IgFeedPost) => {
@@ -292,7 +292,7 @@ export const InstagramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         </button>
       ))}
       {storyAuthors.length <= 1 && (
-        <p className="text-[12px] text-[#a8a8a8] self-center">No active stories — nothing real has happened yet.</p>
+        <p className="text-[12px] text-[#a8a8a8] self-center">Stories from studios & actors appear here.</p>
       )}
     </div>
   );
@@ -422,11 +422,17 @@ export const InstagramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                       className="bg-[#0095f6] hover:bg-[#1877f2] text-white text-[13px] font-semibold rounded-lg px-4 py-1.5 cursor-pointer shrink-0">Accept</button>
                   </div>
                 ))}
+                {<div className="flex gap-2 mb-4 overflow-x-auto">
+                  <button onClick={() => setView('MANAGERS')} className="bg-purple-600 text-white text-[13px] font-bold rounded-full px-4 py-2 cursor-pointer whitespace-nowrap">✍️ Writers — hire & drafts</button>
+                  <button onClick={() => setView('BANK')} className="bg-emerald-600 text-white text-[13px] font-bold rounded-full px-4 py-2 cursor-pointer whitespace-nowrap">💰 Gram Bank</button>
+                  <button onClick={() => setView('EXPLORE')} className="bg-[#262626] text-white text-[13px] font-bold rounded-full px-4 py-2 cursor-pointer whitespace-nowrap">Explore</button>
+                  <button onClick={() => setView('REELS')} className="bg-[#262626] text-white text-[13px] font-bold rounded-full px-4 py-2 cursor-pointer whitespace-nowrap">Reels</button>
+                </div>}
                 {visibleFeed.length === 0 ? (
                   <div className="text-center py-14">
                     <Camera size={44} className="mx-auto text-[#a8a8a8]" strokeWidth={1.2} />
-                    <p className="text-[15px] font-semibold mt-3">Quiet feed</p>
-                    <p className="text-[13px] text-[#a8a8a8] mt-1">Nothing real has happened yet. Post a story or reel, or release a film — NPCs only react to real events.</p>
+                    <p className="text-[15px] font-semibold mt-3">No posts match</p>
+                    <p className="text-[13px] text-[#a8a8a8] mt-1">Clear the filter to see the full feed — studios, actors and brands are posting.</p>
                     <div className="flex gap-2 justify-center mt-4">
                       <button onClick={() => doIgAction('STORY')} className="bg-[#0095f6] text-white text-[13px] font-semibold rounded-lg px-4 py-1.5 cursor-pointer">Story poll</button>
                       <button onClick={() => setView('CREATE')} className="bg-[#262626] text-white text-[13px] font-semibold rounded-lg px-4 py-1.5 cursor-pointer">Create post</button>
@@ -796,7 +802,7 @@ export const InstagramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               <div className="px-3 sm:px-0 pt-4">
                 <b className="text-[20px] block mb-3">Instagram manager</b>
                 <p className="text-[12px] text-[#a8a8a8] mb-3">Your IG manager is a visual-brand specialist — different person, different playbook from your X writer.</p>
-                <WritersPanel state={state} platform="instagram" roleLabel="Manager" onRefresh={refresh} />
+                <WritersPanel state={state} platform="instagram" roleLabel="Writer" onRefresh={refresh} />
               </div>
             )}
           </div>

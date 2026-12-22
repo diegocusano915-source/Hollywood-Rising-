@@ -7,13 +7,13 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { SocialsService, SocialsState, PremiumService } from '../../services/socialsService';
 import { ArrowLeft, Briefcase, Users, Newspaper, ThumbsUp, MessageCircle, Send, Award, Search, Crown, Building2 } from 'lucide-react';
-import { PremiumPanel } from './HubPanels';
+import { PremiumPanel, WritersPanel, WriterSheet } from './HubPanels';
 import { MarqueeJob } from '../../types/world';
 
 export const MarqueeView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { player, releasedMovies, applyToCallboard, saveData, updateSave, callboard } = useGame();
   const [state, setState] = useState<SocialsState>(() => SocialsService.getState());
-  const [tab, setTab] = useState<'HOME' | 'JOBS' | 'PROFILE' | 'PREMIUM'>('HOME');
+  const [tab, setTab] = useState<'HOME' | 'JOBS' | 'PROFILE' | 'PREMIUM' | 'WRITERS'>('HOME');
   const [fb, setFb] = useState<string | null>(null);
 
   const premium = state.premium || { tier: 'none' as const };
@@ -99,14 +99,20 @@ export const MarqueeView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         <Search className="w-4 h-4 text-gray-500" />
       </div>
 
+      <div className="flex gap-2 overflow-x-auto">
+        {([['HOME','Feed'],['JOBS','Jobs'],['PROFILE','Profile'],['WRITERS','✍️ Writers'],['PREMIUM','Premium']] as const).map(([t,label])=>(
+          <button key={t} onClick={()=>setTab(t)} className={`px-3 py-1.5 rounded-full text-[12px] font-bold whitespace-nowrap cursor-pointer ${tab===t?'bg-sky-500 text-white':'bg-white/10 text-white'}`}>{label}</button>))}
+        <WriterSheet state={state} platform="marquee" onRefresh={() => setState({ ...SocialsService.getState() })} />
+      </div>
+      {tab === 'WRITERS' && <WritersPanel state={state} platform="marquee" onRefresh={() => setState({ ...SocialsService.getState() })} />}
       {tab === 'HOME' && (
         <>
           <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-500/10 to-indigo-500/10 border border-sky-500/30 space-y-1">
             <p className="text-[10px] text-sky-300 font-black uppercase">Hollywood Professional Network</p>
-            <p className="text-xs text-gray-300">Real industry news, real casting calls, real connections — only what's actually happened in your career.</p>
+            <p className="text-xs text-gray-300">Studios, casting directors, agents and law firms post industry updates here. Your connections and jobs are earned from your career.</p>
           </div>
           <div className="space-y-3">
-            {posts.length === 0 && <p className="text-center text-xs text-gray-500 py-6">No professional updates yet — your writer posts here.</p>}
+            {posts.length === 0 && <p className="text-center text-xs text-gray-500 py-6">Industry feed loading — studios post weekly.</p>}
             {posts.slice(0, 15).map((p: any) => (
               <div key={p.id} className="p-3 rounded-2xl bg-black/50 border border-white/10 space-y-2">
                 <div className="flex items-center gap-2">

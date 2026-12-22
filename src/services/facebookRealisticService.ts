@@ -22,6 +22,7 @@
  * facebook/, docs/facebook-assets.md). Pure + seeded RNG for tests.
  */
 import { seededRng, pickNonRepetitive, isTooSimilar, fmtNum } from './twitterRealisticService';
+import { livingText, livingComment, shuffled } from './livingNpcWorld';
 export { fmtNum };
 
 export type FbNpcKind = 'STUDIO'|'STREAMER'|'MAGAZINE'|'CRITIC'|'ACTOR'|'FAMILY'|'AUNTIE'|'FANPAGE'|'CHARITY'|'HOMETOWN'|'FAKENEWS'|'HATER'|'STAN';
@@ -35,7 +36,7 @@ export interface FbGroup {
   adminName: string; adminStrictness: number; // 0-100 approval strictness
   joined: boolean; drama: number; cover: string;
 }
-export type FbEventType = 'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'FAMILY'|'CHARITY'|'HOMETOWN'|'MILESTONE';
+export type FbEventType = 'NPC_LIFE'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'FAMILY'|'CHARITY'|'HOMETOWN'|'MILESTONE';
 export interface FbEvent {
   type: FbEventType; movieTitle?: string; gross?: number; criticScore?: number;
   detail?: string; rivalName?: string; rivalFollowers?: number;
@@ -93,6 +94,8 @@ export function seedFbNpcs(): FbNpc[] {
   const base: Array<Partial<FbNpc> & Pick<FbNpc,'id'|'name'|'handle'|'kind'|'followers'|'taste'|'avatar'>> = [
     { id:'novastream_fb', name:'NovaStream', handle:'novastream', kind:'STREAMER', followers:38_000_000, taste:'streaming premieres', badge:'GOLD', avatar:A('logo-novastream.svg') },
     { id:'silverpeak_fb', name:'Silver Peak Studios', handle:'silverpeakstudios', kind:'STUDIO', followers:16_200_000, taste:'blockbusters', badge:'GOLD', avatar:A('logo-silver-peak.svg') },
+    { id:'warnerbros_fb', name:'Warner Bros Studios', handle:'warnerbros', kind:'STUDIO', followers:14_900_000, taste:'franchises', badge:'GOLD', avatar:A('logo-silver-peak.svg') },
+    { id:'universalpics_fb', name:'Universal Pictures', handle:'universalpics', kind:'STUDIO', followers:12_700_000, taste:'blockbusters', badge:'GOLD', avatar:A('logo-novastream.svg') },
     { id:'glamweekly_fb', name:'Glam Weekly', handle:'glamweekly', kind:'MAGAZINE', followers:7_900_000, taste:'red carpets', badge:'BLUE', avatar:A('npc-f1.svg') },
     { id:'marcus_fb', name:'Marcus Hayes — Film Critic', handle:'marcushayesfilm', kind:'CRITIC', followers:890_000, taste:'prestige drama', badge:'BLUE', avatar:A('npc-m1.svg') },
     { id:'costar_leo_fb', name:'Leo Marchetti', handle:'leomarchetti', kind:'ACTOR', followers:5_600_000, taste:'set life', badge:'BLUE', avatar:A('npc-m2.svg') },
@@ -119,18 +122,65 @@ export function seedFbGroups(): FbGroup[] {
   ];
 }
 export function createFbRealisticState(seed = 20261222): FbRealisticState {
-  return { version:1, npcs:seedFbNpcs(), groups:seedFbGroups(), feed:[], comments:{}, notifications:[],
+  const state: FbRealisticState = { version:1, npcs:seedFbNpcs(), groups:seedFbGroups(), feed:[], comments:{}, notifications:[],
     events:[], hoax:null, strikes:0, watchBuckets:[], writer:null,
     manager:{ managerName:'Page Manager (you)', level:1, commentsModerated:0, postsApproved:0, hoaxesFought:0, dramaCalmed:0 },
     textHistory:[], commentHistory:[], milestonesHit:[], lastMovieKey:'', lastAwardsWon:0, verified:false, seed,
     followerHistory:[], audienceNote:'Older, loyal, family-and-groups audience. Shares travel; dragging does not. Separate from homepage/X/IG/YT fans.' };
+  seedLivingFbFeed(state, 1, 2026);
+  return state;
 }
 export function migrateFbRealisticState(raw: any): FbRealisticState {
   if (!raw || raw.version !== 1 || !Array.isArray(raw.npcs)) return createFbRealisticState();
   const fresh = createFbRealisticState(raw.seed);
-  return { ...fresh, ...raw, npcs: raw.npcs.length ? raw.npcs : fresh.npcs,
+  const npcs = raw.npcs.length ? [...raw.npcs] : fresh.npcs;
+  for (const n of fresh.npcs) if (!npcs.some((x:any)=>x.id===n.id)) npcs.push(n);
+  const state = { ...fresh, ...raw, npcs,
     groups: Array.isArray(raw.groups) && raw.groups.length ? raw.groups : fresh.groups,
     manager: raw.manager || fresh.manager };
+  if (!Array.isArray(state.feed) || state.feed.length===0) { state.feed=[]; state.comments=state.comments||{}; seedLivingFbFeed(state,1,2026); }
+  return state;
+}
+/** NPC pages/groups living their own lives — studios, magazines, aunties,
+ *  hometown and charity pages post weekly. Feed is never empty. */
+export function seedLivingFbFeed(state:FbRealisticState, week:number, year:number, count=10): FbFeedPost[] {
+  const rng = seededRng(state.seed + year*104729 + week*19231 + state.feed.length*83);
+  const authors = shuffled(state.npcs.filter(n=>n.kind!=='FAKENEWS'&&n.kind!=='STAN'), rng).slice(0,count-2);
+  const images = Object.values(FB_IMAGES);
+  const posts: FbFeedPost[] = authors.map((npc,i)=>{
+    const other = state.npcs.filter(n=>n.id!==npc.id)[Math.floor(rng()*(state.npcs.length-1))];
+    const text = livingText(npc.kind, '@'+other.handle, rng, state.textHistory);
+    state.textHistory.push(text);
+    const emotional = ['FAMILY','AUNTIE','CHARITY','HOMETOWN'].includes(npc.kind);
+    const eng = engagementForFb(npc.followers, 0.85, 1.5, emotional, rng);
+    const boom = shareExplosion(npc.followers, eng.shares, rng);
+    const post: FbFeedPost = { id:`fblive_${year}_${week}_${npc.id}_${state.feed.length+i}`,
+      kind: i%3===0?'WATCH':'PAGE', authorId:npc.id, authorName:npc.name, authorAvatar:npc.avatar,
+      authorFollowers:npc.followers, badge:npc.badge, image:images[i%images.length], text, week, year,
+      reach:eng.reach+boom.extraReach, reactions:eng.reactions, love:eng.love, haha:eng.haha, wow:eng.wow,
+      sad:eng.sad, angry:eng.angry, commentsCount:eng.comments, shares:eng.shares,
+      views:i%3===0?Math.floor(eng.reach*0.6):undefined, shareExploded:boom.exploded, eventType:'NPC_LIFE' };
+    npc.followers = Math.max(10, npc.followers + Math.floor(eng.reactions*0.002*(rng()-0.3)));
+    state.comments[post.id] = shuffled(state.npcs.filter(n=>n.id!==npc.id&&n.kind!=='FAKENEWS'),rng).slice(0,6).map((c,j)=>({
+      id:`fblc_${post.id}_${j}`, postId:post.id, authorId:c.id, authorName:c.name, authorAvatar:c.avatar,
+      authorFollowers:c.followers, badge:c.badge, text:livingComment(rng),
+      likes:Math.floor(c.followers*0.006*rng()), pinned:c.badge!=='NONE'&&c.followers>1_000_000, week }));
+    return post;
+  });
+  // Groups discuss the living world too.
+  for (const g of shuffled(state.groups, rng).slice(0,2)) {
+    const eng = engagementForFb(g.members, 0.8, 1.3, false, rng);
+    const text = livingText('DEFAULT', '@'+g.name.replace(/\s+/g,''), rng, state.textHistory);
+    state.textHistory.push(text);
+    posts.push({ id:`fblive_g_${year}_${week}_${g.id}_${state.feed.length}`, kind:'GROUP', authorId:g.id,
+      authorName:g.name, authorAvatar:g.cover, authorFollowers:g.members, badge:'NONE', groupId:g.id,
+      groupName:g.name, image:FB_IMAGES.group, text, week, year, reach:eng.reach, reactions:eng.reactions,
+      love:eng.love, haha:eng.haha, wow:eng.wow, sad:eng.sad, angry:eng.angry,
+      commentsCount:eng.comments, shares:eng.shares, shareExploded:false, eventType:'NPC_LIFE' });
+    g.members = Math.max(50, g.members + Math.floor(eng.reactions*0.008*(rng()-0.3)));
+  }
+  state.feed = [...posts, ...state.feed].slice(0,80);
+  return posts;
 }
 const clamp = (v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
@@ -254,7 +304,7 @@ export function processFbWeek(state:FbRealisticState, input:FbWeekInput): FbWeek
   if (!state.verified && input.premium && input.fbFollowers >= 10_000) {
     state.verified = true; notify('VERIFIED','✓ Verified Page — Premium + 10K real page followers.');
   }
-  // Quiet week = quiet feed. No events, no invented posts/groups drama.
+  seedLivingFbFeed(state, input.week, input.year, 8); // living NPC pages/groups, always
   for (const ev of input.events) {
     const emotional = ev.emotional ?? emotionalTypes.includes(ev.type);
     const actors = state.npcs.filter((n)=>{
@@ -389,7 +439,7 @@ export function processFbWeek(state:FbRealisticState, input:FbWeekInput): FbWeek
       state.milestonesHit.push(m); notify('MILESTONE',`🎉 ${fmtNum(m)} Facebook page followers — your loyal family audience, separate from every other platform.`);
     }
   }
-  state.feed = state.feed.slice(0,60); state.notifications = state.notifications.slice(0,40);
+  state.feed = state.feed.slice(0,80); state.notifications = state.notifications.slice(0,40);
   if (delta!==0) state.followerHistory.unshift({week:input.week,year:input.year,followers:Math.max(0,input.fbFollowers+delta),delta,reason:input.events.map(e=>e.type).join(',')||'quiet'});
   return { followerDelta:delta, lines, notifications:notifs, adRevenue, watchMinutes:weekWatch };
 }

@@ -133,6 +133,12 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
 
       {feedback && <div className="p-3 rounded-xl bg-[#3ddc97]/10 border border-[#3ddc97]/40 text-[#5fd6a4] text-[11px] font-bold text-center">{feedback}</div>}
 
+      <div className="rounded-2xl border border-white/15 bg-white/5 p-3.5 space-y-1">
+        <p className="text-[12px] font-black tracking-wide text-white">🎙️ HOW INTERVIEWS WORK</p>
+        <p className="text-[12px] text-gray-300 leading-relaxed">Every station below shows its anchor and style. <b className="text-white">Unlocked</b> stations can book you once you hire an agent — invites arrive as you release films and gain fame. <b className="text-white">Locked</b> stations show exactly what they need (fame + films) and any producer invite is held warm, never hidden. Anchors remember you, ask about your real career, and set traps — viral clips and walkouts are real.</p>
+        <p className="text-[12px] text-gray-400">You: <b className="text-white">{fame.toLocaleString()} fame</b> · <b className="text-white">{movies} film{movies===1?'':'s'}</b> completed</p>
+      </div>
+
       {/* recorder card */}
       <div className="rounded-2xl border border-[#1c2833] bg-[#0a0f16] p-3.5">
         <div className="flex justify-between items-center mb-3">
@@ -173,12 +179,14 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <b className="text-[11.5px] text-gray-100 truncate">{st.name}</b>
+                  <b className="text-[14px] text-gray-100 truncate">{st.name}</b>
                   <span className="text-[6.5px] font-black px-1.5 py-0.5 rounded shrink-0" style={{ background: `${col}18`, color: col }}>{(st.stationType as string).toUpperCase()}</span>
                 </div>
-                <span className="text-[7.5px] text-[#6a7a89] block truncate font-mono">
+                <span className="text-[11px] text-gray-400 block truncate">
                   {st.host} ({getAnchor(st,'RADIO').label}) · {st.listeners}
                 </span>
+                {locked && <span className="text-[11px] text-amber-300 block mt-0.5">🔒 Needs {st.minFame.toLocaleString()} fame{st.minMovies>0?` + ${st.minMovies} film${st.minMovies===1?'':'s'}`:''} — you have {fame.toLocaleString()} fame, {movies} film{movies===1?'':'s'}</span>}
+                {!locked && !ready && !(offer && offer.status==='PENDING') && <span className="text-[11px] text-emerald-300 block mt-0.5">✅ Unlocked — {player.representation?.agent?.signed?'invites land as your career grows':'hire an agent to get booked'}</span>}
                 {locked && offer && offer.status !== 'DONE' && (
                   <span className="text-[6.5px] text-[#7ab3ec] block mt-0.5">
                     ✉ PRODUCER INVITE HELD — unlocks at {st.minFame.toLocaleString()} fame (countdown paused)

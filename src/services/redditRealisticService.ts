@@ -17,6 +17,7 @@
  * Pure + seeded RNG for tests. Offline.
  */
 import { seededRng, pickNonRepetitive, isTooSimilar, fmtNum } from './twitterRealisticService';
+import { livingText, shuffled, NPC_FILMS, pick } from './livingNpcWorld';
 export { fmtNum };
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
@@ -27,12 +28,12 @@ export interface RdSub {
   joined:boolean; locked:boolean; unlockFameXp:number; icon:string; color:string;
   onlineNow:number; // derived from members at seed, grows with members
 }
-export type RdNpcKind='MOD'|'BOXOFFICE_NERD'|'CRITIC'|'GOSSIP'|'MEME_LORD'|'FAN'|'HATER'|'INSIDER'|'LURKER';
+export type RdNpcKind='STUDIO'|'MOD'|'BOXOFFICE_NERD'|'CRITIC'|'GOSSIP'|'MEME_LORD'|'FAN'|'HATER'|'INSIDER'|'LURKER';
 export interface RdNpc {
   id:string; username:string; kind:RdNpcKind; karma:number; accountAgeYears:number;
   loyalty:number; taste:string; memory:string[]; followingPlayer:boolean; avatar:string;
 }
-export type RdEventType='PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'LEAK'|'MILESTONE'|'SET';
+export type RdEventType='NPC_LIFE'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'LEAK'|'MILESTONE'|'SET';
 export interface RdEvent {
   type:RdEventType; movieTitle?:string; gross?:number; criticScore?:number;
   detail?:string; magnitude:number; positive:boolean;
@@ -99,6 +100,10 @@ export function seedRdSubs():RdSub[]{
 }
 export function seedRdNpcs():RdNpc[]{
   const base:Array<Partial<RdNpc>&Pick<RdNpc,'id'|'username'|'kind'|'karma'|'taste'>>=[
+    {id:'studio_silverpeak_rd',username:'u/SilverPeakStudios',kind:'STUDIO',karma:412_000,taste:'official trailers, AMAs',accountAgeYears:9},
+    {id:'studio_warner_rd',username:'u/WarnerBrosStudios',kind:'STUDIO',karma:386_000,taste:'official announcements',accountAgeYears:10},
+    {id:'studio_universal_rd',username:'u/UniversalPictures',kind:'STUDIO',karma:358_000,taste:'official trailers',accountAgeYears:10},
+    {id:'stream_novastream_rd',username:'u/NovaStream',kind:'STUDIO',karma:294_000,taste:'streaming premieres',accountAgeYears:7},
     {id:'mod_movies',username:'u/movie_mod_mara',kind:'MOD',karma:284_000,taste:'rules, order',accountAgeYears:11},
     {id:'bo_nerd',username:'u/opening_weekend_guy',kind:'BOXOFFICE_NERD',karma:156_000,taste:'multipliers, legs, per-theatre averages',accountAgeYears:8},
     {id:'bo_nerd2',username:'u/gross_not_net',kind:'BOXOFFICE_NERD',karma:89_000,taste:'budgets, break-even math',accountAgeYears:6},
@@ -116,18 +121,66 @@ export function seedRdNpcs():RdNpc[]{
     followingPlayer:b.kind==='FAN',avatar:A(`npc-${b.kind.toLowerCase()}.svg`),accountAgeYears:5,...b} as RdNpc));
 }
 export function createRdRealisticState(seed=20261222):RdRealisticState{
-  return {version:1,subs:seedRdSubs(),npcs:seedRdNpcs(),feed:[],comments:{},notifications:[],
+  const state:RdRealisticState={version:1,subs:seedRdSubs(),npcs:seedRdNpcs(),feed:[],comments:{},notifications:[],
     ama:null,leak:null,blindItem:null,karma:0,reputation:0,awardsReceived:0,frontPageCount:0,
     writer:null,manager:{managerName:'Community Manager (you)',level:1,modRelations:50,threadsCalmed:0,leaksHandled:0,blindItemsHandled:0},
     textHistory:[],commentHistory:[],milestonesHit:[],receipts:[],lastMovieKey:'',lastAwardsWon:0,seed,
     followerHistory:[],audienceNote:'Anonymous communities. Upvotes, receipts, brutal honesty. No payout — reputation only. Separate from homepage/X/IG/YT/FB.'};
+  seedLivingRdFeed(state,1,2026);
+  return state;
 }
 export function migrateRdRealisticState(raw:any):RdRealisticState{
   if(!raw||raw.version!==1||!Array.isArray(raw.npcs)) return createRdRealisticState();
   const fresh=createRdRealisticState(raw.seed);
-  return {...fresh,...raw,npcs:raw.npcs.length?raw.npcs:fresh.npcs,
+  const npcs=raw.npcs.length?[...raw.npcs]:fresh.npcs;
+  for(const n of fresh.npcs) if(!npcs.some((x:any)=>x.id===n.id)) npcs.push(n);
+  const state={...fresh,...raw,npcs,
     subs:Array.isArray(raw.subs)&&raw.subs.length?raw.subs:fresh.subs,
     manager:raw.manager||fresh.manager};
+  if(!Array.isArray(state.feed)||state.feed.length===0){state.feed=[];state.comments=state.comments||{};seedLivingRdFeed(state,1,2026);}
+  return state;
+}
+/** Subs are alive without the player: studio AMAs, box-office threads,
+ *  gossip, memes, critic essays — weekly, size-scaled. Never empty. */
+export function seedLivingRdFeed(state:RdRealisticState,week:number,year:number,count=10):RdPost[]{
+  const rng=seededRng(state.seed+year*104729+week*15481+state.feed.length*79);
+  const openSubs=state.subs.filter(x=>!x.locked);
+  const authors=shuffled(state.npcs.filter(n=>n.kind!=='FAN'),rng).slice(0,count);
+  const posts:RdPost[]=authors.map((npc,i)=>{
+    const sub=npc.kind==='STUDIO'?openSubs.find(x=>x.kind==='MOVIES')!
+      :npc.kind==='BOXOFFICE_NERD'?openSubs.find(x=>x.kind==='BOXOFFICE')!
+      :npc.kind==='GOSSIP'?openSubs.find(x=>x.kind==='GOSSIP')!
+      :npc.kind==='MEME_LORD'?openSubs.find(x=>x.kind==='MEMES')!
+      :openSubs[Math.floor(rng()*openSubs.length)];
+    const film=pick(NPC_FILMS,rng);
+    const title=npc.kind==='STUDIO'?`[Official] ${film} — trailer + director AMA thread`
+      :npc.kind==='BOXOFFICE_NERD'?`${film} weekend thread: legs, per-theatre averages, break-even math`
+      :npc.kind==='MEME_LORD'?`This frame from ${film} is now a reaction image`
+      :npc.kind==='GOSSIP'?`Blind item: the ${film} press tour body language is telling a second story`
+      :livingText(npc.kind==='CRITIC'?'CRITIC':'DEFAULT',npc.username,rng,state.textHistory);
+    state.textHistory.push(title);
+    const eng=engagementForRd(sub.members,npc.karma,0.8,1.4,npc.kind==='HATER'?-0.3:0.45,rng);
+    const post:RdPost={id:`rdlive_${year}_${week}_${npc.id}_${state.feed.length+i}`,
+      kind:npc.kind==='STUDIO'?'NEWS':sub.kind==='BOXOFFICE'?'BOXOFFICE':sub.kind==='MEMES'?'MEME':sub.kind==='GOSSIP'?'GOSSIP':'DISCUSSION',
+      subId:sub.id,subName:sub.name,authorId:npc.id,authorName:npc.username,authorKarma:npc.karma,
+      title,text:`Discussion thread — sources and receipts welcome. ${film} discourse, no spoilers in titles.`,
+      flair:sub.kind==='BOXOFFICE'?'Box Office':npc.kind==='STUDIO'?'Official':'Discussion',
+      week,year,upvotes:eng.upvotes,downvotes:eng.downvotes,score:eng.score,ratio:eng.ratio,
+      commentsCount:eng.comments,awards:eng.score>20000?Math.floor(eng.score/15000):0,
+      frontPage:isFrontPage(eng.score,sub.members),removed:false,eventType:'NPC_LIFE',isPlayer:false};
+    npc.karma=Math.max(0,npc.karma+Math.floor(eng.score*0.015));
+    sub.members+=Math.floor(Math.max(0,eng.score)*0.003); sub.onlineNow=Math.floor(sub.members*0.004);
+    state.comments[post.id]=shuffled(state.npcs.filter(n=>n.id!==npc.id),rng).slice(0,6).map((c,j)=>{
+      const ce=engagementForRd(Math.max(10000,c.karma*20),c.karma,0.6,1,0.35,rng);
+      return {id:`rdlc_${post.id}_${j}`,postId:post.id,parentId:j>=2?`rdlc_${post.id}_0`:null,depth:j>=2?1:0,
+        authorId:c.id,authorName:c.username,authorKarma:c.karma,
+        text:pick(['Legs will tell the story.','Receipts or it didn\'t happen.','Lurked for years, posting because this deserves it.','The craft is showing here.','This thread is why I stay.','Per-theatre average is the real number.'],rng),
+        upvotes:ce.upvotes,downvotes:ce.downvotes,score:ce.score,awards:ce.score>8000?1:0,week};
+    });
+    return post;
+  });
+  state.feed=[...posts,...state.feed].slice(0,80);
+  return posts;
 }
 /** Score = sub size x author standing x relevance x event, split by ratio.
  *  Sentiment -1..1 moves upvote ratio; Reddit buries what it hates. */
@@ -220,7 +273,7 @@ export function processRdWeek(state:RdRealisticState,input:RdWeekInput):RdWeekRe
     fanSub.members=Math.max(fanSub.members,Math.floor(input.rdFollowers*0.18));
     fanSub.onlineNow=Math.floor(fanSub.members*0.01);
   }
-  // Quiet week = quiet feed. No events, no invented threads.
+  seedLivingRdFeed(state,input.week,input.year,8); // living subs, always
   for(const ev of input.events){
     for(const kind of subsFor(ev)){
       const sub=state.subs.find(s=>s.kind===kind); if(!sub||sub.locked) continue;
@@ -316,7 +369,7 @@ export function processRdWeek(state:RdRealisticState,input:RdWeekInput):RdWeekRe
     }
   }
   state.reputation=clamp(state.reputation+repDelta,-100,100);
-  state.feed=state.feed.slice(0,60);state.notifications=state.notifications.slice(0,40);
+  state.feed=state.feed.slice(0,80);state.notifications=state.notifications.slice(0,40);
   state.receipts=state.receipts.slice(0,20);
   if(delta!==0)state.followerHistory.unshift({week:input.week,year:input.year,followers:Math.max(0,input.rdFollowers+delta),delta,reason:input.events.map(e=>e.type).join(',')||'quiet'});
   return {followerDelta:delta,karmaDelta,reputationDelta:repDelta,lines,notifications:notifs,payout:0};
