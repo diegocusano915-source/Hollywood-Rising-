@@ -1,10 +1,14 @@
 /**
  * HOLLYWOOD RISING - RELATIONSHIP SYSTEM OVERHAUL V1
- * Core relationship engine: Love, Dating, Compatibility, Match System, Activities,
+ * Core relationship engine (realistic rebuild): identity comes from the ONE
+ * person generator; compatibility is explained, matches can decline, stages
+ * are gated, public/secret life has consequences, family costs real money,
+ * divorce honours the prenup. Love, Dating, Compatibility, Match System, Activities,
  * Dynamic Conversations, Events, Arguments, Breakups, Engagement, Prenup, Marriage, Family & History.
  */
 
 import { NpcProfile, NpcTrait, RelationshipStage, RelationshipHistoryEvent, PrenupTerms, ChildRecord, Player } from '../types/game';
+import { Rng, seededRng, repairNpcIdentity, preferenceAllows } from './personGeneratorService';
 
 export const ALL_NPC_TRAITS: NpcTrait[] = [
   'Romantic',
@@ -167,598 +171,697 @@ export const CONVERSATION_TOPICS: ConversationTopic[] = [
   },
 ];
 
+export const absWeek = (player: Player) => (player.dateYear || 2026) * 52 + (player.dateWeek || 1);
+const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(n)));
+const stamp = (player: Player) => `Week ${player.dateWeek || 1}, Year ${player.dateYear || 2026}`;
+let histSeq = 0;
+const hist = (player: Player, type: RelationshipHistoryEvent['type'], title: string, description: string, impact?: string): RelationshipHistoryEvent =>
+  ({ id: `hist_${Date.now().toString(36)}_${(++histSeq).toString(36)}`, type, title, description, timestamp: stamp(player), impact });
+
+export const WEDDING_VENUES = {
+  Church: { cost: 10000, buzz: 0.4 },
+  Beach: { cost: 25000, buzz: 0.7 },
+  'Luxury Hotel': { cost: 50000, buzz: 1 },
+  'Private Estate': { cost: 100000, buzz: 1.4 },
+} as const;
+export type WeddingVenue = keyof typeof WEDDING_VENUES;
+
+export const SCHOOL_WEEKLY_COST: Record<ChildRecord['schoolType'], number> = {
+  'Public School': 60, 'Private School': 650, 'Boarding School': 1400, University: 1100,
+};
+export const SCHOOL_EFFECT: Record<ChildRecord['schoolType'], { actingPerYear: number; nepoPerYear: number; label: string }> = {
+  'Public School': { actingPerYear: 2, nepoPerYear: 1, label: 'Grounded, local friends' },
+  'Private School': { actingPerYear: 5, nepoPerYear: 4, label: 'Drama program + industry parents network' },
+  'Boarding School': { actingPerYear: 4, nepoPerYear: 6, label: 'Elite network, less family time' },
+  University: { actingPerYear: 7, nepoPerYear: 5, label: 'Film school training (18+)' },
+};
+
+export interface CompatibilityBreakdown { score: number; reasons: string[]; chemistry: number; }
+export interface RelationshipEvent { kind: string; title: string; description: string; moneyDelta: number; fansDelta: number; fameDelta: number; }
+export interface WeeklyTickResult {
+  npc: NpcProfile; events: RelationshipEvent[];
+  moneyDelta: number; fansDelta: number; fameDelta: number; energyDelta: number;
+}
+
+const PLAYER_VALUES: Record<string, string[]> = {
+  Confident: ['Career ambition', 'Fame', 'Independence'],
+  Funny: ['Adventure', 'Honesty', 'Generosity'],
+  Calm: ['Stability', 'Privacy', 'Family first'],
+  Aggressive: ['Career ambition', 'Independence', 'Fame'],
+  Charming: ['Generosity', 'Adventure', 'Loyalty'],
+  Mysterious: ['Privacy', 'Art over money', 'Independence'],
+};
+
 export class RelationshipEngine {
-  /**
-   * Ensure NPC has traits assigned. DETERMINISTIC per NPC id — the same NPC
-   * always gets the same traits/trust/compatibility so what the UI shows is
-   * exactly what the engine uses (no re-roll on every render).
-   */
+  /** Backfill identity/traits deterministically; repairs mismatched portraits. */
   public static ensureNpcTraits(npc: NpcProfile): NpcProfile {
-    if (npc.personalityTraits && npc.personalityTraits.length > 0) {
-      return npc;
-    }
-    // Seeded RNG from the NPC id (mulberry32)
-    let h = 0;
-    for (let i = 0; i < npc.id.length; i++) h = (h * 31 + npc.id.charCodeAt(i)) | 0;
-    const rand = () => {
-      h |= 0; h = (h + 0x6d2b79f5) | 0;
-      let t = Math.imul(h ^ (h >>> 15), 1 | h);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-    const traits: NpcTrait[] = [];
-    const available = [...ALL_NPC_TRAITS];
-    const traitCount = 2 + Math.floor(rand() * 2);
-    for (let i = 0; i < traitCount; i++) {
-      const idx = Math.floor(rand() * available.length);
-      traits.push(available[idx]);
-      available.splice(idx, 1);
-    }
-    return {
-      ...npc,
-      personalityTraits: traits,
-      trustLevel: npc.trustLevel ?? 30 + Math.floor(rand() * 30),
-      compatibilityScore: npc.compatibilityScore ?? Math.floor(45 + rand() * 40),
-      history: npc.history || [],
-      weeksInCurrentStage: npc.weeksInCurrentStage || 0,
-    };
+    return repairNpcIdentity(npc);
   }
 
-  /**
-   * Calculate compatibility between player & NPC (0-100)
-   */
+  /** Seeded per-pair chemistry — same pair, same spark, every render. */
+  public static chemistry(player: Player, npc: NpcProfile): number {
+    const rng = seededRng(`chem:${player.id || player.firstName}:${npc.id}:${npc.name}`);
+    return clamp(15 + rng() * 80);
+  }
+
+  public static compatibilityBreakdown(player: Player, rawNpc: NpcProfile): CompatibilityBreakdown {
+    const npc = this.ensureNpcTraits(rawNpc);
+    const reasons: string[] = [];
+    let score = 38;
+    const chemistry = this.chemistry(player, npc);
+    score += (chemistry - 50) * 0.28;
+    reasons.push(chemistry >= 65 ? `Strong chemistry (${chemistry})` : chemistry <= 35 ? `Weak chemistry (${chemistry})` : `Moderate chemistry (${chemistry})`);
+
+    const playerValues = PLAYER_VALUES[player.personality] || ['Honesty'];
+    const shared = (npc.values || []).filter((v) => playerValues.includes(v));
+    if (shared.length) { score += shared.length * 7; reasons.push(`Shared values: ${shared.join(', ')}`); }
+    else { score -= 4; reasons.push('Different values'); }
+
+    const traits = npc.personalityTraits || [];
+    if (traits.includes('Romantic')) { score += 5; reasons.push('Romantic streak'); }
+    if (traits.includes('Family-Oriented')) { score += 4; reasons.push('Family-oriented'); }
+    if (traits.includes('Career-Focused')) { score -= 3; reasons.push('Career comes first for them'); }
+    if (traits.includes('Jealous') && (player.fameXp || 0) > 2000) { score -= 7; reasons.push('Jealous of a famous partner'); }
+    if (traits.includes('Private') && (player.fans || 0) > 500000) { score -= 5; reasons.push('Private person, public life'); }
+    if ((traits.includes('Ambitious') || traits.includes('Career-Focused')) && (player.fameXp || 0) > 1000) {
+      score += 6; reasons.push('Respects your career level');
+    }
+
+    // Career overlap: industry people understand set life.
+    if (/Director|Producer|Actor|Screenwriter|Cinematographer|Casting|Agent/.test(npc.occupation)) {
+      score += 5; reasons.push(`Industry insider (${npc.occupation}) — understands filming schedules`);
+    }
+    const fameGap = Math.abs(Math.log10((player.fameXp || 0) + 10) - Math.log10((npc.fameXp || 0) + 10));
+    if (fameGap > 1.6) { score -= 9; reasons.push(`Big fame gap (${npc.fameTier} vs you)`); }
+    else if (fameGap < 0.6) { score += 4; reasons.push('Similar fame level'); }
+
+    const ageDiff = Math.abs((player.age || 26) - npc.age);
+    if (ageDiff <= 4) { score += 4; reasons.push('Close in age'); }
+    else if (ageDiff > 12) { score -= 10; reasons.push(`${ageDiff}-year age gap`); }
+    else if (ageDiff > 8) { score -= 4; reasons.push(`${ageDiff}-year age gap`); }
+
+    return { score: clamp(score, 5, 98), reasons, chemistry };
+  }
+
   public static calculateCompatibility(player: Player, npc: NpcProfile): number {
-    let score = 50;
-
-    // Fame/Reputation impact
-    const fame = player.fameXp || 0;
-    if (npc.personalityTraits?.includes('Ambitious') || npc.personalityTraits?.includes('Career-Focused')) {
-      if (fame > 1000) score += 15;
-    }
-
-    // Trait matching
-    if (npc.personalityTraits?.includes('Romantic')) score += 10;
-    if (npc.personalityTraits?.includes('Family-Oriented')) score += 5;
-    if (npc.personalityTraits?.includes('Jealous') && fame > 5000) score -= 10;
-
-    // Age difference penalty if huge
-    const playerAge = player.age || 26;
-    const ageDiff = Math.abs(playerAge - npc.age);
-    if (ageDiff > 15) score -= 15;
-
-    return Math.max(10, Math.min(100, Math.round(score)));
+    return this.compatibilityBreakdown(player, npc).score;
   }
 
   /**
-   * Handle Match request (Does NOT guarantee success)
+   * Match attempt — never guaranteed. Respects BOTH preferences, existing
+   * partner/spouse, career focus, availability and compatibility.
    */
-  public static processMatchAttempt(player: Player, npc: NpcProfile): {
-    updatedNpc: NpcProfile;
-    status: 'ACCEPTED' | 'DECLINED' | 'IGNORED' | 'BUSY' | 'ALREADY_DATING' | 'CAREER_FOCUSED' | 'NOT_INTERESTED' | 'LOW_COMPATIBILITY';
-    message: string;
-  } {
-    const preparedNpc = this.ensureNpcTraits(npc);
-    const compatibility = this.calculateCompatibility(player, preparedNpc);
+  public static processMatchAttempt(
+    player: Player, rawNpc: NpcProfile,
+    opts: { rng?: Rng; hasPartner?: boolean; hasSpouse?: boolean } = {},
+  ): { updatedNpc: NpcProfile; status: NonNullable<NpcProfile['matchStatus']>; message: string } {
+    const rng = opts.rng || Math.random;
+    const npc = this.ensureNpcTraits(rawNpc);
+    const { score, reasons, chemistry } = this.compatibilityBreakdown(player, npc);
+    let status: NonNullable<NpcProfile['matchStatus']>;
+    let message: string;
 
-    // Roll result based on compatibility & traits
-    const roll = Math.random() * 100;
-
-    let status: 'ACCEPTED' | 'DECLINED' | 'IGNORED' | 'BUSY' | 'ALREADY_DATING' | 'CAREER_FOCUSED' | 'NOT_INTERESTED' | 'LOW_COMPATIBILITY';
-    let message = '';
-
-    if (compatibility < 35) {
-      status = 'LOW_COMPATIBILITY';
-      message = `${preparedNpc.name} passed on matching. "Felt our personalities and lifestyle directions were too different."`;
-    } else if (preparedNpc.personalityTraits?.includes('Career-Focused') && roll < 30) {
-      status = 'CAREER_FOCUSED';
-      message = `${preparedNpc.name} is currently focused on directing their next project and not looking to date.`;
-    } else if (roll < 12) {
-      status = 'BUSY';
-      message = `${preparedNpc.name} is wrapped on a 16-week international film shoot in London and unavailable.`;
-    } else if (roll < 22) {
-      status = 'ALREADY_DATING';
-      message = `${preparedNpc.name} is currently in an exclusive relationship and declined.`;
-    } else if (roll < 32 && preparedNpc.personalityTraits?.includes('Private')) {
-      status = 'IGNORED';
-      message = `${preparedNpc.name} did not respond to your profile.`;
-    } else if (compatibility >= 50 && roll < 85) {
-      status = 'ACCEPTED';
-      message = `It's a Match! ${preparedNpc.name} accepted your profile request! Added to your Acquaintances.`;
+    if (opts.hasSpouse) {
+      status = 'ALREADY_DATING'; message = `You are married — ${npc.name} is not an option. Divorce first if you mean it.`;
+    } else if (!preferenceAllows(player.datingProfile?.preference, npc.gender)) {
+      status = 'NOT_INTERESTED'; message = `${npc.name} is outside your dating preference and was filtered from your pool.`;
+    } else if (!preferenceAllows(npc.orientation, player.gender)) {
+      status = 'NOT_INTERESTED'; message = `${npc.name} politely passed — you are not who they are looking for.`;
+    } else if (npc.isEx && (npc.exMemory?.hostility || 0) >= 70) {
+      status = 'NOT_INTERESTED'; message = `${npc.name} is your ex and wants nothing to do with you (${npc.exMemory?.reason}).`;
+    } else if (score < 35) {
+      status = 'LOW_COMPATIBILITY'; message = `${npc.name} passed: "${reasons.slice(0, 2).join('; ')}."`;
     } else {
-      status = 'NOT_INTERESTED';
-      message = `${preparedNpc.name} politely passed on your profile.`;
+      const roll = rng() * 100;
+      const acceptChance = clamp(18 + score * 0.75 + (chemistry - 50) * 0.2 - (opts.hasPartner ? 45 : 0), 3, 92);
+      if ((npc.personalityTraits || []).includes('Career-Focused') && roll < 26) {
+        status = 'CAREER_FOCUSED'; message = `${npc.name} is deep in a project as a ${npc.occupation.toLowerCase()} and not dating right now.`;
+      } else if (roll < 34 && roll >= 26) {
+        status = 'BUSY'; message = `${npc.name} is on location for weeks and unavailable to meet.`;
+      } else if (roll < 42 && roll >= 34) {
+        status = 'ALREADY_DATING'; message = `${npc.name} is seeing someone exclusively.`;
+      } else if (roll < acceptChance) {
+        status = 'ACCEPTED'; message = `It's a match! ${npc.name} accepted. ${reasons[0]}.`;
+      } else if ((npc.personalityTraits || []).includes('Private') && roll > 88) {
+        status = 'IGNORED'; message = `${npc.name} never replied.`;
+      } else {
+        status = 'DECLINED'; message = `${npc.name} politely passed. No spark on their side.`;
+      }
     }
 
-    const history = preparedNpc.history || [];
-    const timestamp = `Week ${player.dateWeek || 1}, Year ${player.dateYear || 1}`;
-
-    let stage = preparedNpc.stage;
-    if (status === 'ACCEPTED') {
-      stage = 'Acquaintance';
-      history.push({
-        id: `hist_${Date.now()}`,
-        type: 'MEETING',
-        title: 'Matched & Met',
-        description: `Matched on Hollywood singles network and became acquaintances.`,
-        timestamp,
-      });
-    }
-
+    const accepted = status === 'ACCEPTED';
     const updatedNpc: NpcProfile = {
-      ...preparedNpc,
+      ...npc,
       matchStatus: status,
-      stage,
-      compatibilityScore: compatibility,
-      relationshipLevel: status === 'ACCEPTED' ? 25 : preparedNpc.relationshipLevel,
-      trustLevel: status === 'ACCEPTED' ? 30 : preparedNpc.trustLevel,
-      history,
+      matchDeclineReason: accepted ? undefined : message,
+      compatibilityScore: score,
+      compatibilityReasons: reasons,
+      chemistry,
+      stage: accepted ? (npc.isEx ? 'Acquaintance' : 'Acquaintance') : npc.stage,
+      isEx: accepted ? false : npc.isEx,
+      relationshipLevel: accepted ? Math.max(25, Math.round(score * 0.4)) : npc.relationshipLevel,
+      trustLevel: accepted ? 30 : npc.trustLevel,
+      weeksInCurrentStage: accepted ? 0 : npc.weeksInCurrentStage,
+      lastInteractionAbsWeek: absWeek(player),
+      history: accepted
+        ? [...(npc.history || []), hist(player, 'MEETING', npc.exMemory ? 'Rekindled contact' : 'Matched & Met', `Matched (${score}% fit). ${reasons.join('; ')}.`)]
+        : npc.history,
     };
-
     return { updatedNpc, status, message };
   }
 
-  /**
-   * Perform Activity
-   */
+  /** Activity with diminishing repeats, schedule conflict and public exposure. */
   public static performActivity(
-    player: Player,
-    npc: NpcProfile,
-    activity: RelationshipActivityDef
-  ): { success: boolean; message: string; updatedPlayer?: Player; updatedNpc?: NpcProfile } {
-    if (player.money < activity.cost) {
-      return { success: false, message: `Insufficient cash! Need $${activity.cost.toLocaleString()}.` };
+    player: Player, rawNpc: NpcProfile, activity: RelationshipActivityDef,
+    opts: { rng?: Rng; filming?: boolean; socialFollowers?: number } = {},
+  ): { success: boolean; message: string; updatedPlayer?: Player; updatedNpc?: NpcProfile; fansDelta?: number; fameDelta?: number } {
+    const rng = opts.rng || Math.random;
+    const npc = this.ensureNpcTraits(rawNpc);
+    const energyCost = activity.energyCost + (opts.filming ? 8 : 0);
+    if (player.money < activity.cost) return { success: false, message: `Insufficient cash! Need $${activity.cost.toLocaleString()}.` };
+    if ((player.energy || 100) < energyCost) {
+      return { success: false, message: opts.filming
+        ? `Filming all week — you need ${energyCost} energy for this date (schedule conflict).`
+        : `Not enough energy! Need ${energyCost} energy.` };
     }
-    if ((player.energy || 100) < activity.energyCost) {
-      return { success: false, message: `Not enough energy! Need ${activity.energyCost} energy.` };
+    const now = absWeek(player);
+    const repeat = npc.lastActivityId === activity.id && now - (npc.lastActivityAbsWeek ?? -99) <= 1;
+    const streak = repeat ? (npc.activityStreak || 1) + 1 : 1;
+    const diminishing = repeat ? Math.max(0.25, 1 - streak * 0.25) : 1;
+    const chemFactor = 0.7 + (this.chemistry(player, npc) / 100) * 0.6;
+    const affinityGain = Math.max(1, Math.round(activity.affinityGain * diminishing * chemFactor));
+    const trustGain = Math.max(0, Math.round(activity.trustGain * diminishing));
+
+    let fansDelta = 0; let fameDelta = 0; let exposure = '';
+    const isPublicDate = activity.category === 'LUXURY' || activity.id === 'party' || activity.id === 'gala';
+    if (isPublicDate && npc.publicStatus === 'secret' && rng() < 0.45) {
+      const spotted = this.paparazziSpot(player, npc, opts.socialFollowers || 0, rng);
+      fansDelta += spotted.fansDelta; fameDelta += spotted.fameDelta;
+      exposure = ` 📸 Paparazzi spotted you — the secret is out (${spotted.fansDelta >= 0 ? '+' : ''}${spotted.fansDelta.toLocaleString()} fans).`;
+      npc.publicStatus = 'public';
+    } else if (isPublicDate && npc.publicStatus === 'public') {
+      const buzz = this.shippingBuzz(player, npc, opts.socialFollowers || 0, 0.5);
+      fansDelta += buzz.fansDelta; fameDelta += buzz.fameDelta;
+      exposure = buzz.fansDelta ? ` Fans of ${npc.shipName || 'you two'} loved the photos (+${buzz.fansDelta.toLocaleString()} fans).` : '';
     }
-
-    const preparedNpc = this.ensureNpcTraits(npc);
-    const timestamp = `Week ${player.dateWeek || 1}, Year ${player.dateYear || 1}`;
-
-    const newAffinity = Math.min(100, (preparedNpc.relationshipLevel || 0) + activity.affinityGain);
-    const newTrust = Math.min(100, (preparedNpc.trustLevel || 50) + activity.trustGain);
-
-    const newHistory: RelationshipHistoryEvent[] = [
-      ...(preparedNpc.history || []),
-      {
-        id: `act_${Date.now()}`,
-        type: 'ACTIVITY',
-        title: activity.name,
-        description: `Went on ${activity.name.toLowerCase()}. ${activity.description}`,
-        timestamp,
-        impact: `+${activity.affinityGain} Affinity, +${activity.trustGain} Trust`,
-      },
-    ];
-
-    const updatedNpc: NpcProfile = {
-      ...preparedNpc,
-      relationshipLevel: newAffinity,
-      trustLevel: newTrust,
-      history: newHistory,
-      lastInteractionWeek: player.dateWeek,
-    };
-
-    const updatedPlayer: Player = {
-      ...player,
-      money: player.money - activity.cost,
-      energy: Math.max(0, (player.energy || 100) - activity.energyCost),
-    };
-
-    return {
-      success: true,
-      message: `Completed ${activity.name} with ${npc.name}! (+${activity.affinityGain} Affinity, +${activity.trustGain} Trust)`,
-      updatedPlayer,
-      updatedNpc,
-    };
-  }
-
-  /**
-   * Process Conversation Choice
-   */
-  public static handleConversationOption(
-    player: Player,
-    npc: NpcProfile,
-    option: ConversationTopic['options'][0]
-  ): { updatedNpc: NpcProfile; message: string } {
-    const preparedNpc = this.ensureNpcTraits(npc);
-    let affinityDelta = option.affinityDelta;
-    let trustDelta = option.trustDelta;
-
-    // Trait multiplier
-    const npcTraits = preparedNpc.personalityTraits || [];
-    const matchingTraits = option.traitPreference.filter((t) => npcTraits.includes(t));
-    if (matchingTraits.length > 0) {
-      affinityDelta += matchingTraits.length * 4;
-      trustDelta += matchingTraits.length * 3;
-    }
-
-    const newAffinity = Math.max(0, Math.min(100, (preparedNpc.relationshipLevel || 0) + affinityDelta));
-    const newTrust = Math.max(0, Math.min(100, (preparedNpc.trustLevel || 50) + trustDelta));
-
-    const timestamp = `Week ${player.dateWeek || 1}, Year ${player.dateYear || 1}`;
-    const newHistory: RelationshipHistoryEvent[] = [
-      ...(preparedNpc.history || []),
-      {
-        id: `conv_${Date.now()}`,
-        type: 'DATE',
-        title: 'Deep Conversation',
-        description: `Discussed topic with ${npc.name}.`,
-        timestamp,
-        impact: `${option.npcReaction}`,
-      },
-    ];
-
-    const updatedNpc: NpcProfile = {
-      ...preparedNpc,
-      relationshipLevel: newAffinity,
-      trustLevel: newTrust,
-      history: newHistory,
-    };
-
-    return {
-      updatedNpc,
-      message: option.npcReaction,
-    };
-  }
-
-  /**
-   * Stage Progression Check & Advancement
-   */
-  public static advanceStage(
-    player: Player,
-    npc: NpcProfile
-  ): { success: boolean; message: string; updatedNpc?: NpcProfile } {
-    const prep = this.ensureNpcTraits(npc);
-    const currStage = prep.stage;
-    const level = prep.relationshipLevel || 0;
-    const trust = prep.trustLevel || 0;
-    const weeks = prep.weeksInCurrentStage || 0;
-    const comp = prep.compatibilityScore || 50;
-
-    let nextStage: RelationshipStage | null = null;
-    let reqMessage = '';
-
-    switch (currStage) {
-      case 'Stranger':
-        return { success: false, message: 'You must first swipe/match with this person.' };
-      case 'Acquaintance':
-        if (level >= 30 && trust >= 25 && weeks >= 2) {
-          nextStage = 'Friend';
-        } else {
-          reqMessage = 'Requires: 30+ Affinity, 25+ Trust, and 2+ weeks as Acquaintances.';
-        }
-        break;
-      case 'Friend':
-        if (level >= 50 && trust >= 40 && weeks >= 4) {
-          nextStage = 'Close Friend';
-        } else {
-          reqMessage = 'Requires: 50+ Affinity, 40+ Trust, and 4+ weeks as Friends.';
-        }
-        break;
-      case 'Close Friend':
-        if (level >= 65 && trust >= 55 && comp >= 45 && weeks >= 4) {
-          nextStage = 'Dating';
-        } else {
-          reqMessage = 'Requires: 65+ Affinity, 55+ Trust, 45+ Compatibility, and 4+ weeks as Close Friends.';
-        }
-        break;
-      case 'Dating':
-        if (level >= 75 && trust >= 70 && weeks >= 6) {
-          nextStage = 'Exclusive';
-        } else {
-          reqMessage = 'Requires: 75+ Affinity, 70+ Trust, and 6+ weeks of Dating.';
-        }
-        break;
-      case 'Exclusive':
-        if (level >= 85 && trust >= 80 && weeks >= 8) {
-          nextStage = 'Partner';
-        } else {
-          reqMessage = 'Requires: 85+ Affinity, 80+ Trust, and 8+ weeks as Exclusive.';
-        }
-        break;
-      case 'Partner':
-        return { success: false, message: 'To advance from Partner to Engaged, propose marriage in the Marriage tab.' };
-      case 'Engaged':
-        return { success: false, message: 'To advance from Engaged to Married, finalize your Prenup and host your wedding in the Marriage tab.' };
-      case 'Married':
-        return { success: false, message: 'Already happily married! Access Family options in the Family tab.' };
-      default:
-        // Unknown/corrupted stages must NOT free-advance — the engine's
-        // ladder is the only path (gifts no longer force stage changes).
-        return { success: false, message: `Stage "${currStage}" is not part of the progression ladder. Advance through the normal stages (Acquaintance → Friend → Close Friend → Dating → Exclusive → Partner).` };
-    }
-
-    if (!nextStage) {
-      return { success: false, message: `Cannot advance stage yet. ${reqMessage}` };
-    }
-
-    const timestamp = `Week ${player.dateWeek || 1}, Year ${player.dateYear || 1}`;
-    const newHistory: RelationshipHistoryEvent[] = [
-      ...(prep.history || []),
-      {
-        id: `stage_${Date.now()}`,
-        type: 'STAGE_CHANGE',
-        title: `Relationship Stage: ${nextStage}`,
-        description: `Advanced relationship stage from ${currStage} to ${nextStage}.`,
-        timestamp,
-      },
-    ];
-
-    const updatedNpc: NpcProfile = {
-      ...prep,
-      stage: nextStage,
-      weeksInCurrentStage: 0,
-      history: newHistory,
-    };
-
-    return {
-      success: true,
-      message: `Relationship with ${npc.name} advanced to ${nextStage}!`,
-      updatedNpc,
-    };
-  }
-
-  /**
-   * Evaluate Prenup Terms Reaction from NPC
-   */
-  public static evaluatePrenupReaction(
-    npc: NpcProfile,
-    terms: PrenupTerms
-  ): {
-    status: 'AGREED' | 'REJECTED' | 'LAWYER_REVIEW' | 'DRAFTED';
-    npcFeedback: string;
-    trustChange: number;
-    updatedTerms: PrenupTerms;
-  } {
-    const prep = this.ensureNpcTraits(npc);
-    const traits = prep.personalityTraits || [];
-
-    let countProtected = 0;
-    if (terms.protectCash) countProtected++;
-    if (terms.protectSavings) countProtected++;
-    if (terms.protectBusinesses) countProtected++;
-    if (terms.protectRealEstate) countProtected++;
-    if (terms.protectInvestments) countProtected++;
-    if (terms.protectRoyalties) countProtected++;
-    if (terms.protectLuxuryAssets) countProtected++;
-    if (terms.protectFutureEarnings) countProtected++;
-    if (terms.protectInheritance) countProtected++;
-    if (terms.protectDebtResponsibility) countProtected++;
-
-    let status: 'AGREED' | 'REJECTED' | 'LAWYER_REVIEW' | 'DRAFTED' = 'AGREED';
-    let npcFeedback = '';
-    let trustChange = 0;
-
-    if (traits.includes('Ambitious') || traits.includes('Independent') || traits.includes('Serious')) {
-      status = 'AGREED';
-      npcFeedback = '"This is a professional and wise agreement. Protecting both our financial futures makes complete sense."';
-      trustChange = 5;
-    } else if (traits.includes('Romantic') || traits.includes('Kind')) {
-      if (countProtected > 7 && !terms.lawyerReviewed) {
-        status = 'LAWYER_REVIEW';
-        npcFeedback = '"This seems very restrictive. I want my family lawyer to review these clauses before I sign."';
-        trustChange = -5;
-      } else {
-        status = 'AGREED';
-        npcFeedback = '"I understand you want security for your estate. As long as we love each other, I am happy to sign."';
-        trustChange = 0;
-      }
-    } else if (traits.includes('Jealous') || traits.includes('Private')) {
-      if (!terms.lawyerReviewed) {
-        status = 'LAWYER_REVIEW';
-        npcFeedback = '"My legal team needs to examine every single clause in detail."';
-        trustChange = -2;
-      } else {
-        status = 'AGREED';
-        npcFeedback = '"My lawyer reviewed the terms and confirmed it is balanced. I will sign."';
-        trustChange = 2;
-      }
-    } else {
-      status = 'AGREED';
-      npcFeedback = '"Agreement looks reasonable. I sign willingly."';
-      trustChange = 2;
-    }
-
-    const updatedTerms: PrenupTerms = {
-      ...terms,
-      status,
-      npcNotes: npcFeedback,
-      lawyerReviewed: terms.lawyerReviewed || status === 'LAWYER_REVIEW',
-    };
-
-    return {
-      status,
-      npcFeedback,
-      trustChange,
-      updatedTerms,
-    };
-  }
-
-  /**
-   * Evaluate Proposal — now with a HARD WEEKS GATE: 8+ weeks as Partner
-   * (or 12+ as Exclusive) before the question can even be asked.
-   */
-  public static evaluateProposal(
-    player: Player,
-    npc: NpcProfile,
-    ringCost: number
-  ): {
-    accepted: boolean;
-    status: 'ACCEPTED' | 'DELAYED' | 'REJECTED';
-    message: string;
-  } {
-    const prep = this.ensureNpcTraits(npc);
-    const level = prep.relationshipLevel || 0;
-    const trust = prep.trustLevel || 0;
-    const weeks = prep.weeksInCurrentStage || 0;
-
-    if (prep.stage !== 'Partner' && prep.stage !== 'Exclusive') {
-      return {
-        accepted: false,
-        status: 'REJECTED',
-        message: `${prep.name} rejected the proposal: "We need to be long-term partners before considering marriage!"`,
-      };
-    }
-
-    // WEEKS GATE — time together is non-negotiable
-    const weeksNeeded = prep.stage === 'Partner' ? 8 : 12;
-    if (weeks < weeksNeeded) {
-      return {
-        accepted: false,
-        status: 'DELAYED',
-        message: `${prep.name} asked to wait: "We've been ${prep.stage.toLowerCase()} for ${weeks} week${weeks === 1 ? '' : 's'} — I need at least ${weeksNeeded} before forever."`,
-      };
-    }
-
-    if (level < 80 || trust < 75) {
-      return {
-        accepted: false,
-        status: 'DELAYED',
-        message: `${prep.name} asked to wait: "I love you, but we need deeper trust and time together first."`,
-      };
-    }
-
-    if (ringCost < 25000 && prep.personalityTraits?.includes('Ambitious')) {
-      return {
-        accepted: false,
-        status: 'DELAYED',
-        message: `${prep.name} hesitated: "An A-list engagement deserves a more significant commitment symbol."`,
-      };
-    }
-
-    return {
-      accepted: true,
-      status: 'ACCEPTED',
-      message: `${prep.name} said YES! "I can't wait to spend the rest of my life with you!"`,
-    };
-  }
-
-  // ============================================================
-  // PREGNANCY & BIRTH — real conception roll, weekly countdown,
-  // birth event creates a named ChildRecord + inbox notice.
-  // ============================================================
-
-  /** Try to conceive — married couples only, 55% success roll */
-  public static tryConceive(
-    player: Player,
-    npc: NpcProfile,
-    childName: string,
-    childGender: 'Male' | 'Female' | 'Non-Binary'
-  ): { success: boolean; message: string; updatedNpc?: NpcProfile } {
-    const prep = this.ensureNpcTraits(npc);
-    if (prep.stage !== 'Married') {
-      return { success: false, message: 'Children are a marriage blessing — tie the knot first.' };
-    }
-    if (prep.pregnancy) {
-      return { success: false, message: `${prep.name} is already expecting — ${prep.pregnancy.weeksUntilBirth} week${prep.pregnancy.weeksUntilBirth === 1 ? '' : 's'} to go.` };
-    }
-    // Fertility window: very high affinity couples conceive easier
-    const chance = 0.35 + Math.min(0.35, (prep.relationshipLevel || 0) / 200);
-    if (Math.random() > chance) {
-      return { success: false, message: `Not this time — ${prep.name} suggests trying again next week. (Fertility roll failed — high affinity improves odds.)` };
-    }
-    const totalWeeks = 36 + Math.floor(Math.random() * 5); // 36-40 weeks
-    const updatedNpc: NpcProfile = {
-      ...prep,
-      pregnancy: {
-        weeksUntilBirth: totalWeeks,
-        totalWeeks,
-        childName: childName.trim() || (childGender === 'Male' ? 'Leo' : childGender === 'Female' ? 'Aria' : 'Taylor'),
-        childGender,
-        conceivedWeek: player.dateWeek || 1,
-        conceivedYear: player.dateYear || 2026,
-      },
-    };
-    return {
-      success: true,
-      message: `🎉 ${prep.name} is pregnant! The baby is due in ${totalWeeks} weeks — the countdown has started.`,
-      updatedNpc,
-    };
-  }
-
-  /** Weekly pregnancy tick — returns a ChildRecord on birth, else null */
-  public static advancePregnancy(
-    player: Player,
-    npc: NpcProfile
-  ): { updatedNpc: NpcProfile; bornChild: ChildRecord | null } {
-    if (!npc.pregnancy) return { updatedNpc: npc, bornChild: null };
-    const preg = npc.pregnancy;
-    const weeksLeft = preg.weeksUntilBirth - 1;
-
-    if (weeksLeft > 0) {
-      return {
-        updatedNpc: { ...npc, pregnancy: { ...preg, weeksUntilBirth: weeksLeft } },
-        bornChild: null,
-      };
-    }
-
-    // BIRTH — create the named child, clear pregnancy, log history
-    const child: ChildRecord = {
-      id: `child_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      name: preg.childName,
-      gender: preg.childGender,
-      age: 0,
-      schoolType: 'Public School',
-      personality: 'Creative & Energetic',
-      birthYear: player.dateYear || 2026,
-      birthWeek: player.dateWeek || 1,
-    };
-    const history = [...(npc.history || [])];
-    history.push({
-      id: `birth_${Date.now()}`,
-      type: 'CHILD' as any,
-      title: `Welcome Baby ${child.name}!`,
-      description: `${npc.name} gave birth to ${child.name} (${child.gender}). Conceived WK ${preg.conceivedWeek}, ${preg.conceivedYear} — carried ${preg.totalWeeks} weeks.`,
-      timestamp: `Week ${player.dateWeek || 1}, Year ${player.dateYear || 2026}`,
-    });
-
-    return {
-      updatedNpc: {
-        ...npc,
-        pregnancy: undefined,
-        children: [...(npc.children || []), child],
-        history,
-        relationshipLevel: Math.min(100, (npc.relationshipLevel || 0) + 5),
-      },
-      bornChild: child,
-    };
-  }
-
-  /**
-   * Trigger Breakup / Arguments
-   */
-  public static processBreakup(
-    player: Player,
-    npc: NpcProfile,
-    reason: string
-  ): { updatedNpc: NpcProfile; message: string } {
-    const timestamp = `Week ${player.dateWeek || 1}, Year ${player.dateYear || 1}`;
-    const history = prepHistory(npc.history);
-
-    history.push({
-      id: `breakup_${Date.now()}`,
-      type: 'BREAKUP',
-      title: 'Relationship Ended',
-      description: `Broke up due to: ${reason}`,
-      timestamp,
-    });
 
     const updatedNpc: NpcProfile = {
       ...npc,
-      stage: 'Stranger',
-      relationshipLevel: 10,
-      trustLevel: 10,
-      weeksInCurrentStage: 0,
-      history,
+      relationshipLevel: clamp((npc.relationshipLevel || 0) + affinityGain),
+      trustLevel: clamp((npc.trustLevel || 50) + trustGain),
+      lastInteractionWeek: player.dateWeek, lastInteractionAbsWeek: now,
+      lastActivityId: activity.id, lastActivityAbsWeek: now, activityStreak: streak,
+      history: [...(npc.history || []), hist(player, 'ACTIVITY', activity.name,
+        `${activity.description}${repeat ? ' (same date again — novelty fading)' : ''}${opts.filming ? ' Squeezed in around filming.' : ''}`,
+        `+${affinityGain} Affinity, +${trustGain} Trust`)],
     };
-
     return {
-      updatedNpc,
-      message: `You and ${npc.name} have officially broken up. Reason: ${reason}`,
+      success: true,
+      message: `${activity.name} with ${npc.name} (+${affinityGain} affinity, +${trustGain} trust${repeat ? ', repeat date — diminishing' : ''}).${exposure}`,
+      updatedPlayer: { ...player, money: player.money - activity.cost, energy: Math.max(0, (player.energy || 100) - energyCost), fans: Math.max(0, (player.fans || 0) + fansDelta), fameXp: Math.max(0, (player.fameXp || 0) + fameDelta) },
+      updatedNpc, fansDelta, fameDelta,
     };
   }
-}
 
-function prepHistory(hist?: RelationshipHistoryEvent[]): RelationshipHistoryEvent[] {
-  return hist ? [...hist] : [];
+  public static handleConversationOption(
+    player: Player, rawNpc: NpcProfile, option: ConversationTopic['options'][0] & { topicId?: string },
+  ): { updatedNpc: NpcProfile; message: string } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    const matching = option.traitPreference.filter((t) => (npc.personalityTraits || []).includes(t));
+    const repeat = !!option.topicId && npc.lastTopicId === option.topicId;
+    const factor = repeat ? 0.4 : 1;
+    const affinityDelta = Math.round((option.affinityDelta + matching.length * 4) * factor);
+    const trustDelta = Math.round((option.trustDelta + matching.length * 3) * factor);
+    return {
+      updatedNpc: {
+        ...npc,
+        relationshipLevel: clamp((npc.relationshipLevel || 0) + affinityDelta),
+        trustLevel: clamp((npc.trustLevel || 50) + trustDelta),
+        lastInteractionAbsWeek: absWeek(player), lastTopicId: option.topicId || npc.lastTopicId,
+        history: [...(npc.history || []), hist(player, 'DATE', 'Conversation', option.text, option.npcReaction)],
+      },
+      message: repeat ? `${option.npcReaction} (You have had this exact talk before — it lands flatter.)` : option.npcReaction,
+    };
+  }
+
+  public static advanceStage(player: Player, rawNpc: NpcProfile): { success: boolean; message: string; updatedNpc?: NpcProfile } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    const level = npc.relationshipLevel || 0; const trust = npc.trustLevel || 0;
+    const weeks = npc.weeksInCurrentStage || 0;
+    const comp = npc.compatibilityScore ?? this.calculateCompatibility(player, npc);
+    const gates: Partial<Record<RelationshipStage, { next: RelationshipStage; aff: number; tru: number; wks: number; comp?: number }>> = {
+      Acquaintance: { next: 'Friend', aff: 30, tru: 25, wks: 2 },
+      Friend: { next: 'Close Friend', aff: 50, tru: 40, wks: 4 },
+      'Close Friend': { next: 'Dating', aff: 65, tru: 55, wks: 4, comp: 45 },
+      Dating: { next: 'Exclusive', aff: 75, tru: 70, wks: 6 },
+      Exclusive: { next: 'Partner', aff: 85, tru: 80, wks: 8 },
+    };
+    if (npc.stage === 'Stranger') return { success: false, message: 'You must first match with this person.' };
+    if (npc.stage === 'Partner') return { success: false, message: 'Propose in the Marriage tab (prenup decision + weeks gate).' };
+    if (npc.stage === 'Engaged') return { success: false, message: 'Host the wedding in the Marriage tab (4+ weeks engaged).' };
+    if (npc.stage === 'Married' || npc.stage === 'Family') return { success: false, message: 'Already married — family options are open.' };
+    const gate = gates[npc.stage];
+    if (!gate) return { success: false, message: `Stage "${npc.stage}" is not on the ladder.` };
+    const missing: string[] = [];
+    if (level < gate.aff) missing.push(`affinity ${level}/${gate.aff}`);
+    if (trust < gate.tru) missing.push(`trust ${trust}/${gate.tru}`);
+    if (weeks < gate.wks) missing.push(`weeks ${weeks}/${gate.wks}`);
+    if (gate.comp && comp < gate.comp) missing.push(`compatibility ${comp}/${gate.comp}`);
+    if (missing.length) return { success: false, message: `Cannot advance yet — needs ${missing.join(', ')}.` };
+    return {
+      success: true,
+      message: `Relationship with ${npc.name} advanced to ${gate.next}!${gate.next === 'Exclusive' ? ' Decide together: go public or keep it secret.' : ''}`,
+      updatedNpc: {
+        ...npc, stage: gate.next, weeksInCurrentStage: 0,
+        publicStatus: gate.next === 'Exclusive' && npc.publicStatus === 'private' ? 'secret' : npc.publicStatus,
+        history: [...(npc.history || []), hist(player, 'STAGE_CHANGE', `Stage: ${gate.next}`, `Advanced from ${npc.stage} to ${gate.next} after ${weeks} weeks.`)],
+      },
+    };
+  }
+
+  public static shipNameFor(player: Player, npc: NpcProfile): string {
+    const a = (player.firstName || 'You').slice(0, Math.ceil((player.firstName || 'You').length / 2));
+    const b = npc.name.split(' ')[0].slice(Math.floor(npc.name.split(' ')[0].length / 2));
+    return `${a}${b}`.replace(/^./, (c) => c.toUpperCase());
+  }
+
+  /** Fan shipping buzz, honestly scaled to real followers/fans. */
+  public static shippingBuzz(player: Player, npc: NpcProfile, socialFollowers: number, intensity = 1): { fansDelta: number; fameDelta: number; shipName: string } {
+    const audience = Math.max(player.fans || 0, socialFollowers || 0);
+    const shipName = npc.shipName || this.shipNameFor(player, npc);
+    if (audience < 1000 || npc.publicStatus !== 'public') return { fansDelta: 0, fameDelta: 0, shipName };
+    const fansDelta = Math.round(audience * 0.004 * intensity * ((npc.relationshipLevel || 50) / 100));
+    return { fansDelta, fameDelta: Math.round(fansDelta / 4000), shipName };
+  }
+
+  public static paparazziSpot(player: Player, npc: NpcProfile, socialFollowers: number, rng: Rng = Math.random): { fansDelta: number; fameDelta: number; scandal: boolean } {
+    const audience = Math.max(player.fans || 0, socialFollowers || 0);
+    const scandal = (npc.jealousy || 0) > 60 || rng() < 0.35;
+    const base = Math.round(audience * 0.01);
+    return scandal
+      ? { fansDelta: -Math.round(base * 0.6), fameDelta: Math.round(base / 3000), scandal: true }
+      : { fansDelta: base, fameDelta: Math.round(base / 2500), scandal: false };
+  }
+
+  /** Announce (public) or keep secret. Public = shipping buzz; secret = paparazzi risk. */
+  public static setPublicStatus(
+    player: Player, rawNpc: NpcProfile, status: 'secret' | 'public', socialFollowers = 0,
+  ): { success: boolean; message: string; updatedNpc?: NpcProfile; fansDelta: number; fameDelta: number } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (!['Exclusive', 'Partner', 'Engaged', 'Married', 'Dating'].includes(npc.stage)) {
+      return { success: false, message: 'Public/secret applies once you are dating exclusively.', fansDelta: 0, fameDelta: 0 };
+    }
+    if (status === 'public') {
+      const withShip = { ...npc, publicStatus: 'public' as const, shipName: npc.shipName || this.shipNameFor(player, npc) };
+      const buzz = this.shippingBuzz(player, withShip, socialFollowers, 2.5);
+      return {
+        success: true, fansDelta: buzz.fansDelta, fameDelta: buzz.fameDelta,
+        message: `📣 Official! Fans christened you "${buzz.shipName}"${buzz.fansDelta ? ` (+${buzz.fansDelta.toLocaleString()} fans from the announcement)` : ' (small audience — little buzz yet)'}.`,
+        updatedNpc: { ...withShip, history: [...(npc.history || []), hist(player, 'PUBLIC', 'Went public', `Announced the relationship. Ship name: ${buzz.shipName}.`, `+${buzz.fansDelta} fans`)] },
+      };
+    }
+    return {
+      success: true, fansDelta: 0, fameDelta: 0,
+      message: `🤫 Keeping it secret with ${npc.name}. Paparazzi may still spot you on public dates.`,
+      updatedNpc: { ...npc, publicStatus: 'secret', history: [...(npc.history || []), hist(player, 'PUBLIC', 'Kept secret', 'Chose privacy over publicity.')] },
+    };
+  }
+
+  public static evaluatePrenupReaction(npcRaw: NpcProfile, terms: PrenupTerms): {
+    status: 'AGREED' | 'REJECTED' | 'LAWYER_REVIEW' | 'DRAFTED'; npcFeedback: string; trustChange: number; updatedTerms: PrenupTerms;
+  } {
+    const npc = this.ensureNpcTraits(npcRaw);
+    const traits = npc.personalityTraits || [];
+    const protectedCount = [terms.protectCash, terms.protectSavings, terms.protectBusinesses, terms.protectRealEstate,
+      terms.protectInvestments, terms.protectRoyalties, terms.protectLuxuryAssets, terms.protectFutureEarnings,
+      terms.protectInheritance, terms.protectDebtResponsibility].filter(Boolean).length;
+    let status: 'AGREED' | 'LAWYER_REVIEW' = 'AGREED'; let npcFeedback: string; let trustChange = 0;
+    if (traits.includes('Ambitious') || traits.includes('Independent') || traits.includes('Serious')) {
+      npcFeedback = '"Professional and wise. Protecting both futures makes sense."'; trustChange = 5;
+    } else if ((traits.includes('Romantic') || traits.includes('Kind')) && protectedCount > 7 && !terms.lawyerReviewed) {
+      status = 'LAWYER_REVIEW'; npcFeedback = '"This is very restrictive — my lawyer reviews it first."'; trustChange = -5;
+    } else if ((traits.includes('Jealous') || traits.includes('Private')) && !terms.lawyerReviewed) {
+      status = 'LAWYER_REVIEW'; npcFeedback = '"My legal team examines every clause."'; trustChange = -2;
+    } else {
+      npcFeedback = '"Reasonable. I will sign."'; trustChange = 2;
+    }
+    return { status, npcFeedback, trustChange, updatedTerms: { ...terms, status, npcNotes: npcFeedback, lawyerReviewed: terms.lawyerReviewed || status === 'LAWYER_REVIEW' } };
+  }
+
+  public static evaluateProposal(player: Player, rawNpc: NpcProfile, ringCost: number, opts: { hasSpouse?: boolean } = {}): {
+    accepted: boolean; status: 'ACCEPTED' | 'DELAYED' | 'REJECTED'; message: string;
+  } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (opts.hasSpouse) return { accepted: false, status: 'REJECTED', message: 'You already have a spouse. One marriage at a time.' };
+    if (npc.stage !== 'Partner' && npc.stage !== 'Exclusive') {
+      return { accepted: false, status: 'REJECTED', message: `${npc.name}: "We need to be long-term partners first."` };
+    }
+    const prenupStatus = npc.prenupTerms?.status || 'NOT_STARTED';
+    if (prenupStatus !== 'AGREED' && prenupStatus !== 'SKIPPED') {
+      return { accepted: false, status: 'DELAYED', message: 'Decide the prenup first — agree terms or explicitly skip (skipping risks half your assets in a divorce).' };
+    }
+    const weeksNeeded = npc.stage === 'Partner' ? 8 : 12;
+    if ((npc.weeksInCurrentStage || 0) < weeksNeeded) {
+      return { accepted: false, status: 'DELAYED', message: `${npc.name}: "Only ${npc.weeksInCurrentStage || 0} weeks as ${npc.stage.toLowerCase()} — I need ${weeksNeeded}+ before forever."` };
+    }
+    if ((npc.relationshipLevel || 0) < 80 || (npc.trustLevel || 0) < 75) {
+      return { accepted: false, status: 'DELAYED', message: `${npc.name}: "I need deeper trust and time first."` };
+    }
+    if (ringCost < 25000 && (npc.personalityTraits || []).includes('Ambitious')) {
+      return { accepted: false, status: 'DELAYED', message: `${npc.name} hesitated at the ring — an ambitious partner expects a serious symbol.` };
+    }
+    return { accepted: true, status: 'ACCEPTED', message: `${npc.name} said YES!` };
+  }
+
+  /** Wedding: engaged 4+ weeks, venue costs real money, one spouse, public buzz. */
+  public static hostWedding(player: Player, rawNpc: NpcProfile, venue: WeddingVenue, opts: { hasSpouse?: boolean; socialFollowers?: number } = {}): {
+    success: boolean; message: string; updatedPlayer?: Player; updatedNpc?: NpcProfile; fansDelta: number;
+  } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (opts.hasSpouse) return { success: false, message: 'You already have a spouse.', fansDelta: 0 };
+    if (npc.stage !== 'Engaged') return { success: false, message: 'Propose first — wedding follows engagement.', fansDelta: 0 };
+    if ((npc.weeksInCurrentStage || 0) < 4) return { success: false, message: `Weddings need planning — ${4 - (npc.weeksInCurrentStage || 0)} more week(s) engaged.`, fansDelta: 0 };
+    const { cost, buzz } = WEDDING_VENUES[venue];
+    if (player.money < cost) return { success: false, message: `${venue} wedding costs $${cost.toLocaleString()}.`, fansDelta: 0 };
+    const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
+    const fansDelta = npc.publicStatus === 'secret' ? 0 : Math.round(audience * 0.008 * buzz);
+    const updatedNpc: NpcProfile = {
+      ...npc, stage: 'Married', weeksInCurrentStage: 0, relationshipLevel: clamp((npc.relationshipLevel || 0) + 5),
+      publicStatus: npc.publicStatus === 'secret' ? 'secret' : 'public',
+      shipName: npc.shipName || this.shipNameFor(player, npc),
+      history: [...(npc.history || []), hist(player, 'WEDDING', 'Wedding', `Married at ${venue} ($${cost.toLocaleString()}).`, fansDelta ? `+${fansDelta} fans` : undefined)],
+    };
+    return {
+      success: true, fansDelta,
+      message: `💒 Married to ${npc.name} at ${venue} (-$${cost.toLocaleString()}${fansDelta ? `, +${fansDelta.toLocaleString()} fans` : ''}).`,
+      updatedPlayer: { ...player, money: player.money - cost, fans: (player.fans || 0) + fansDelta, activeRelationshipId: npc.id, weddingVenue: venue, hasPrenup: npc.prenupTerms?.status === 'AGREED' },
+      updatedNpc,
+    };
+  }
+
+  public static tryConceive(player: Player, rawNpc: NpcProfile, childName: string, childGender: ChildRecord['gender'], opts: { rng?: Rng } = {}): {
+    success: boolean; message: string; updatedNpc?: NpcProfile;
+  } {
+    const rng = opts.rng || Math.random;
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (npc.stage !== 'Married' && npc.stage !== 'Family') return { success: false, message: 'Children follow marriage in this story — tie the knot first.' };
+    if (npc.pregnancy) return { success: false, message: `${npc.name} is already expecting (${npc.pregnancy.weeksUntilBirth} weeks to go).` };
+    const chance = 0.3 + Math.min(0.35, (npc.relationshipLevel || 0) / 220);
+    if (rng() > chance) return { success: false, message: `Not this time — try again next week. (Higher affinity improves odds.)` };
+    const totalWeeks = 36 + Math.floor(rng() * 5);
+    return {
+      success: true,
+      message: `🎉 ${npc.name} is pregnant! Due in ${totalWeeks} weeks.`,
+      updatedNpc: { ...npc, pregnancy: { weeksUntilBirth: totalWeeks, totalWeeks, childName: childName.trim() || (childGender === 'Male' ? 'Leo' : childGender === 'Female' ? 'Aria' : 'Taylor'), childGender, conceivedWeek: player.dateWeek || 1, conceivedYear: player.dateYear || 2026 } },
+    };
+  }
+
+  public static advancePregnancy(player: Player, npc: NpcProfile): { updatedNpc: NpcProfile; bornChild: ChildRecord | null } {
+    if (!npc.pregnancy) return { updatedNpc: npc, bornChild: null };
+    const weeksLeft = npc.pregnancy.weeksUntilBirth - 1;
+    if (weeksLeft > 0) return { updatedNpc: { ...npc, pregnancy: { ...npc.pregnancy, weeksUntilBirth: weeksLeft } }, bornChild: null };
+    const child: ChildRecord = {
+      id: `child_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: npc.pregnancy.childName, gender: npc.pregnancy.childGender, age: 0,
+      schoolType: 'Public School', personality: 'Creative & Energetic',
+      birthYear: player.dateYear || 2026, birthWeek: player.dateWeek || 1,
+      actingInterest: 10, nepoAdvantage: Math.min(30, Math.round((player.fameXp || 0) / 200)), custody: 'shared',
+    };
+    return {
+      bornChild: child,
+      updatedNpc: {
+        ...npc, pregnancy: undefined, children: [...(npc.children || []), child],
+        relationshipLevel: clamp((npc.relationshipLevel || 0) + 5),
+        history: [...(npc.history || []), hist(player, 'CHILD', `Welcome baby ${child.name}!`, `${npc.name} gave birth to ${child.name} after ${npc.pregnancy.totalWeeks} weeks.`)],
+      },
+    };
+  }
+
+  /** Child age from birth date — never stale. */
+  public static childAge(child: ChildRecord, player: Player): number {
+    const years = (player.dateYear || 2026) - child.birthYear;
+    return Math.max(0, years - ((player.dateWeek || 1) < child.birthWeek ? 1 : 0));
+  }
+
+  public static setChildSchool(child: ChildRecord, schoolType: ChildRecord['schoolType']): { success: boolean; message: string; child?: ChildRecord } {
+    const age = child.age;
+    if (schoolType === 'University' && age < 18) return { success: false, message: `${child.name} is ${age} — university starts at 18.` };
+    if (schoolType === 'Boarding School' && age < 6) return { success: false, message: `${child.name} is ${age} — boarding school starts at 6.` };
+    return { success: true, message: `${child.name} enrolled in ${schoolType} ($${SCHOOL_WEEKLY_COST[schoolType].toLocaleString()}/week). ${SCHOOL_EFFECT[schoolType].label}.`, child: { ...child, schoolType } };
+  }
+
+  /** Weekly family economics: school + living costs, spouse career income, child support. */
+  public static familyWeeklyEconomics(npc: NpcProfile): { moneyDelta: number; breakdown: string[] } {
+    const breakdown: string[] = [];
+    let delta = 0;
+    if (npc.stage === 'Married' || npc.stage === 'Family') {
+      const spouseIncome = Math.round((npc.weeklyIncome || 0) * 0.5); // shared household contribution
+      if (spouseIncome) { delta += spouseIncome; breakdown.push(`${npc.name}'s ${npc.occupation} income +$${spouseIncome.toLocaleString()}`); }
+      const household = 350;
+      delta -= household; breakdown.push(`Household -$${household}`);
+    }
+    for (const child of npc.children || []) {
+      if (child.age < 5) { delta -= 220; breakdown.push(`${child.name} childcare -$220`); }
+      else if (child.age <= 22) {
+        const cost = SCHOOL_WEEKLY_COST[child.schoolType];
+        delta -= cost; breakdown.push(`${child.name} ${child.schoolType} -$${cost.toLocaleString()}`);
+      }
+    }
+    if (npc.isEx && npc.childSupportWeekly) {
+      delta -= npc.childSupportWeekly;
+      breakdown.push(`Child support to ${npc.name} -$${npc.childSupportWeekly.toLocaleString()}`);
+    }
+    return { moneyDelta: delta, breakdown };
+  }
+
+  /**
+   * Divorce with settlement honouring the prenup. No prenup ≈ half of
+   * marital assets; agreed prenup protects clauses (each protected clause
+   * shields a share). Custody + weekly child support when kids exist.
+   */
+  public static processDivorce(player: Player, rawNpc: NpcProfile, opts: { assets?: number; socialFollowers?: number } = {}): {
+    success: boolean; message: string; updatedPlayer?: Player; updatedNpc?: NpcProfile;
+    settlement: number; childSupportWeekly: number; fansDelta: number; fameDelta: number;
+  } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (npc.stage !== 'Married' && npc.stage !== 'Family') {
+      return { success: false, message: 'You are not married to this person.', settlement: 0, childSupportWeekly: 0, fansDelta: 0, fameDelta: 0 };
+    }
+    const assets = Math.max(0, opts.assets ?? player.money);
+    const terms = npc.prenupTerms;
+    let share = 0.5;
+    if (terms?.status === 'AGREED') {
+      const protectedCount = [terms.protectCash, terms.protectSavings, terms.protectBusinesses, terms.protectRealEstate,
+        terms.protectInvestments, terms.protectRoyalties, terms.protectLuxuryAssets, terms.protectFutureEarnings,
+        terms.protectInheritance, terms.protectDebtResponsibility].filter(Boolean).length;
+      share = Math.max(0.05, 0.5 - protectedCount * 0.045);
+    }
+    const settlement = Math.min(player.money, Math.round(assets * share));
+    const kids = (npc.children || []).filter((c) => c.age < 18);
+    const childSupportWeekly = kids.length ? Math.round(250 + kids.length * 180 + Math.min(1200, player.money * 0.001)) : 0;
+    const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
+    const fansDelta = npc.publicStatus === 'public' ? -Math.round(audience * 0.006) : 0;
+    const fameDelta = npc.publicStatus === 'public' ? Math.round(audience / 20000) : 0;
+    const children = (npc.children || []).map((c) => ({ ...c, custody: 'shared' as const }));
+    const updatedNpc: NpcProfile = {
+      ...npc, stage: 'Stranger', isEx: true, publicStatus: 'private', pregnancy: undefined,
+      relationshipLevel: 8, trustLevel: 8, weeksInCurrentStage: 0, children,
+      childSupportWeekly, divorceSettlementPaid: settlement,
+      exMemory: { hostility: clamp(45 + (terms?.status === 'AGREED' ? 10 : 0) + kids.length * 5), canRekindle: false, reason: 'Divorce', breakupWeek: player.dateWeek || 1, breakupYear: player.dateYear || 2026, wasMarried: true },
+      history: [...(npc.history || []), hist(player, 'DIVORCE', 'Divorce finalized',
+        `Settlement $${settlement.toLocaleString()} (${terms?.status === 'AGREED' ? 'prenup honoured' : 'no prenup — half the marital assets'}).${kids.length ? ` Shared custody of ${kids.length} child(ren); support $${childSupportWeekly.toLocaleString()}/week.` : ''}`,
+        `-$${settlement.toLocaleString()}`)],
+    };
+    return {
+      success: true, settlement, childSupportWeekly, fansDelta, fameDelta,
+      message: `Divorce from ${npc.name} finalized. Settlement $${settlement.toLocaleString()}${terms?.status === 'AGREED' ? ' (prenup protected you)' : ' (no prenup — half)'}${kids.length ? `, child support $${childSupportWeekly.toLocaleString()}/week, shared custody` : ''}.`,
+      updatedPlayer: { ...player, money: player.money - settlement, fans: Math.max(0, (player.fans || 0) + fansDelta), fameXp: (player.fameXp || 0) + fameDelta, activeRelationshipId: undefined, hasPrenup: false },
+      updatedNpc,
+    };
+  }
+
+  /** Breakup → ex with memory. Married partners must divorce instead. */
+  public static processBreakup(player: Player, rawNpc: NpcProfile, reason: string): { updatedNpc: NpcProfile; message: string } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (npc.stage === 'Married' || npc.stage === 'Family') {
+      return { updatedNpc: npc, message: 'You are married — ending this means divorce (settlement, custody). Use Divorce.' };
+    }
+    const hostile = /cheat|betray|lie/i.test(reason);
+    return {
+      message: `You and ${npc.name} broke up (${reason}). They remember this.`,
+      updatedNpc: {
+        ...npc, stage: 'Stranger', isEx: true, publicStatus: 'private',
+        relationshipLevel: hostile ? 0 : 12, trustLevel: hostile ? 0 : 15, weeksInCurrentStage: 0,
+        exMemory: { hostility: hostile ? 90 : 40, canRekindle: !hostile, reason, breakupWeek: player.dateWeek || 1, breakupYear: player.dateYear || 2026 },
+        history: [...(npc.history || []), hist(player, 'BREAKUP', 'Relationship Ended', `Broke up: ${reason}.`)],
+      },
+    };
+  }
+
+  public static rekindle(player: Player, rawNpc: NpcProfile, opts: { rng?: Rng } = {}): { success: boolean; message: string; updatedNpc?: NpcProfile } {
+    const rng = opts.rng || Math.random;
+    const npc = this.ensureNpcTraits(rawNpc);
+    if (!npc.isEx || !npc.exMemory) return { success: false, message: `${npc.name} is not an ex.` };
+    if (!npc.exMemory.canRekindle || npc.exMemory.hostility >= 70) {
+      return { success: false, message: `${npc.name} refuses — "${npc.exMemory.reason}" still stings.` };
+    }
+    if (rng() > 0.55) return { success: false, message: `${npc.name} is not ready to try again.` };
+    return {
+      success: true, message: `You and ${npc.name} are talking again — slowly.`,
+      updatedNpc: { ...npc, isEx: false, stage: 'Acquaintance', relationshipLevel: 30, trustLevel: 25, weeksInCurrentStage: 0, lastInteractionAbsWeek: absWeek(player),
+        history: [...(npc.history || []), hist(player, 'MEETING', 'Rekindled', 'Exes trying again, with history.')] },
+    };
+  }
+
+  /**
+   * Co-star romance on set: chemistry builds during filming, buzz helps the
+   * movie a little, drama risk if you already have a partner.
+   */
+  public static coStarTick(
+    player: Player, rawNpc: NpcProfile, projectTitle: string,
+    opts: { rng?: Rng; hasPartner?: boolean; socialFollowers?: number } = {},
+  ): { npc: NpcProfile; buzzDelta: number; event?: RelationshipEvent } {
+    const rng = opts.rng || Math.random;
+    const npc = this.ensureNpcTraits(rawNpc);
+    const chem = this.chemistry(player, npc);
+    const gain = chem >= 65 ? 4 : chem >= 45 ? 2 : 0;
+    let next: NpcProfile = {
+      ...npc, coStarProjectTitle: projectTitle,
+      stage: npc.stage === 'Stranger' ? 'Acquaintance' : npc.stage,
+      relationshipLevel: clamp((npc.relationshipLevel || 0) + gain),
+      trustLevel: clamp((npc.trustLevel || 30) + (gain ? 2 : 0)),
+      lastInteractionAbsWeek: absWeek(player),
+    };
+    let buzzDelta = gain ? Math.round(gain * 0.8) : 0; // hype points, small + honest
+    let event: RelationshipEvent | undefined;
+    if (gain && opts.hasPartner && rng() < 0.3) {
+      buzzDelta = -2;
+      event = { kind: 'COSTAR_DRAMA', title: 'On-set drama', description: `Whispers about you and co-star ${npc.name} on "${projectTitle}" reached your partner. Jealousy is brewing.`, moneyDelta: 0, fansDelta: 0, fameDelta: 1 };
+      next = { ...next, jealousy: clamp((next.jealousy || 0) + 15),
+        history: [...(next.history || []), hist(player, 'COSTAR', 'On-set whispers', event.description)] };
+    } else if (gain >= 4 && rng() < 0.35) {
+      const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
+      const fansDelta = Math.round(audience * 0.003);
+      event = { kind: 'COSTAR_CHEMISTRY', title: 'Co-star chemistry', description: `Your chemistry with ${npc.name} on "${projectTitle}" is electric — set photos are buzzing (+${fansDelta.toLocaleString()} fans, movie hype up).`, moneyDelta: 0, fansDelta, fameDelta: Math.round(fansDelta / 4000) };
+      next = { ...next, history: [...(next.history || []), hist(player, 'COSTAR', 'Co-star chemistry', event.description)] };
+    }
+    return { npc: next, buzzDelta, event };
+  }
+
+  /**
+   * One week of a relationship: neglect decay, arguments, jealousy, cheating
+   * temptation, secret paparazzi, shipping, family economics, kids aging,
+   * spouse career, child support. Pure — caller applies deltas.
+   */
+  public static tickWeek(
+    player: Player, rawNpc: NpcProfile,
+    opts: { rng?: Rng; filming?: boolean; socialFollowers?: number; yearRolled?: boolean } = {},
+  ): WeeklyTickResult {
+    const rng = opts.rng || Math.random;
+    let npc = this.ensureNpcTraits(rawNpc);
+    const events: RelationshipEvent[] = [];
+    let moneyDelta = 0; let fansDelta = 0; let fameDelta = 0; let energyDelta = 0;
+    const now = absWeek(player);
+    const active = npc.stage !== 'Stranger';
+    if (active) npc = { ...npc, weeksInCurrentStage: (npc.weeksInCurrentStage || 0) + 1 };
+
+    // Kids age from real birth dates; school effects accrue yearly.
+    if (npc.children?.length) {
+      const children = npc.children.map((child) => {
+        const age = this.childAge(child, player);
+        const aged = age !== child.age;
+        const effect = SCHOOL_EFFECT[child.schoolType];
+        return {
+          ...child, age,
+          actingInterest: clamp((child.actingInterest ?? 10) + (aged && age >= 5 ? effect.actingPerYear : 0)),
+          nepoAdvantage: clamp((child.nepoAdvantage ?? 0) + (aged && age >= 5 ? effect.nepoPerYear : 0)),
+        };
+      });
+      const birthday = children.find((c, i) => c.age !== npc.children![i].age);
+      npc = { ...npc, children };
+      if (birthday) {
+        events.push({ kind: 'CHILD_BIRTHDAY', title: `${birthday.name} turned ${birthday.age}`,
+          description: birthday.age >= 16
+            ? `${birthday.name} is ${birthday.age} — acting interest ${birthday.actingInterest}, nepo head-start ${birthday.nepoAdvantage}. The industry notices famous kids.`
+            : `${birthday.name} turned ${birthday.age} (${birthday.schoolType}).`,
+          moneyDelta: 0, fansDelta: 0, fameDelta: 0 });
+      }
+    }
+
+    // Family money (also for exes paying/receiving support).
+    const econ = this.familyWeeklyEconomics(npc);
+    if (econ.moneyDelta !== 0) {
+      moneyDelta += econ.moneyDelta;
+      if (Math.abs(econ.moneyDelta) >= 500) {
+        events.push({ kind: 'FAMILY_ECONOMICS', title: 'Family finances', description: econ.breakdown.join('; ') + '.', moneyDelta: econ.moneyDelta, fansDelta: 0, fameDelta: 0 });
+      }
+    }
+
+    if (!active) return { npc, events, moneyDelta, fansDelta, fameDelta, energyDelta };
+
+    const weeksSince = npc.lastInteractionAbsWeek !== undefined ? now - npc.lastInteractionAbsWeek : 0;
+    const romantic = ['Dating', 'Exclusive', 'Partner', 'Engaged', 'Married', 'Family'].includes(npc.stage);
+
+    // Neglect decay — filming explains absence a little, not forever.
+    if (weeksSince >= 3) {
+      const decay = Math.min(8, (weeksSince - 2) * 2) - (opts.filming ? 1 : 0);
+      if (decay > 0) {
+        npc = { ...npc, relationshipLevel: clamp((npc.relationshipLevel || 0) - decay), trustLevel: clamp((npc.trustLevel || 0) - Math.ceil(decay / 2)) };
+        events.push({ kind: 'NEGLECT', title: 'Neglect', description: `${npc.name} feels ignored — ${weeksSince} weeks without real time together${opts.filming ? ' (filming is no excuse forever)' : ''}. Affinity -${decay}.`, moneyDelta: 0, fansDelta: 0, fameDelta: 0 });
+      }
+    }
+    // Schedule conflict: filming + family costs energy.
+    if (opts.filming && (npc.children?.length || npc.stage === 'Married')) energyDelta -= 5;
+
+    // Arguments: low trust / jealousy / neglect.
+    const argumentRisk = ((npc.trustLevel || 50) < 40 ? 0.22 : 0.05) + ((npc.jealousy || 0) > 65 ? 0.15 : 0) + (weeksSince >= 4 ? 0.12 : 0);
+    if (romantic && rng() < argumentRisk) {
+      const topics = ['your filming schedule', 'a tabloid photo', 'money', 'never being home', 'an ex texting'];
+      const topic = topics[Math.floor(rng() * topics.length)];
+      npc = { ...npc, relationshipLevel: clamp((npc.relationshipLevel || 0) - 6), trustLevel: clamp((npc.trustLevel || 0) - 5),
+        history: [...(npc.history || []), hist(player, 'ARGUMENT', 'Argument', `Fought about ${topic}.`)] };
+      events.push({ kind: 'ARGUMENT', title: `Argument with ${npc.name}`, description: `You fought about ${topic}. Affinity -6, trust -5. A date or honest talk repairs it.`, moneyDelta: 0, fansDelta: 0, fameDelta: 0 });
+    }
+
+    // Cheating temptation → discovered only when trust/neglect are dire.
+    if (romantic && npc.stage !== 'Married' && (npc.trustLevel || 50) < 30 && weeksSince >= 5 && rng() < 0.18) {
+      const broken = this.processBreakup(player, npc, 'Cheating discovered');
+      npc = broken.updatedNpc;
+      events.push({ kind: 'CHEATING', title: 'Cheating discovered', description: `${npc.name} found out. It is over — and they will not rekindle.`, moneyDelta: 0, fansDelta: npc.publicStatus === 'public' ? -Math.round((player.fans || 0) * 0.01) : 0, fameDelta: 2 });
+      fansDelta += events[events.length - 1].fansDelta; fameDelta += 2;
+      return { npc, events, moneyDelta, fansDelta, fameDelta, energyDelta };
+    }
+    if ((npc.stage === 'Married' || npc.stage === 'Family') && (npc.trustLevel || 50) < 25 && weeksSince >= 6 && rng() < 0.12) {
+      events.push({ kind: 'CHEATING_TEMPTATION', title: 'Marriage in trouble', description: `${npc.name} is distant and trust is collapsing. Neglect this and divorce lawyers get involved.`, moneyDelta: 0, fansDelta: 0, fameDelta: 0 });
+      npc = { ...npc, trustLevel: clamp((npc.trustLevel || 0) - 8) };
+    }
+
+    // Secret relationship paparazzi risk scales with fame.
+    if (romantic && npc.publicStatus === 'secret' && (player.fans || 0) > 10000 && rng() < 0.16) {
+      const spot = this.paparazziSpot(player, npc, opts.socialFollowers || 0, rng);
+      fansDelta += spot.fansDelta; fameDelta += spot.fameDelta;
+      npc = { ...npc, publicStatus: 'public', shipName: npc.shipName || this.shipNameFor(player, npc),
+        trustLevel: clamp((npc.trustLevel || 0) - (spot.scandal ? 8 : 2)),
+        history: [...(npc.history || []), hist(player, 'PAPARAZZI', 'Spotted by paparazzi', spot.scandal ? 'Secret romance exposed as a scandal.' : 'Secret romance photographed — fans are thrilled.', `${spot.fansDelta} fans`)] };
+      events.push({ kind: 'PAPARAZZI', title: '📸 Paparazzi spotted you', description: spot.scandal
+        ? `Your secret with ${npc.name} leaked as a scandal (${spot.fansDelta.toLocaleString()} fans). You are public now.`
+        : `Photos of you and ${npc.name} went viral (+${spot.fansDelta.toLocaleString()} fans). Ship "${npc.shipName}" is sailing — you are public now.`,
+        moneyDelta: 0, fansDelta: spot.fansDelta, fameDelta: spot.fameDelta });
+    }
+
+    // Public shipping buzz (small, weekly, real audience).
+    if (romantic && npc.publicStatus === 'public') {
+      const buzz = this.shippingBuzz(player, npc, opts.socialFollowers || 0, 0.35);
+      if (buzz.fansDelta > 0) {
+        fansDelta += buzz.fansDelta; fameDelta += buzz.fameDelta;
+        npc = { ...npc, shipName: buzz.shipName };
+      }
+    }
+
+    // Slow natural drift toward compatibility when tended.
+    if (weeksSince <= 1 && romantic) {
+      npc = { ...npc, relationshipLevel: clamp((npc.relationshipLevel || 0) + 1) };
+    }
+    return { npc, events, moneyDelta, fansDelta, fameDelta, energyDelta };
+  }
 }

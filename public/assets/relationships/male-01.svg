@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Fictional male portrait illustration 1">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d1a26"/><stop offset="1" stop-color="#0b0b12"/></linearGradient></defs>
+<rect width="200" height="200" fill="url(#g)"/><circle cx="162" cy="34" r="22" fill="#f43f5e" opacity="0.25"/><circle cx="30" cy="160" r="30" fill="#f43f5e" opacity="0.15"/>
+<path d="M34 200 Q42 146 82 138 L100 150 L118 138 Q158 146 166 200 Z" fill="#be123c"/><path d="M92 142 L100 168 L108 142 L100 150Z" fill="#f8fafc"/><rect x="90" y="118" width="20" height="26" rx="8" fill="#f6cfae"/>
+<ellipse cx="100" cy="82" rx="30" ry="36" fill="#f6cfae"/>
+<path d="M72 62 Q74 30 100 28 Q126 30 128 62 Q116 46 100 46 Q84 46 72 62Z" fill="#1a120b"/>
+<circle cx="88" cy="82" r="3.2" fill="#1f2937"/><circle cx="112" cy="82" r="3.2" fill="#1f2937"/>
+<path d="M82 72 Q88 68 94 72 M106 72 Q112 68 118 72" stroke="#1a120b" stroke-width="3" fill="none" stroke-linecap="round"/>
+<path d="M100 84 L97 96 Q100 99 104 96" stroke="#00000033" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+<path d="M82 96 Q100 124 118 96 Q116 122 100 126 Q84 122 82 96Z" fill="#1a120b" opacity="0.85"/><path d="M90 106 Q100 111 110 106" stroke="#9a3412" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>

@@ -15,6 +15,7 @@ import { Player } from '../types/game';
 import { EmpireFullState, RivalryNPC, RivalPower, RivalryLevel } from '../types/empire';
 import { SocialsService } from './socialsService';
 import { HollywoodInsiderService } from './hollywoodInsiderService';
+import { portraitForName } from './personGeneratorService';
 
 // ---------------------------------------------------------------------------
 // POOLS — endless combinatorial rival generation
@@ -34,16 +35,7 @@ const LAST_NAMES = [
   'Kessler', 'Delacroix',
 ];
 
-const PORTRAITS = [
-  'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-  'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-  'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
-  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-  'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150',
-  'https://images.unsplash.com/photo-1519345182560-3f2917c472ef?w=150',
-  'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150',
-  'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150',
-];
+// Portraits: gender-matched via the ONE person generator (was random pick).
 
 type RivalRole = RivalryNPC['role'];
 
@@ -296,7 +288,7 @@ export function spawnRival(player: Player, existing: RivalryNPC[], bestGross: nu
     id: `rival_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: `${first} ${last}`,
     role,
-    avatarUrl: pick(PORTRAITS),
+    avatarUrl: portraitForName(`${first} ${last}`, `${first} ${last}`),
     relationshipLevel: 'Tension',
     heatLevel: 'Tension',
     rivalryScore: startScore,
