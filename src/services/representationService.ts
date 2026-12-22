@@ -8,6 +8,7 @@ import { AgentInfo, ManagerInfo } from '../types/game';
 import { AGENT_POOL, MANAGER_POOL, NPC_FAN_NAMES, NPC_CELEBRITY_POOL, BLOGGER_HANDLES } from '../database/representationDatabase';
 import { FanClubTierId } from '../types/representation';
 import { publicistEffect, lawyerEffect, managerBrandBoost, normalizeManagerCommission, backendAudit } from './representationRealisticService';
+import { processFanClubWeek, engageFanClub } from './fanClubEngine';
 import { processDealsWeek, migrateSponsorships, makeOffer, tierForPlayer, conflictCheck, absWeekOf } from './endorsementEngine';
 import {
   RepresentationFullState,
@@ -340,76 +341,33 @@ export class RepresentationService {
       }
     }
 
-    // 7. FAN CLUB — REBUILT: 5 tiers, yearly dues paid in weekly installments, real feed
+    // 7. FAN CLUB (roadmap 11): loyalty/churn/president/projects/presale.
     if (state.fanClub.isCreated) {
-      const totalFans = Math.max(10, player.fans || 0);
-      const targetMembers = Math.floor(totalFans * 0.25);
-
-      // Real growth sources: fan count, fresh releases (surge), award momentum
-      const freshRelease = releasedMovies && releasedMovies[0] && (releasedMovies[0].weeksInCinemas || 99) <= 2;
-      const surgeMult = freshRelease ? 1.18 : 1;
-      // Real shrinkage: active CRITICAL scandals cause cancellations
-      const criticalScandals = state.pr.scandals.filter((sc) => !sc.resolved && sc.severity === 'CRITICAL').length;
-      const cancelMult = criticalScandals > 0 ? 0.9 : 1;
-
-      if (state.fanClub.membersCount < targetMembers * surgeMult) {
-        const growth = Math.max(5, Math.floor((targetMembers * surgeMult - state.fanClub.membersCount) * 0.12));
-        state.fanClub.membersCount = Math.max(0, Math.floor((state.fanClub.membersCount + growth) * cancelMult));
-      } else if (criticalScandals > 0) {
-        state.fanClub.membersCount = Math.max(0, Math.floor(state.fanClub.membersCount * cancelMult));
-      }
-
-      // 5-TIER SPLIT (Backstage -> Legend Circle)
-      const mc = state.fanClub.membersCount;
-      const backstage = Math.floor(mc * 0.5);
-      const frontRow = Math.floor(mc * 0.26);
-      const redCarpet = Math.floor(mc * 0.14);
-      const directorSuite = Math.floor(mc * 0.07);
-      const legendCircle = Math.max(0, mc - backstage - frontRow - redCarpet - directorSuite);
-      state.fanClub.tierCounts = { backstage, frontRow, redCarpet, directorSuite, legendCircle };
-      // Keep legacy fields in sync
-      state.fanClub.freeMembers = backstage + frontRow;
-      state.fanClub.silverMembers = redCarpet;
-      state.fanClub.goldVipMembers = directorSuite + legendCircle;
-
-      // YEARLY DUES (paid in weekly installments): $100 / $350 / $1,000 / $5,000 / $8,000
-      const yearlyDues: Record<FanClubTierId, number> = { backstage: 100, frontRow: 350, redCarpet: 1000, directorSuite: 5000, legendCircle: 8000 };
-      const dues = Math.floor(
-        (backstage * yearlyDues.backstage +
-          frontRow * yearlyDues.frontRow +
-          redCarpet * yearlyDues.redCarpet +
-          directorSuite * yearlyDues.directorSuite +
-          legendCircle * yearlyDues.legendCircle) /
-          52
-      );
-      state.fanClub.weeklyDuesRevenue = dues;
-      weeklyEarnings += dues;
-
-      // FAN CLUB FEED: NPC members react to your REAL events (no fake simulation)
-      if (releasedMovies && releasedMovies.length > 0) {
+      const freshRelease = !!(releasedMovies && releasedMovies[0] && (releasedMovies[0].weeksInCinemas || 99) <= 2);
+      const activeScandal = state.pr.scandals.find((sc) => !sc.resolved);
+      const tick = processFanClubWeek(state.fanClub, {
+        fans: player.fans || 0, fameXp: player.fameXp || 0,
+        absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026),
+        freshRelease, latestTitle: releasedMovies?.[0]?.movieTitle,
+        scandalSeverity: activeScandal ? activeScandal.severity : null,
+        reputation: state.reputation.publicReputation,
+      });
+      weeklyEarnings += tick.dues;
+      weeklyExpenses += tick.perkCosts;
+      notifications.push(...tick.notifications);
+      if (freshRelease && releasedMovies?.length) {
         const latest = releasedMovies[0];
         const templates = [
-          `Just watched "${latest.movieTitle}" for the 3rd time — INCREDIBLE. 🔥`,
-          `When is the sequel to "${latest.movieTitle}" dropping?? I need answers!`,
-          `The member screening for "${latest.movieTitle}" was AMAZING. Worth every dollar. 🎬`,
-          `${player.firstName} ${player.lastName} is on another level this year. Legend Circle since Day 1. 🫡`,
-          `Got my membership renewed — best decision ever. The exclusive posts are gold. ✨`,
-          `That ${latest.criticRating || 80}% critic score on "${latest.movieTitle}"? Deserved every point.`,
+          `Just watched "${latest.movieTitle}" again — the member presale seats were worth it.`,
+          `Presale for "${latest.movieTitle}" sold out in our chapter. Opening weekend is ours.`,
+          `That ${latest.criticRating || 80}% critic score on "${latest.movieTitle}"? Deserved.`,
         ];
         const tierChoices: FanClubTierId[] = ['backstage', 'frontRow', 'redCarpet', 'directorSuite', 'legendCircle'];
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 2; i++) {
           const author = NPC_FAN_NAMES[Math.floor(Math.random() * NPC_FAN_NAMES.length)];
           const text = templates[Math.floor(Math.random() * templates.length)];
           if (!state.fanClub.feed.some((f) => f.author === author && f.text === text)) {
-            state.fanClub.feed.unshift({
-              id: `fc_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-              author,
-              tier: tierChoices[Math.floor(Math.random() * tierChoices.length)],
-              text,
-              likes: Math.floor(Math.random() * 400) + 5,
-              week: player.dateWeek,
-              year: player.dateYear,
-            });
+            state.fanClub.feed.unshift({ id: `fc_${Date.now()}_${i}`, author, tier: tierChoices[Math.floor(Math.random() * tierChoices.length)], text, likes: Math.floor(Math.random() * 400) + 5, week: player.dateWeek, year: player.dateYear });
           }
         }
         state.fanClub.feed = state.fanClub.feed.slice(0, 60);
@@ -1068,11 +1026,13 @@ export class RepresentationService {
   }
 
   // Player announcement to the fan club feed
+  public static fanClubPresaleBoost(): number { const s=this.getState(); return s.fanClub.isCreated ? (s.fanClub.presaleBoostPct || 0) : 0; }
   public static postFanClubFeed(text: string, player: Player): { success: boolean; message: string } {
     const state = this.getState();
     if (!state.fanClub.isCreated) {
       return { success: false, message: 'Create your Fan Club first!' };
     }
+    engageFanClub(state.fanClub, absWeekOf(player.dateWeek || 1, player.dateYear || 2026));
     state.fanClub.feed.unshift({
       id: `fc_player_${Date.now()}`,
       author: `${player.firstName} ${player.lastName}`,
