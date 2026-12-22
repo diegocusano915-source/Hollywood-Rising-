@@ -102,7 +102,7 @@ export const SocialBankPanel: React.FC<Props> = ({ platform, accent = 'red' }) =
       {pending.length > 0 && (
         <div className="space-y-1.5 pt-1">
           <span className="text-[9px] text-gray-500 uppercase font-black flex items-center gap-1">
-            <Clock className="w-3 h-3" /> Pending payouts (clear in 1-5 weeks)
+            <Clock className="w-3 h-3" /> Pending payouts (clear in 1-2 weeks)
           </span>
           {pending.slice(0, 4).map((p) => (
             <div key={p.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/5 text-[10px] font-mono">
@@ -121,7 +121,7 @@ export const SocialBankPanel: React.FC<Props> = ({ platform, accent = 'red' }) =
       )}
 
       <p className="text-[9px] text-gray-600 font-mono leading-relaxed">
-        Withdrawals wait for payday — they clear in 1-5 weeks (20% creator tax withheld) and then credit your account automatically with an inbox confirmation. Earnings keep accruing here every week and month-end auto-pays whatever remains.
+        Withdrawals wait for payday — they clear in 1-2 weeks (20% creator tax withheld) and then credit your account automatically with an inbox confirmation. Earnings keep accruing here every week and month-end auto-pays whatever remains.
       </p>
     </div>
   );
