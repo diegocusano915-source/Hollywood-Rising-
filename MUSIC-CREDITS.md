@@ -1,27 +1,34 @@
-# Music Credits
+# Music Credits & License Proof
 
-Hollywood Rising uses royalty-free music by **Kevin MacLeod** (incompetech.com),
-licensed under **Creative Commons: By Attribution 3.0** — free to use commercially
-with attribution.
+## Vocal music pack (roadmap 4, added 2026-12-22)
+7 full songs with vocals by **Josh Woodward** — https://www.joshwoodward.com/
+Licensed **Creative Commons Attribution 4.0 (CC BY 4.0)**:
+https://creativecommons.org/licenses/by/4.0/
 
-Track list (18):
-1. Guts and Bourbon (Country)
-2. Bama Country (Country)
-3. River Valley Breakdown (Bluegrass Country)
-4. Drankin' Song (Country)
-5. Cattails (Country Folk)
-6. Fireflies and Stardust (Americana)
-7. Crossing the Divide (Americana)
-8. Carefree (Soulful Pop)
-9. Life of Riley (Soulful Pop)
-10. Sunshine (Soulful Pop)
-11. Clear Air (Acoustic Pop)
-12. Montauk Point (Warm Pop)
-13. Somewhere Sunny (Acoustic Pop)
-14. Dream Culture (Dreamy Pop)
-15. Angel Share (Uplifting Pop)
-16. Dreamer (Soulful Piano Pop)
-17. Inner Light (Romantic Pop)
-18. Promises to Keep (Soulful Piano)
+Artist's own licensing statement (https://www.joshwoodward.com/faq, checked 2026-12-22):
+- "all of my original music is licensed as Creative Commons 4.0 Attribution"
+- Commercial projects: "Yes! I have no restrictions about using my music in
+  commercial projects as long as proper attribution is given."
+- Video games: attribution in starting credits or in-game as music plays;
+  must show every session. Hollywood Rising shows title + artist + license
+  by the player controls in the bottom bar, plus this file and in-game credits.
+- Preferred attribution: Music - "SONG TITLE" by Josh Woodward.
+  Free download: https://www.joshwoodward.com/
 
-License: https://creativecommons.org/licenses/by/3.0/
+| Mood | Song | Source |
+|---|---|---|
+| menu | This Is Everything | joshwoodward.com (album The Wake) |
+| red carpet | Little Tomcat | joshwoodward.com (album The Wake) |
+| drama | Invisible Light | joshwoodward.com (album The Wake) |
+| romance | Crazy Glue | https://www.joshwoodward.com/song/CrazyGlue |
+| victory | I Will Not Let You Let Me Down | joshwoodward.com (album The Wake) |
+| sad | Swansong | https://www.joshwoodward.com/song/Swansong |
+| training | Let It In | https://www.joshwoodward.com/song/LetItIn |
+
+Files bundled offline in `public/audio/vocal/*.b64` (base64 AAC, re-encoded
+from the artist's MP3s for app size; songs unedited otherwise). Decoded to a
+blob URL by `src/services/soundService.ts` at runtime — no network needed.
+
+## Previous instrumental pack
+18 tracks by Kevin MacLeod (incompetech.com), CC BY 3.0, remain in
+`public/audio/track_*.mp3` but are no longer in the active playlist.

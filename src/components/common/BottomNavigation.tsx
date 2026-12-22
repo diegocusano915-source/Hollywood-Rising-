@@ -93,7 +93,7 @@ export const BottomNavigation: React.FC = () => {
               {currentTrack?.title || 'Sunset Boulevard Soul'}
             </span>
             <span className="text-[8px] text-gray-400 font-semibold truncate block">
-              {currentTrack?.genre || 'Soulful Chillhop'}
+              {currentTrack ? `${currentTrack.mood} · Music: "${currentTrack.title}" by ${currentTrack.artist} (${currentTrack.license})` : 'Music'}
             </span>
           </div>
         </div>

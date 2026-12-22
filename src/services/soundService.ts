@@ -16,37 +16,42 @@ export type MusicTrackMode =
   | 'settings'
   | string;
 
+export type MusicMood = 'menu'|'red-carpet'|'drama'|'romance'|'victory'|'sad'|'training';
 export interface SoundtrackTrackInfo {
-  id: number;
-  title: string;
-  genre: string;
-  filename: string;
-  durationSeconds: number;
+  id: number; title: string; artist: string; genre: string; mood: MusicMood;
+  filename: string; durationSeconds: number; license: string; sourceUrl: string;
 }
 
-// REAL ROYALTY-FREE MUSIC - 18 tracks by Kevin MacLeod (incompetech.com)
-// Licensed under Creative Commons: By Attribution 3.0 (free to use commercially with credit)
-// Country & soulful-pop selection - real acoustic instruments, no synthetic beats.
+// Vocal music pack (roadmap 4): 7 full songs with singing by Josh Woodward,
+// Creative Commons Attribution 4.0 — commercial/app use allowed with credit.
+// Credit shows by the player controls every session (artist requirement).
+// Audio is bundled offline as base64 AAC text in /public/audio/vocal/*.b64
+// (the GitHub connector cannot push binary files); decoded to a blob at runtime.
+// Full license proof: MUSIC-CREDITS.md
+const JW = { artist: 'Josh Woodward', license: 'CC BY 4.0' };
 export const HOLLYWOOD_SOUNDTRACK_PLAYLIST: SoundtrackTrackInfo[] = [
-  { id: 1, title: 'Guts and Bourbon', genre: 'Country', filename: 'track_1.mp3', durationSeconds: 208 },
-  { id: 2, title: 'Bama Country', genre: 'Country', filename: 'track_2.mp3', durationSeconds: 211 },
-  { id: 3, title: 'River Valley Breakdown', genre: 'Bluegrass Country', filename: 'track_3.mp3', durationSeconds: 366 },
-  { id: 4, title: "Drankin' Song", genre: 'Country', filename: 'track_4.mp3', durationSeconds: 246 },
-  { id: 5, title: 'Cattails', genre: 'Country Folk', filename: 'track_5.mp3', durationSeconds: 159 },
-  { id: 6, title: 'Fireflies and Stardust', genre: 'Americana', filename: 'track_6.mp3', durationSeconds: 255 },
-  { id: 7, title: 'Crossing the Divide', genre: 'Americana', filename: 'track_7.mp3', durationSeconds: 193 },
-  { id: 8, title: 'Carefree', genre: 'Soulful Pop', filename: 'track_8.mp3', durationSeconds: 205 },
-  { id: 9, title: 'Life of Riley', genre: 'Soulful Pop', filename: 'track_9.mp3', durationSeconds: 235 },
-  { id: 10, title: 'Sunshine', genre: 'Soulful Pop', filename: 'track_10.mp3', durationSeconds: 224 },
-  { id: 11, title: 'Clear Air', genre: 'Acoustic Pop', filename: 'track_11.mp3', durationSeconds: 183 },
-  { id: 12, title: 'Montauk Point', genre: 'Warm Pop', filename: 'track_12.mp3', durationSeconds: 219 },
-  { id: 13, title: 'Somewhere Sunny', genre: 'Acoustic Pop', filename: 'track_13.mp3', durationSeconds: 114 },
-  { id: 14, title: 'Dream Culture', genre: 'Dreamy Pop', filename: 'track_14.mp3', durationSeconds: 214 },
-  { id: 15, title: 'Angel Share', genre: 'Uplifting Pop', filename: 'track_15.mp3', durationSeconds: 200 },
-  { id: 16, title: 'Dreamer', genre: 'Soulful Piano Pop', filename: 'track_16.mp3', durationSeconds: 204 },
-  { id: 17, title: 'Inner Light', genre: 'Romantic Pop', filename: 'track_17.mp3', durationSeconds: 576 },
-  { id: 18, title: 'Promises to Keep', genre: 'Soulful Piano', filename: 'track_18.mp3', durationSeconds: 304 },
+  { ...JW, id: 1, title: 'This Is Everything', genre: 'Vocal Indie Pop', mood: 'menu', filename: 'menu.b64', durationSeconds: 207, sourceUrl: 'https://www.joshwoodward.com/' },
+  { ...JW, id: 2, title: 'Little Tomcat', genre: 'Vocal Folk Pop', mood: 'red-carpet', filename: 'redcarpet.b64', durationSeconds: 198, sourceUrl: 'https://www.joshwoodward.com/' },
+  { ...JW, id: 3, title: 'Invisible Light', genre: 'Vocal Drama', mood: 'drama', filename: 'drama.b64', durationSeconds: 251, sourceUrl: 'https://www.joshwoodward.com/' },
+  { ...JW, id: 4, title: 'Crazy Glue', genre: 'Vocal Love Song', mood: 'romance', filename: 'romance.b64', durationSeconds: 165, sourceUrl: 'https://www.joshwoodward.com/song/CrazyGlue' },
+  { ...JW, id: 5, title: 'I Will Not Let You Let Me Down', genre: 'Vocal Anthem', mood: 'victory', filename: 'victory.b64', durationSeconds: 182, sourceUrl: 'https://www.joshwoodward.com/' },
+  { ...JW, id: 6, title: 'Swansong', genre: 'Vocal Ballad', mood: 'sad', filename: 'sad.b64', durationSeconds: 261, sourceUrl: 'https://www.joshwoodward.com/song/Swansong' },
+  { ...JW, id: 7, title: 'Let It In', genre: 'Vocal Rock', mood: 'training', filename: 'training.b64', durationSeconds: 242, sourceUrl: 'https://www.joshwoodward.com/song/LetItIn' },
 ];
+export const MOOD_FOR_MODE: Record<string, MusicMood> = {
+  menu:'menu', settings:'menu', premiere:'red-carpet', awards:'red-carpet',
+  relationships:'romance', career:'training', production:'training',
+  empire:'victory', box_office:'victory', drama:'drama', sad:'sad',
+};
+export function trackForMood(mood: MusicMood) {
+  return HOLLYWOOD_SOUNDTRACK_PLAYLIST.find(t=>t.mood===mood) || HOLLYWOOD_SOUNDTRACK_PLAYLIST[0];
+}
+export function decodeBase64Audio(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g,'');
+  const bin = atob(clean); const bytes = new Uint8Array(bin.length);
+  for (let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  return bytes;
+}
 
 class SoundService {
   private soundEnabled: boolean = true;
@@ -58,6 +63,7 @@ class SoundService {
   private currentTrackIndex: number = 0;
   private audioPlayer: HTMLAudioElement | null = null;
   private isMusicPlaying: boolean = false;
+  private blobCache = new Map<string,string>();
   private onTrackChangeCallbacks: ((track: SoundtrackTrackInfo) => void)[] = [];
 
   // Web Audio Context for SFX
@@ -152,10 +158,15 @@ class SoundService {
 
   public playMusicTrack(mode?: MusicTrackMode) {
     if (!this.musicEnabled) return;
-    // Music is continuous - never restart just because a section changed.
+    const mood = mode ? MOOD_FOR_MODE[mode] : undefined;
+    if (mood && this.getCurrentTrack().mood !== mood) {
+      this.playTrackAtIndex(HOLLYWOOD_SOUNDTRACK_PLAYLIST.indexOf(trackForMood(mood)));
+      return;
+    }
     if (this.isMusicPlaying && this.audioPlayer && !this.audioPlayer.paused) return;
     this.startContinuousSoundtrack();
   }
+  public playMood(mood: MusicMood) { this.playMusicTrack(mood); }
 
   public startContinuousSoundtrack() {
     if (!this.musicEnabled) return;
@@ -194,15 +205,18 @@ class SoundService {
         });
       }
 
-      // Embedded-audio support (offline single-file builds) falls back to /audio/ files
-      let audioSrc = `/audio/${track.filename}`;
-      try {
-        const embedded = (window as any).__HR_AUDIO__;
-        if (embedded && embedded[track.filename]) {
-          audioSrc = embedded[track.filename];
-        }
-      } catch {}
-      this.audioPlayer.src = audioSrc;
+      // Bundled offline: fetch base64 AAC text, decode to blob URL (cached).
+      const cached = this.blobCache.get(track.filename);
+      if (cached) { this.audioPlayer.src = cached; }
+      else {
+        const player = this.audioPlayer;
+        fetch(`/audio/vocal/${track.filename}`).then(r=>r.text()).then(txt=>{
+          const url = URL.createObjectURL(new Blob([decodeBase64Audio(txt) as BlobPart], {type:'audio/mp4'}));
+          this.blobCache.set(track.filename, url);
+          if (this.getCurrentTrack().filename===track.filename) { player.src=url; player.play().then(()=>{this.isMusicPlaying=true;}).catch(()=>{}); }
+        }).catch(()=>{});
+        return;
+      }
       this.audioPlayer.volume = this.musicVolume;
       this.audioPlayer.currentTime = 0;
 
