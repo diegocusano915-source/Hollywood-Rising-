@@ -10,6 +10,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { EmpireFullState, ReportPeriod } from '../../types/empire';
 import { BarChart3, FileText, Layers } from 'lucide-react';
+import { Roadmap13Panel } from './Roadmap13Panel';
 
 interface Props {
   empireState: EmpireFullState;
@@ -92,6 +93,7 @@ export const ReportsView: React.FC<Props> = ({ empireState, onUpdateState, onBac
         </div>
       </div>
 
+      <Roadmap13Panel variant="reports" empireState={empireState} onUpdateState={onUpdateState} />
       {history.length === 0 ? (
         <div className="p-10 rounded-3xl border border-white/10 bg-black/60 text-center space-y-3">
           <FileText className="w-12 h-12 text-amber-400/60 mx-auto" />

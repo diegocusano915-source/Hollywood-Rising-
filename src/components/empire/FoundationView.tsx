@@ -10,6 +10,8 @@ import { useGame } from '../../context/GameContext';
 import { EmpireFullState, FoundationCauseOption, FoundationCause } from '../../types/empire';
 import { EmpireService, FOUNDATION_CAUSES_CATALOG } from '../../services/empireService';
 import { Heart, Gift, Award, FileText, TrendingUp } from 'lucide-react';
+import { awardGrant } from '../../services/roadmap13Engine';
+import { Roadmap13Panel } from './Roadmap13Panel';
 
 interface Props {
   empireState: EmpireFullState;
@@ -80,36 +82,9 @@ export const FoundationView: React.FC<Props> = ({ empireState, onUpdateState, on
     }
     player.money -= donationAmount;
     persistNow();
-
-    const existing: FoundationCause | undefined = (foundation.causes || []).find((c) => c.name === cause.name);
-    const causes: FoundationCause[] = existing
-      ? (foundation.causes || []).map((c) =>
-          c.name === cause.name
-            ? { ...c, totalDonated: c.totalDonated + donationAmount, impactRating: Math.min(100, c.impactRating + 4) }
-            : c
-        )
-      : [
-          ...(foundation.causes || []),
-          {
-            id: `cause_${Date.now()}`,
-            name: cause.name,
-            category: cause.category,
-            totalDonated: donationAmount,
-            impactRating: 10,
-            publicGoodwillBonus: cause.goodwillBoost,
-          },
-        ];
-
-    const updated: EmpireFullState = {
-      ...empireState,
-      foundation: {
-        ...foundation,
-        endowmentPool: foundation.endowmentPool + donationAmount,
-        goodwillScore: Math.min(100, foundation.goodwillScore + cause.goodwillBoost),
-        taxDeductionsClaimed: foundation.taxDeductionsClaimed + Math.floor(donationAmount * 0.4),
-        causes,
-      },
-    };
+    const updated: EmpireFullState = JSON.parse(JSON.stringify(empireState));
+    const res = awardGrant(updated, cause, donationAmount);
+    if (!res.ok) { player.money += donationAmount; persistNow(); alert(res.reason); return; }
     EmpireService.saveState(updated);
     onUpdateState(updated);
     alert(`🎁 GRANT AWARDED: $${donationAmount.toLocaleString()} to ${cause.name}!\n\n+${cause.goodwillBoost} goodwill \u00b7 +$${Math.floor(donationAmount * 0.4).toLocaleString()} tax deduction banked.`);
@@ -233,6 +208,7 @@ export const FoundationView: React.FC<Props> = ({ empireState, onUpdateState, on
         </div>
       )}
 
+      <Roadmap13Panel variant="foundation" empireState={empireState} onUpdateState={onUpdateState} />
       {/* Grant catalog */}
       <div className="p-4 rounded-3xl border border-white/10 bg-black/40 space-y-3">
         <h3 className="text-xs font-black uppercase text-gray-400 tracking-wider flex items-center gap-2">
