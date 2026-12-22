@@ -47,12 +47,14 @@ import {
   X, Plus, Minus, Star, MapPin, Clapperboard, Send, TrendingUp, Sparkles, ShieldCheck,
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
+import { StudioOpsPanel } from './StudioOpsPanel';
+import { scriptRivalInterest, runStreamingAuction } from '../../services/personalStudioEngine';
 
 interface PersonalStudioViewProps {
   onBack: () => void;
 }
 
-type StudioTab = 'OVERVIEW' | 'CONTENT' | 'LAUNCH' | 'FINANCIALS' | 'EQUIPMENT';
+type StudioTab = 'OVERVIEW' | 'CONTENT' | 'BOARD' | 'SLATE' | 'STAFF' | 'LAUNCH' | 'FINANCIALS' | 'EQUIPMENT';
 type StageTab = 'Development' | 'Production' | 'Distribution' | 'Release';
 
 export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }) => {
@@ -82,7 +84,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
   const [mktBudget, setMktBudget] = useState(5000000);
   const [pitchPcts, setPitchPcts] = useState<Record<string, number>>({});
   // 12 REAL streaming platforms (Netflix, Prime, Disney+...) with real logos
-  const networks = INITIAL_STREAMING_PLATFORMS.map((p) => ({ id: p.id, name: p.name, logoUrl: p.logoUrl, subscribers: p.subscribers }));
+  const networks = INITIAL_STREAMING_PLATFORMS.map((p) => ({ id: p.id, name: p.name, logoUrl: p.logoUrl, subscribers: p.subscribers, subscriberBase: (p as any).subscriberBase, reputation: (p as any).reputation, genrePrefs: (p as any).genrePrefs }));
 
   const showFb = (m: string) => { setFeedback(m); setTimeout(() => setFeedback(null), 5000); };
   const refresh = () => setStudio({ ...loadStudioState() });
@@ -96,7 +98,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
   const handleUnlock = () => {
     if (!eligible || !newName.trim()) { showFb('Enter a studio name and meet all requirements.'); return; }
     const desc = newDesc.trim() || `${newName.trim()} — a studio built on talent, vision and box office gold.`;
-    unlockStudio(studio, newName.trim(), desc);
+    unlockStudio(studio, newName.trim(), desc, player.dateWeek || 1, player.dateYear || 2026);
     updateSave({ ...saveData, player: { ...player, empire: { ...player.empire, indieStudioOwned: true, studioName: newName.trim() } } });
     refresh();
     showFb('🏢 Personal Studio UNLOCKED! It drains 25% energy weekly while active.');
@@ -116,7 +118,8 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
   };
   const handleSetBudget = () => {
     if (!devProject) return;
-    const res = setBudgetAndToProduction(studio, devProject.id, budget, alloc);
+    const res = setBudgetAndToProduction(studio, devProject.id, budget, alloc, player.dateWeek || 1, player.dateYear || 2026);
+    if (res.success && res.cashDueNow) updateSave({ ...saveData, player: { ...player, money: (player.money || 0) - res.cashDueNow } });
     showFb(res.message);
     if (res.success) { setDevProject(null); refresh(); }
   };
@@ -152,30 +155,9 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
   };
   const handlePitchNetworks = () => {
     if (!relProject) return;
-    const total = Object.values(pitchPcts).reduce((a, b) => a + (b || 0), 0);
-    if (Math.abs(total - 100) > 0.01) { showFb(`Pitch allocation must total 100% (currently ${total}%).`); return; }
-    // REAL bidding: each of the 12 platforms bids based on rating + allocation
-    const bids = networks.map((n) => ({
-      network: n.name,
-      logoUrl: n.logoUrl,
-      amount: Math.floor(relProject.totalBudget * (0.1 + (relProject.overallRating / 100) * 0.5) * ((pitchPcts[n.id] || 10) / 100)),
-    }));
-    const p = studio.projects.find((x) => x.id === relProject.id);
-    if (p) {
-      p.bids = bids;
-      p.networkPitchPcts = { ...pitchPcts };
-      p.marketingBudget = mktBudget;
-      const winner = bids.reduce((a, b) => (b.amount > a.amount ? b : a), bids[0]);
-      p.winningNetwork = winner.network;
-      p.releaseWeeks = relWeeks;
-      if (relWeeks < 10 || relWeeks > 40) { showFb('Release window must be 10-40 weeks.'); return; }
-      const totalBid = bids.reduce((a, b) => a + b.amount, 0);
-      p.stage = 'Release';
-      studio.financials.unshift({ id: `fin_${Date.now()}`, projectId: p.id, projectTitle: p.title, type: 'INCOME', category: 'Bid', amount: totalBid, week: 1, year: 2026 });
-    }
-    saveStudioState(studio);
+    const r = runStreamingAuction(studio, relProject.id, networks);
+    showFb(r.message + ' Accept a bid on the Projects Board (money vs prestige).');
     setRelProject(null); refresh();
-    showFb('💰 ' + networks.length + ' platforms bid! Funds added. Release in ' + relWeeks + ' weeks.');
   };
 
   // ================= FINANCIALS =================
@@ -233,6 +215,15 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
         </div>
       ) : (
         <>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar max-w-full">
+            {(['OVERVIEW','CONTENT','BOARD','SLATE','STAFF','LAUNCH','FINANCIALS','EQUIPMENT'] as StudioTab[]).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={`px-3 py-2 rounded-2xl text-[10px] font-black uppercase shrink-0 cursor-pointer ${tab === t ? 'bg-amber-500 text-black' : 'bg-black/40 text-gray-400 border border-white/10'}`}>{t}</button>
+            ))}
+          </div>
+          {(['BOARD','SLATE','STAFF'] as StudioTab[]).includes(tab) && (
+            <StudioOpsPanel section={tab === 'BOARD' ? 'board' : tab === 'SLATE' ? 'slate' : 'staff'} studio={studio} money={player.money || 0} week={player.dateWeek || 1} year={player.dateYear || 2026} networks={networks}
+              onMoney={(m) => updateSave({ ...saveData, player: { ...player, money: m } })} refresh={refresh} showFb={showFb} />
+          )}
           {/* Overview */}
           {tab === 'OVERVIEW' && (
             <div className="space-y-4">
@@ -258,6 +249,9 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                   { id: 'LAUNCH' as StudioTab, icon: Rocket, label: 'Launch Content', sub: 'Scripts + Renewals', color: 'from-purple-500/20 to-black border-purple-500/40' },
                   { id: 'FINANCIALS' as StudioTab, icon: DollarSign, label: 'Financials', sub: 'Projects & performance', color: 'from-emerald-500/20 to-black border-emerald-500/40' },
                   { id: 'EQUIPMENT' as StudioTab, icon: Settings2, label: 'Equipment', sub: '8 departments · Lv 1-20', color: 'from-amber-500/20 to-black border-amber-500/40' },
+                  { id: 'BOARD' as StudioTab, icon: Sparkles, label: 'Projects Board', sub: 'Decisions · marketing · auction · franchises', color: 'from-rose-500/20 to-black border-rose-500/40' },
+                  { id: 'SLATE' as StudioTab, icon: Crown, label: 'Slate Calendar', sub: 'Your dates vs rival studios', color: 'from-sky-500/20 to-black border-sky-500/40' },
+                  { id: 'STAFF' as StudioTab, icon: ShieldCheck, label: 'Staff & Incubator', sub: 'Hire · sign unknowns · poaching', color: 'from-teal-500/20 to-black border-teal-500/40' },
                 ].map((c) => (
                   <button key={c.id} onClick={() => setTab(c.id)} className={`p-4 rounded-3xl border bg-gradient-to-br ${c.color} text-left transition-all cursor-pointer hover:scale-[1.02] backdrop-blur-md`}>
                     <c.icon className="w-6 h-6 text-amber-300" />
@@ -267,6 +261,8 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                 ))}
               </div>
 
+              <StudioOpsPanel section="dashboard" studio={studio} money={player.money || 0} week={player.dateWeek || 1} year={player.dateYear || 2026} networks={networks}
+                onMoney={(m) => updateSave({ ...saveData, player: { ...player, money: m } })} refresh={refresh} showFb={showFb} />
               <div className="flex gap-2 pt-1">
                 <button onClick={() => { if (confirm('Sell your studio for 80% of its value?')) { const payout = sellStudio(studio); updateSave({ ...saveData, player: { ...player, money: (player.money || 0) + payout } }); refresh(); showFb(`Studio sold for $${payout.toLocaleString()}!`); } }} className="flex-1 py-2.5 rounded-2xl bg-rose-600/80 hover:bg-rose-500 text-white text-[10px] font-black cursor-pointer">SELL STUDIO</button>
                 <button onClick={() => { closeStudio(studio); refresh(); showFb('Studio closed — energy drain stopped. It stays in your collection.'); }} className="flex-1 py-2.5 rounded-2xl bg-black/60 border border-white/20 text-gray-300 text-[10px] font-black cursor-pointer">CLOSE STUDIO</button>
@@ -399,11 +395,12 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                       <div key={sc.id} className="p-3 rounded-2xl bg-black/40 border border-white/10 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-xs font-black text-white truncate">{sc.title} <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-black">{sc.type}</span></p>
-                          <p className="text-[9px] text-gray-500 truncate">{sc.genre} · Quality {sc.qualityRating}/100 · Est ${(sc.estimatedBudget / 1000000).toFixed(0)}M · {sc.potentialAudience} aud</p>
+                          <p className="text-[9px] text-gray-500 truncate">{sc.genre} · Est. quality {sc.qualityRating}/100 · Est ${(sc.estimatedBudget / 1000000).toFixed(0)}M · {sc.potentialAudience} aud</p>
+                          {(() => { const war = scriptRivalInterest(studio, sc.id); return war && !owned ? <p className="text-[9px] font-black text-rose-300">⚔️ {war.rival} bidding — win at ${(war.effectivePrice/1000000).toFixed(1)}M</p> : null; })()}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="text-[10px] font-black text-amber-300">${(sc.askingPrice / 1000000).toFixed(1)}M</span>
-                          <button disabled={owned} onClick={() => { const r = buyScript(studio, sc.id, player.money || 0); if (r.success) updateSave({ ...saveData, player: { ...player, money: r.newMoney } }); showFb(r.message); refresh(); }} className={`px-3 py-1.5 rounded-xl text-[10px] font-black cursor-pointer ${owned ? 'bg-emerald-500/20 text-emerald-300' : 'bg-purple-500 text-white'}`}>{owned ? '✓ Owned' : 'Buy'}</button>
+                          <button disabled={owned} onClick={() => { const r = buyScript(studio, sc.id, player.money || 0, player.dateWeek || 1, player.dateYear || 2026); if (r.success) updateSave({ ...saveData, player: { ...player, money: r.newMoney } }); showFb(r.message); refresh(); }} className={`px-3 py-1.5 rounded-xl text-[10px] font-black cursor-pointer ${owned ? 'bg-emerald-500/20 text-emerald-300' : 'bg-purple-500 text-white'}`}>{owned ? '✓ Owned' : 'Buy'}</button>
                         </div>
                       </div>
                     );
@@ -442,6 +439,8 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
           {/* ============ FINANCIALS ============ */}
           {tab === 'FINANCIALS' && (
             <div className="space-y-4">
+              <StudioOpsPanel section="finance" studio={studio} money={player.money || 0} week={player.dateWeek || 1} year={player.dateYear || 2026} networks={networks}
+                onMoney={(m) => updateSave({ ...saveData, player: { ...player, money: m } })} refresh={refresh} showFb={showFb} />
               <div className="grid grid-cols-3 gap-3">
                 <div className="p-3 rounded-2xl bg-black/50 border border-rose-500/30">
                   <p className="text-[9px] text-gray-400 uppercase font-bold">Total Invested</p>
@@ -795,7 +794,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
               <input type="range" min={10} max={40} value={relWeeks} onChange={(e) => setRelWeeks(Number(e.target.value))} className="w-full accent-purple-400" />
               <p className="text-xs font-black text-white text-center">{relWeeks} weeks</p>
             </div>
-            <button onClick={handlePitchNetworks} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-purple-500 to-sky-500 text-black font-black text-xs uppercase tracking-wider shadow-xl cursor-pointer">PITCH TO NETWORKS</button>
+            <button onClick={handlePitchNetworks} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-purple-500 to-sky-500 text-black font-black text-xs uppercase tracking-wider shadow-xl cursor-pointer">RUN STREAMING AUCTION</button>
 
             {/* BIDS DISPLAY — after pitching, show each platform's bid */}
             {relProject.bids && relProject.bids.length > 0 && (

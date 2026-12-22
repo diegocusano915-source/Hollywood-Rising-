@@ -968,6 +968,93 @@ export interface StudioProject {
   renewalCount: number; // movie up to 7 parts, series up to 20 seasons
   renewedFromId?: string;
   status: 'ACTIVE' | 'RENEWED' | 'COMPLETED' | 'SOLD';
+  // --- Roadmap 6: personal studio depth (all optional for old saves) ---
+  hiddenQuality?: number; // true quality, never shown exactly; scriptQuality is the estimate
+  buzz?: number; // 0-100 earned from marketing / drama choices / test screenings
+  awareness?: number; // 0-100 audience awareness from trailer/poster/P&A
+  morale?: number; // 0-100 set morale
+  rewritePasses?: number;
+  greenlit?: boolean;
+  greenlightRisk?: 'SAFE' | 'BALANCED' | 'GAMBLE';
+  testScreening?: { score: number; band: string; week: number; year: number; reshootsDone?: boolean };
+  trailerCut?: 'TEASER' | 'MAIN' | 'FINAL';
+  posterStyle?: 'ICONIC' | 'ENSEMBLE' | 'MINIMAL' | 'EXPLOSIVE';
+  paSpend?: number; // prints & advertising actually spent
+  releaseSlot?: 'QUIET' | 'SUMMER' | 'HOLIDAY' | 'AWARDS' | 'COUNTERPROGRAM';
+  releaseWeekOfYear?: number;
+  rivalClash?: string; // rival title opening the same week, if any
+  openingWeekend?: number;
+  openingTicker?: { label: string; amount: number }[];
+  criticScore?: number;
+  audienceScore?: number;
+  cinemaScore?: string;
+  reviewQuotes?: string[];
+  domesticGross?: number;
+  worldwideGross?: number;
+  rentalsEarned?: number; // studio share of gross actually banked
+  legsMultiplier?: number;
+  franchiseId?: string;
+  franchiseKind?: 'ORIGINAL' | 'SEQUEL' | 'SPINOFF' | 'UNIVERSE';
+  ipValue?: number;
+  finance?: { equityPct: number; debtPct: number; incentivePct: number; presalePct: number; debtOwed: number; interestRate: number };
+  pendingDecision?: StudioDecision;
+  dramaLog?: string[];
+  auctionBids?: StudioAuctionBid[];
+  streamingDeal?: { platform: string; cash: number; prestige: number; termYears: number };
+  incubatorCastIds?: string[];
+}
+
+export interface StudioDecision {
+  id: string;
+  kind: 'SET_DRAMA' | 'CASTING' | 'POACH' | 'BIDDING_WAR' | 'TEST_SCREENING';
+  title: string;
+  body: string;
+  week: number;
+  year: number;
+  choices: { id: string; label: string; cost: number; buzzDelta: number; qualityDelta: number; moraleDelta: number; note: string }[];
+}
+
+export interface StudioAuctionBid {
+  platform: string;
+  logoUrl?: string;
+  cash: number;
+  prestige: number; // 0-100 brand/awards value of the home
+  termYears: number;
+  marketingCommitment: number;
+  note: string;
+}
+
+export interface StudioStaffMember {
+  id: string;
+  name: string;
+  role: 'HEAD_OF_PRODUCTION' | 'MARKETING_CHIEF' | 'CFO' | 'TALENT_SCOUT' | 'FRANCHISE_ARCHITECT';
+  skill: number; // 10-100
+  weeklySalary: number;
+  loyalty: number; // 0-100, low loyalty = poach risk
+  hiredWeek: number;
+  hiredYear: number;
+}
+
+export interface StudioIncubatorTalent {
+  id: string;
+  name: string;
+  craft: 'ACTOR' | 'DIRECTOR' | 'WRITER';
+  rating: number;
+  potential: number; // hidden ceiling band shown as scout grade
+  weeklyRetainer: number;
+  signedWeek: number;
+  signedYear: number;
+  breakout: boolean;
+  poached?: boolean;
+}
+
+export interface StudioRival {
+  id: string;
+  name: string;
+  tier: 'INDIE' | 'MINI_MAJOR' | 'MAJOR';
+  prestige: number;
+  aggression: number; // 0-100 poaching / bidding behaviour
+  slate: { title: string; genre: string; weekOfYear: number; year: number; strength: number }[];
 }
 
 export interface StudioEquipment {
@@ -1000,4 +1087,20 @@ export interface PersonalStudioState {
   equipment: StudioEquipment[];
   financials: StudioFinancialEntry[];
   sold: boolean;
+  // --- Roadmap 6 ---
+  logoMark?: string; // chosen emblem id
+  logoColor?: string;
+  motto?: string;
+  prestige?: number; // 0-1000 earned from releases, awards homes, franchises
+  lotTier?: number; // 1 indie lot .. 4 major lot
+  staff?: StudioStaffMember[];
+  incubator?: StudioIncubatorTalent[];
+  rivals?: StudioRival[];
+  eventLog?: string[]; // real studio events only, newest first
+  debtOwed?: number;
+  insolventWeeks?: number;
+  bankrupt?: boolean;
+  pendingStudioDecision?: StudioDecision;
+  foundedWeek?: number;
+  foundedYear?: number;
 }
