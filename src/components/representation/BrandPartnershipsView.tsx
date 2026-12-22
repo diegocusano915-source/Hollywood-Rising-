@@ -9,6 +9,7 @@ import { RepresentationFullState, BrandDealOffer } from '../../types/representat
 import { RepresentationService } from '../../services/representationService';
 import { Handshake, ArrowLeft, Check, X, Clock, DollarSign, Award, Tag } from 'lucide-react';
 import { ExclusivityService } from '../../services/exclusivityService';
+import { signDeal, doDeliverable, buyoutDeal, buyoutCost, conflictCheck, absWeekOf } from '../../services/endorsementEngine';
 
 interface BrandPartnershipsViewProps {
   representationState: RepresentationFullState;
@@ -21,64 +22,63 @@ export const BrandPartnershipsView: React.FC<BrandPartnershipsViewProps> = ({
   onRefresh,
   onBack,
 }) => {
-  const { player } = useGame();
+  const { player, updatePlayer } = useGame();
   const offers = representationState.brandOffers;
 
   const [filter, setFilter] = useState<'PENDING' | 'ACTIVE' | 'HISTORY'>('PENDING');
 
   const pendingOffers = offers.filter((o) => o.status === 'OFFER_PENDING');
   const activeDeals = offers.filter((o) => o.status === 'ACTIVE');
-  const historyDeals = offers.filter((o) => o.status === 'COMPLETED' || o.status === 'DECLINED');
+  const historyDeals = offers.filter((o) => o.status === 'COMPLETED' || o.status === 'DECLINED' || o.status === 'TERMINATED' || o.status === 'EXPIRED');
 
-  // Accept Brand Deal
+  // Accept: one deals system — conflict check, tier/fan/rep gates,
+  // signing bonus credited to the bank immediately.
   const handleAcceptOffer = (offerId: string) => {
     const state = RepresentationService.getState();
     const deal = state.brandOffers.find((o) => o.id === offerId);
     if (!deal) return;
-
-    // EXCLUSIVITY: competing categories are locked by active clauses
-    const blockReason = ExclusivityService.offerBlockReason(deal.brandName, deal.brandCategory, player.dateWeek, player.dateYear);
-    if (blockReason) {
-      alert(`EXCLUSIVITY LOCKED
-
-${blockReason}
-
-You cannot sign a competing ${deal.brandCategory} deal while an exclusive clause is active.`);
-      return;
-    }
-
-    deal.status = 'ACTIVE';
-
-    // Record the exclusivity clause: this category is now locked to this brand
+    const res = signDeal(state.brandOffers, offerId, {
+      fameXp: player.fameXp || 0, fans: player.fans || 0,
+      reputation: state.reputation.publicReputation,
+      absWeek: absWeekOf(player.dateWeek, player.dateYear),
+    });
+    if (!res.success) { alert(res.message); return; }
     ExclusivityService.recordClause({
-      source: 'ENDORSEMENT',
-      brandName: deal.brandName,
-      category: deal.brandCategory,
-      startWeek: player.dateWeek,
-      startYear: player.dateYear,
-      durationWeeks: deal.contractLengthWeeks,
-      dealFee: deal.weeklyPayment * 52,
+      source: deal.kind === 'SPONSORSHIP' ? 'SPONSORSHIP' : 'ENDORSEMENT',
+      brandName: deal.brandName, category: deal.brandCategory,
+      startWeek: player.dateWeek, startYear: player.dateYear,
+      durationWeeks: deal.contractLengthWeeks, dealFee: deal.weeklyPayment * 52,
       linkedDealId: deal.id,
-      description: `Endorsement: ${deal.brandName} (${deal.brandCategory}) — $${deal.weeklyPayment.toLocaleString()}/wk`,
+      description: `${deal.kind === 'SPONSORSHIP' ? 'Sponsorship' : 'Endorsement'}: ${deal.brandName} (${deal.brandCategory}) — $${deal.weeklyPayment.toLocaleString()}/wk`,
     });
     deal.dateSigned = `Week ${player.dateWeek}, ${player.dateYear}`;
     state.reputation.publicReputation = Math.min(100, state.reputation.publicReputation + 3);
-
-    // Archive contract
     state.contractsArchive.unshift({
-      id: `contract_brand_${deal.id}`,
-      title: `Brand Partnership: ${deal.brandName}`,
-      contractType: 'ENDORSEMENT',
+      id: `contract_brand_${deal.id}`, title: `Brand Deal: ${deal.brandName}`,
+      contractType: deal.kind === 'SPONSORSHIP' ? 'SPONSORSHIP' : 'ENDORSEMENT',
       counterparty: deal.brandName,
       valueText: `$${deal.weeklyPayment.toLocaleString()}/wk ($${deal.totalValue.toLocaleString()} total)`,
-      dateSigned: `Week ${player.dateWeek}, ${player.dateYear}`,
-      status: 'ACTIVE',
-      details: deal.deliverables,
+      dateSigned: deal.dateSigned, status: 'ACTIVE', details: deal.deliverables,
     });
-
     RepresentationService.saveState(state);
-    alert(`🤝 Signed Brand Partnership with ${deal.brandName}! Payouts: $${deal.weeklyPayment.toLocaleString()}/week.`);
+    if (res.signingBonusDue > 0) updatePlayer({ money: (player.money || 0) + res.signingBonusDue });
+    alert(`🤝 ${res.message}${res.warning ? `\n⚠️ ${res.warning}` : ''}`);
     onRefresh();
+  };
+
+  const handleDeliverable = (dealId: string) => {
+    const state = RepresentationService.getState();
+    const res = doDeliverable(state.brandOffers, dealId);
+    RepresentationService.saveState(state);
+    alert(res.message); onRefresh();
+  };
+
+  const handleBuyout = (dealId: string) => {
+    const state = RepresentationService.getState();
+    const res = buyoutDeal(state.brandOffers, dealId, player.money || 0);
+    if (res.success) updatePlayer({ money: (player.money || 0) - res.cost });
+    RepresentationService.saveState(state);
+    alert(res.message); onRefresh();
   };
 
   // Decline Brand Deal
@@ -166,6 +166,13 @@ You cannot sign a competing ${deal.brandCategory} deal while an exclusive clause
                     <div className="grid grid-cols-2 gap-2 text-[11px] text-gray-400 pt-2 border-t border-white/10">
                       <div>Length: <span className="text-white font-bold">{deal.contractLengthWeeks} Weeks</span></div>
                       <div>Total Value: <span className="text-emerald-400 font-bold">${deal.totalValue.toLocaleString()}</span></div>
+                      <div>Tier: <span className="text-white font-bold">{deal.tier || 'National'}{deal.kind === 'SPONSORSHIP' ? ' · Sponsorship' : ''}{deal.isRenewal ? ' · Renewal' : ''}{deal.isPoach ? ' · Poach offer' : ''}</span></div>
+                      <div>Signing bonus: <span className="text-emerald-400 font-bold">${(deal.signingBonus || 0).toLocaleString()}</span></div>
+                      <div>Fan bonus: <span className="text-white font-bold">${(deal.bonusAmount || 0).toLocaleString()} at {(deal.bonusTargetFans || 0).toLocaleString()} fans</span></div>
+                      <div>Deliverables: <span className="text-white font-bold">{deal.deliverablesPerMonth || 1}/month{deal.moralsClause ? ' · morals clause' : ''}</span></div>
+                      {(() => { const c = conflictCheck(offers, deal); return c.blocked
+                        ? <div className="col-span-2 text-rose-300 font-bold">🔒 {c.reason}</div>
+                        : c.warning ? <div className="col-span-2 text-amber-300 font-bold">⚠️ {c.warning}</div> : null; })()}
                     </div>
                   </div>
 
@@ -207,7 +214,17 @@ You cannot sign a competing ${deal.brandCategory} deal while an exclusive clause
                   </div>
                   <p className="text-xs text-gray-300">{deal.deliverables}</p>
                   <div className="text-xs text-emerald-400 font-black">
-                    Weekly Income: +${deal.weeklyPayment.toLocaleString()}
+                    Weekly Income: +${deal.weeklyPayment.toLocaleString()} · {deal.tier || 'National'} {deal.brandCategory} exclusive · paid ${(deal.totalPaid || 0).toLocaleString()} so far
+                  </div>
+                  <div className="text-[11px] text-gray-400">
+                    Deliverables this month: {deal.deliverablesDoneThisMonth || 0}/{deal.deliverablesPerMonth || 1}
+                    {(deal.missedDeliverables || 0) > 0 ? ` · missed months ${deal.missedDeliverables}/3` : ''}
+                    {deal.moralsClause ? ' · morals clause' : ''}
+                    {!deal.bonusPaid && deal.bonusTargetFans ? ` · $${(deal.bonusAmount || 0).toLocaleString()} bonus at ${deal.bonusTargetFans.toLocaleString()} fans` : ''}
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => handleDeliverable(deal.id)} className="flex-1 py-2 rounded-xl bg-emerald-400 text-black font-black text-xs cursor-pointer">Do deliverable</button>
+                    <button onClick={() => handleBuyout(deal.id)} className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-gray-200 font-bold text-xs cursor-pointer">Buy out (${buyoutCost(deal).toLocaleString()})</button>
                   </div>
                 </div>
               ))}

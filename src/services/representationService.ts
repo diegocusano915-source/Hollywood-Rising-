@@ -8,6 +8,7 @@ import { AgentInfo, ManagerInfo } from '../types/game';
 import { AGENT_POOL, MANAGER_POOL, NPC_FAN_NAMES, NPC_CELEBRITY_POOL, BLOGGER_HANDLES } from '../database/representationDatabase';
 import { FanClubTierId } from '../types/representation';
 import { publicistEffect, lawyerEffect, managerBrandBoost, normalizeManagerCommission, backendAudit } from './representationRealisticService';
+import { processDealsWeek, migrateSponsorships, makeOffer, tierForPlayer, conflictCheck, absWeekOf } from './endorsementEngine';
 import {
   RepresentationFullState,
   PRAgencyTier,
@@ -208,6 +209,11 @@ export class RepresentationService {
           charities: Array.isArray(parsed.charities) ? parsed.charities : defaultState.charities,
         };
 
+        // Roadmap 7: sponsorships merged into the one deals system.
+        if (merged.sponsorships.length > 0) {
+          migrateSponsorships(merged.brandOffers, merged.sponsorships);
+          merged.sponsorships = [];
+        }
         this.cachedState = merged;
         return merged;
       }
@@ -293,88 +299,45 @@ export class RepresentationService {
       return camp;
     });
 
-    // 4. Process Active Brand Deals
-    state.brandOffers = state.brandOffers.map((offer) => {
-      if (offer.status === 'ACTIVE') {
-        weeklyEarnings += offer.weeklyPayment; // gross; manager commission is a bank-line expense
-        if (player.representation?.manager?.signed) {
-          const pct = normalizeManagerCommission(player.representation.manager.commissionPercent, player.representation.manager.tier || 1);
-          commissionLines.push({ role: 'Manager', name: player.representation.manager.name, percent: pct, amount: Math.floor(offer.weeklyPayment * pct / 100) });
-        }
-        const rem = offer.weeksRemaining - 1;
-        if (rem <= 0) {
-          notifications.push(`🤝 Brand Partnership with ${offer.brandName} successfully completed!`);
-          return { ...offer, weeksRemaining: 0, status: 'COMPLETED' };
-        }
-        return { ...offer, weeksRemaining: rem };
+    // 4-6. ONE DEALS SYSTEM (roadmap 7): endorsements + sponsorships.
+    // Category exclusivity, tiers, signing/fan bonuses, deliverables,
+    // morals clause, renewal/poach, over-endorsement reputation.
+    {
+      const activeScandal = state.pr.scandals.find((sc) => !sc.resolved);
+      const dealCtx = {
+        fameXp: player.fameXp || 0, fans: player.fans || 0,
+        reputation: state.reputation.publicReputation,
+        absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026),
+        scandalSeverity: activeScandal ? activeScandal.severity : null,
+      };
+      const tick = processDealsWeek(state.brandOffers, dealCtx);
+      weeklyEarnings += tick.earnings;
+      weeklyExpenses += tick.expenses;
+      notifications.push(...tick.notifications);
+      if (tick.reputationDelta !== 0) {
+        state.reputation.publicReputation = Math.max(0, Math.min(100, state.reputation.publicReputation + tick.reputationDelta));
       }
-      return offer;
-    });
+      if (tick.newOffers.length) state.brandOffers.unshift(...tick.newOffers);
+      if (tick.earnings > 0 && player.representation?.manager?.signed) {
+        const pct = normalizeManagerCommission(player.representation.manager.commissionPercent, player.representation.manager.tier || 1);
+        commissionLines.push({ role: 'Manager', name: player.representation.manager.name, percent: pct, amount: Math.floor(tick.earnings * pct / 100) });
+      }
 
-    // 5. Generate Brand Offers if Player Has Earned Fame - BALANCED TIER 1 (requires Fame 200 + 1 movie + 1000 fans, no offers first 4 weeks)
-    const hasCompletedMovieForBrand = (player.moviesCompleted || 0) >= 2;
-    const hasFanBaseForBrand = (player.fans || 0) >= 2000;
-    const meetsFameForBrand = player.fameXp >= 300; // Level 2
-    const isIncubationPeriod = player.fameXp < 300; // Level 2 - no brands until Level 2
-    if (meetsFameForBrand && hasCompletedMovieForBrand && hasFanBaseForBrand && !isIncubationPeriod) {
-      const activePendingCount = state.brandOffers.filter(
-        (b) => b.status === 'OFFER_PENDING' || b.status === 'ACTIVE'
-      ).length;
-
+      // Offer generation: tier earned by fame/fans/rep, category not locked.
+      const pendingActive = state.brandOffers.filter((b) => b.status === 'OFFER_PENDING' || b.status === 'ACTIVE').length;
       const brandBoost = managerBrandBoost(player.representation?.manager?.signed ? player.representation.manager : null);
-      if (activePendingCount < 2 && Math.random() < 0.20 * brandBoost.offerChanceMult) {
-        const generatedOffer = this.generateBrandOfferForPlayer(player);
-        if (generatedOffer) {
-          state.brandOffers.unshift(generatedOffer);
-          notifications.push(`📩 New Brand Partnership offer received from ${generatedOffer.brandName}!`);
-        }
+      const earnedTier = tierForPlayer(dealCtx.fameXp, dealCtx.fans, dealCtx.reputation);
+      if (earnedTier !== 'Local' && (player.moviesCompleted || 0) >= 2 && pendingActive < 3 && Math.random() < 0.20 * brandBoost.offerChanceMult) {
+        const offer = this.generateBrandOfferForPlayer(player, state);
+        if (offer) { state.brandOffers.unshift(offer); notifications.push(`📩 New ${offer.tier} ${offer.brandCategory} offer from ${offer.brandName}: $${offer.weeklyPayment.toLocaleString()}/wk + $${(offer.signingBonus || 0).toLocaleString()} signing bonus.`); }
       }
-    }
-
-    // 6. Generate Major Sponsorship Offers - MANAGER-GATED (corporate sponsorships only
-    // come through your Personal Manager; Fame 800 + 5 movies + 10000 fans + SAG also required)
-    const hasCompletedMoviesForSponsor = (player.moviesCompleted || 0) >= 5;
-    const hasFanBaseForSponsor = (player.fans || 0) >= 10000;
-    const isSagForSponsor = player.isUnionMember === true;
-    const meetsFameForSponsor = player.fameXp >= 800;
-    const hasManagerForSponsor = !!player.representation?.manager?.signed;
-    if (hasManagerForSponsor && meetsFameForSponsor && hasCompletedMoviesForSponsor && hasFanBaseForSponsor && isSagForSponsor) {
-      const activeSponsorsCount = state.sponsorships.filter((s) => s.status === 'ACTIVE' || s.status === 'OFFER').length;
-      if (activeSponsorsCount < 1 && Math.random() < 0.15) {
-        const sponsorOffer = this.generateSponsorshipOfferForPlayer(player);
-        if (sponsorOffer) {
-          state.sponsorships.unshift(sponsorOffer);
-          notifications.push(`🎯 Major Sponsorship offer received from ${sponsorOffer.sponsorName} (via ${player.representation.manager.name})!`);
-        }
+      // Major sponsorships: same system, kind SPONSORSHIP, manager-gated.
+      const hasSponsorOffer = state.brandOffers.some((b) => b.kind === 'SPONSORSHIP' && (b.status === 'ACTIVE' || b.status === 'OFFER_PENDING'));
+      if (!hasSponsorOffer && player.representation?.manager?.signed && dealCtx.fameXp >= 800
+          && (player.moviesCompleted || 0) >= 5 && dealCtx.fans >= 10000 && player.isUnionMember && Math.random() < 0.15) {
+        const offer = this.generateSponsorshipOfferForPlayer(player, state);
+        if (offer) { state.brandOffers.unshift(offer); notifications.push(`🎯 Major sponsorship offer from ${offer.brandName} (via ${player.representation.manager.name}): $${offer.weeklyPayment.toLocaleString()}/wk, ${offer.brandCategory} exclusivity.`); }
       }
-    }
-
-    // 6b. ACTIVE MAJOR SPONSORSHIP PAYOUTS (real weekly money, manager takes his cut)
-    if (state.sponsorships.length > 0) {
-      const criticalScandalActive = state.pr.scandals.some((sc) => !sc.resolved && sc.severity === 'CRITICAL');
-      state.sponsorships = state.sponsorships.map((sp) => {
-        if (sp.status === 'ACTIVE' && sp.weeksRemaining > 0) {
-          sp.weeksRemaining -= 1;
-          if (criticalScandalActive) {
-            notifications.push(`⏸️ ${sp.sponsorName} paused payouts while your CRITICAL scandal is active.`);
-            return sp;
-          }
-          const pay = sp.weeklyValue || 0;
-          let mgrCut = 0;
-          if (player.representation?.manager?.signed) {
-            const pct = normalizeManagerCommission(player.representation.manager.commissionPercent, player.representation.manager.tier || 1);
-            mgrCut = Math.floor(pay * pct / 100);
-            commissionLines.push({ role: 'Manager', name: player.representation.manager.name, percent: pct, amount: mgrCut });
-          }
-          weeklyEarnings += pay; // gross; commission expensed via bank line
-          notifications.push(`💰 ${sp.sponsorName} sponsorship paid $${pay.toLocaleString()} gross this week${mgrCut > 0 ? ` (manager commission -$${mgrCut.toLocaleString()} as bank line)` : ''}.`);
-          if (sp.weeksRemaining <= 0) {
-            sp.status = 'EXPIRED';
-            notifications.push(`✅ Sponsorship concluded: ${sp.sponsorName}.`);
-          }
-        }
-        return sp;
-      });
     }
 
     // 7. FAN CLUB — REBUILT: 5 tiers, yearly dues paid in weekly installments, real feed
@@ -597,68 +560,45 @@ export class RepresentationService {
     return { weeklyEarnings, weeklyExpenses, prWeeklyCost, lawWeeklyCost, fanClubDues, merchProfit, notifications, newScandal, commissionLines, fanDelta: (player.fans || 0) - fansAtStart, legalCosts };
   }
 
-  // Generate realistic Brand Offers based on player stats
-  private static generateBrandOfferForPlayer(player: Player): BrandDealOffer | null {
-    const BRANDS: { name: string; category: BrandDealOffer['brandCategory']; logoUrl: string; deliverable: string }[] = [
-      { name: 'Balenciaga', category: 'Fashion', logoUrl: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?w=150', deliverable: 'Red Carpet Gala Wardrobe & Billboard Campaign' },
-      { name: 'Gucci', category: 'Fashion', logoUrl: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=150', deliverable: 'Global Milan Fashion Week Brand Ambassadorship' },
-      { name: 'Rolex', category: 'Luxury Watch', logoUrl: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=150', deliverable: 'Exclusive Oscar Night Timepiece Placement' },
-      { name: 'Apple Vision', category: 'Tech', logoUrl: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150', deliverable: 'Spatial Cinema Product Endorsement' },
-      { name: 'Perrier', category: 'Beverage', logoUrl: 'https://images.unsplash.com/photo-1527661591475-527312dd65f5?w=150', deliverable: 'Cannes Film Festival Hospitality Sponsorship' },
-      { name: 'Porsche', category: 'Automotive', logoUrl: 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=150', deliverable: 'Malibu Driving Commercial & Social Media Spot' },
-      { name: 'Sephora Beauty', category: 'Beauty', logoUrl: 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=150', deliverable: 'Signature Fragrance & Makeup Collection Line' },
+  // Tier-earned brand offer; never for a category already locked exclusive.
+  private static generateBrandOfferForPlayer(player: Player, state: RepresentationFullState): BrandDealOffer | null {
+    const BRANDS: { name: string; category: BrandDealOffer['brandCategory']; deliverable: string }[] = [
+      { name: 'Balenciaga', category: 'Fashion', deliverable: 'Red Carpet Gala Wardrobe & Billboard Campaign' },
+      { name: 'Gucci', category: 'Fashion', deliverable: 'Milan Fashion Week Brand Ambassadorship' },
+      { name: 'Rolex Geneva', category: 'Luxury Watch', deliverable: 'Exclusive Oscar Night Timepiece Placement' },
+      { name: 'Apple Vision', category: 'Tech', deliverable: 'Spatial Cinema Product Endorsement' },
+      { name: 'Perrier', category: 'Beverage', deliverable: 'Cannes Film Festival Hospitality' },
+      { name: 'Porsche', category: 'Automotive', deliverable: 'Malibu Driving Commercial & Social Spot' },
+      { name: 'Sephora Beauty', category: 'Beauty', deliverable: 'Signature Fragrance & Makeup Line' },
+      { name: 'Nike Athletics', category: 'Athletics', deliverable: 'Commercial shoot + training content' },
     ];
-
-    const chosen = BRANDS[Math.floor(Math.random() * BRANDS.length)];
-    const id = `brand_offer_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
-
-    const weeklyPayment = Math.floor((300 + (player.fameXp || 0) * 12 + Math.random() * 200) * managerBrandBoost(player.representation?.manager?.signed ? player.representation.manager : null).valueMult);
-    const lengthWeeks = [4, 8, 12, 26][Math.floor(Math.random() * 4)];
-
-    return {
-      id,
-      brandName: chosen.name,
-      brandCategory: chosen.category,
-      brandLogoUrl: chosen.logoUrl,
-      contractLengthWeeks: lengthWeeks,
-      weeklyPayment,
-      totalValue: weeklyPayment * lengthWeeks,
-      requiredFame: Math.max(10, player.fameXp - 5),
-      requiredReputation: 40,
-      status: 'OFFER_PENDING',
-      weeksRemaining: lengthWeeks,
-      deliverables: chosen.deliverable,
-    };
+    const ctx = { fameXp: player.fameXp || 0, fans: player.fans || 0, reputation: state.reputation.publicReputation, absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026) };
+    const tier = tierForPlayer(ctx.fameXp, ctx.fans, ctx.reputation);
+    const open = BRANDS.filter((b) => !conflictCheck(state.brandOffers, { brandName: b.name, brandCategory: b.category, tier }).blocked
+      && !state.brandOffers.some((d) => d.brandName === b.name && d.status === 'OFFER_PENDING'));
+    if (!open.length) return null;
+    const chosen = open[Math.floor(Math.random() * open.length)];
+    const boost = managerBrandBoost(player.representation?.manager?.signed ? player.representation.manager : null);
+    return makeOffer({ brandName: chosen.name, brandCategory: chosen.category, tier, deliverables: chosen.deliverable, payMult: boost.valueMult }, ctx);
   }
 
-  // Generate Major Sponsorship Offers
-  private static generateSponsorshipOfferForPlayer(player: Player): MajorSponsorship | null {
-    const SPONSORS: { name: string; category: MajorSponsorship['category']; perk: string }[] = [
-      { name: 'Nike Worldwide', category: 'Sports Brands', perk: 'Custom Signature Footwear Line & $50,000 Annual Apparel Allowance' },
-      { name: 'Mercedes-Maybach', category: 'Cars', perk: 'Complimentary Chauffeur V12 Maybach Sedan for all Hollywood Events' },
-      { name: 'Leica Cameras', category: 'Technology', perk: 'Custom 24K Gold Leica M11 Camera & Cannes Festival Lounge VIP Access' },
-      { name: 'Omega Watches', category: 'Luxury Brands', perk: 'Custom Tourbillon Timepiece & Private Jet Flight Hours' },
-      { name: 'Chanel Haute Couture', category: 'Fashion', perk: 'Exclusive Met Gala Wardrobe Design & Paris Front-Row Seats' },
-      { name: 'Sony Pictures Streaming', category: 'Streaming', perk: 'First-Look Producer Deal & Custom Bel-Air Screening Room Setup' },
+  // Major sponsorship = same deals system, kind SPONSORSHIP, 52-week term.
+  private static generateSponsorshipOfferForPlayer(player: Player, state: RepresentationFullState): BrandDealOffer | null {
+    const SPONSORS: { name: string; category: BrandDealOffer['brandCategory']; perk: string }[] = [
+      { name: 'Nike Worldwide', category: 'Athletics', perk: 'Custom Signature Footwear Line & apparel allowance' },
+      { name: 'Mercedes-Maybach', category: 'Automotive', perk: 'Chauffeur Maybach for all Hollywood events' },
+      { name: 'Leica Cameras', category: 'Tech', perk: 'Custom camera & Cannes Festival Lounge access' },
+      { name: 'Omega Watches', category: 'Luxury Watch', perk: 'Custom tourbillon timepiece & private jet hours' },
+      { name: 'Chanel Haute Couture', category: 'Fashion', perk: 'Met Gala wardrobe & Paris front-row seats' },
     ];
-
-    const chosen = SPONSORS[Math.floor(Math.random() * SPONSORS.length)];
-    const id = `spons_offer_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
-    const weeklyVal = Math.floor(500 + (player.fameXp || 0) * 8 + Math.random() * 300); // Balanced: was 400+fame*120
-
-    return {
-      id,
-      sponsorName: chosen.name,
-      category: chosen.category,
-      annualValue: weeklyVal * 52,
-      weeklyValue: weeklyVal,
-      perksDescription: chosen.perk,
-      requiredFameXp: 40,
-      requiredMoviesCount: 1,
-      status: 'OFFER',
-      weeksRemaining: 52,
-    };
+    const ctx = { fameXp: player.fameXp || 0, fans: player.fans || 0, reputation: state.reputation.publicReputation, absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026) };
+    const tier = tierForPlayer(ctx.fameXp, ctx.fans, ctx.reputation);
+    const open = SPONSORS.filter((b) => !conflictCheck(state.brandOffers, { brandName: b.name, brandCategory: b.category, tier }).blocked);
+    if (!open.length) return null;
+    const chosen = open[Math.floor(Math.random() * open.length)];
+    return makeOffer({ brandName: chosen.name, brandCategory: chosen.category, tier, kind: 'SPONSORSHIP', termWeeks: 52, deliverables: chosen.perk, payMult: 1.5 }, ctx);
   }
+
 
   // Sync Contracts Archive
   private static syncContractsArchive(
