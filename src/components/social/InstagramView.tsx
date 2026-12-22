@@ -21,6 +21,7 @@ import {
   InstagramCreatorPost,
   PremiumService,
 } from '../../services/socialsService';
+import { fmtNum } from '../../services/instagramRealisticService';
 
 const POST_TYPES: Array<{ t: InstagramCreatorPost['postType']; icon: string; name: string; meta: string; lockFollowers?: number }> = [
   { t: 'BTS', icon: '🎠', name: 'BTS Carousel', meta: 'needs movie live' },
@@ -106,6 +107,12 @@ export const InstagramView: React.FC<{ onBack: () => void }> = () => {
     showFb(res.message, res.success);
     if (res.success) setPayoutAmt('');
     refresh();
+  };
+
+  const igr = state.instagramRealistic;
+  const doIgAction = (action:'STORY'|'REEL'|'CLOSE_FRIENDS'|'BRAND_DEAL', opts?:any) => {
+    const res = SocialsService.igRealisticAction(action, player, opts);
+    showFb(res.message, res.success); refresh();
   };
 
   return (
@@ -342,6 +349,48 @@ export const InstagramView: React.FC<{ onBack: () => void }> = () => {
       {/* ================= HOME (graded creator posts) ================= */}
       {tab === 'HOME' && (
         <div className="px-3 space-y-2.5">
+          {/* REALISTIC IG: separate followers, event-only visual feed */}
+          <div className="rounded-2xl border border-pink-400/30 bg-black/40 p-3 space-y-2">
+            <div className="flex justify-between items-center">
+              <b className="text-[10px] text-pink-200">📸 {followers.toLocaleString()} IG followers {igr?.verified ? '✓' : ''}</b>
+              <span className="text-[7px] text-gray-500">SEPARATE FROM HOMEPAGE + X</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button onClick={()=>doIgAction('STORY')} className="py-2 rounded-lg bg-pink-500/15 border border-pink-400/40 text-[8.5px] font-black text-pink-200 cursor-pointer">⭕ STORY POLL</button>
+              <button onClick={()=>doIgAction('REEL',{hookQuality:55+Math.floor(Math.random()*40),trendJack:!!latestMovie})} className="py-2 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/40 text-[8.5px] font-black text-fuchsia-200 cursor-pointer">🎬 POST REEL</button>
+              <button onClick={()=>doIgAction('CLOSE_FRIENDS')} className="py-2 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-[8.5px] font-black text-emerald-200 cursor-pointer">🟢 CLOSE FRIENDS</button>
+            </div>
+            {(igr?.hashtags||[]).length>0 && <p className="text-[8px] text-sky-300">{igr!.hashtags.map(h=>`${h.tag} (${fmtNum(h.posts)})`).join(' · ')}</p>}
+            {(igr?.brandDeals||[]).filter(d=>d.status==='OFFERED').map(d=>(
+              <div key={d.id} className="flex items-center gap-2 bg-amber-500/10 border border-amber-400/30 rounded-xl px-2.5 py-2">
+                <img src={d.logo} alt="" className="w-8 h-8 rounded-lg object-cover" />
+                <span className="flex-1 text-[9px] text-amber-200"><b>{d.brandName}</b> offers <b>${d.price.toLocaleString()}</b> · {d.deliverable}</span>
+                <button onClick={()=>doIgAction('BRAND_DEAL',{dealId:d.id})} className="text-[8.5px] font-black bg-amber-400 text-black rounded-lg px-2.5 py-1.5 cursor-pointer">ACCEPT</button>
+              </div>
+            ))}
+            {(igr?.notifications||[]).slice(0,3).map(n=><p key={n.id} className="text-[8.5px] text-gray-300">🔔 {n.text}</p>)}
+          </div>
+          {(igr?.feed||[]).slice(0,12).map(post=>(
+            <div key={post.id} className="rounded-2xl border border-white/10 bg-black/40 overflow-hidden">
+              <div className="flex items-center gap-2 px-3 py-2">
+                <img src={post.authorAvatar} alt="" className="w-8 h-8 rounded-full object-cover border border-pink-400/50" />
+                <div className="flex-1 min-w-0">
+                  <b className="text-[10px] text-white block truncate">{post.authorName} {post.badge!=='NONE'?'✓':''}</b>
+                  <span className="text-[7.5px] text-gray-500">{post.authorHandle} · {fmtNum(post.authorFollowers)} followers · {post.kind}{post.explore?' · EXPLORE':''}{post.sponsored?' · Paid partnership':''}</span>
+                </div>
+              </div>
+              <img src={post.image} alt="" className="w-full h-52 object-cover" loading="lazy" />
+              <div className="px-3 py-2 space-y-1">
+                <p className="text-[10px] text-gray-100"><b>{post.authorHandle}</b> {post.caption} <span className="text-sky-300">{post.hashtags.join(' ')}</span></p>
+                <p className="text-[8px] text-gray-500">❤️ {fmtNum(post.likes)} · 💬 {fmtNum(post.commentsCount)} · 📌 {fmtNum(post.saves)} · ↗ {fmtNum(post.shares)}{post.views?` · 👁 ${fmtNum(post.views)}`:''}{post.pollYesPct?` · poll ${post.pollYesPct}% drama`:''}</p>
+                {(igr?.comments[post.id]||[]).slice(0,3).map(c=>(
+                  <p key={c.id} className="text-[8.5px] text-gray-300">{c.pinned?'📌 ':''}<b>{c.authorHandle}</b> {c.text} <span className="text-gray-600">❤️{fmtNum(c.likes)}</span></p>
+                ))}
+              </div>
+            </div>
+          ))}
+          {(igr?.feed||[]).length===0 && <p className="text-[9px] text-gray-500 text-center py-3">Quiet feed — nothing real has happened yet. Post a story/reel or release a film.</p>}
+
           {creatorPosts.length === 0 ? (
             <div className="text-center py-10 rounded-2xl border border-white/10 bg-black/30">
               <span className="text-3xl block">📸</span>

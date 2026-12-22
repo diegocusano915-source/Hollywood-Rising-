@@ -14,6 +14,10 @@ import {
   publishWriterDraft, seededRng, calcXPayout, deletePlayerPost,
   followBackStan, hostSpaces, setReplyLimit, leaderboard,
 } from './twitterRealisticService';
+import {
+  IgRealisticState, IgEvent, createIgRealisticState, migrateIgRealisticState,
+  processIgWeek, postIgStory, postIgReel, postCloseFriends, acceptBrandDeal,
+} from './instagramRealisticService';
 
 export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
@@ -675,6 +679,8 @@ export interface SocialsState {
   playerCoinHype?: { symbol: string; coinName: string; weeksLeft: number };
   /** TWITTER REALISTIC v5 — persistent NPCs/feed/comments/notifications. */
   twitterRealistic?: XRealisticState;
+  /** INSTAGRAM REALISTIC v5 — persistent NPCs/feed/stories/reels/deals. */
+  instagramRealistic?: IgRealisticState;
 }
 
 /** @deprecated Fake envelope removed (Twitter Realistic v5): no invented
@@ -984,6 +990,10 @@ export class SocialsService {
           if (!this.state.youtubeChannelHealth) this.state.youtubeChannelHealth = 'Good Standing';
           if (!this.state.npcYouTubeChannels) this.state.npcYouTubeChannels = DEFAULT_NPC_YOUTUBE_CHANNELS;
           this.state.twitterRealistic = migrateXRealisticState(this.state.twitterRealistic);
+          this.state.instagramRealistic = migrateIgRealisticState(this.state.instagramRealistic);
+          // Kill seeded fake IG stories/reels (invented 1.25M/3.4M views)
+          this.state.instagramStories = (this.state.instagramStories||[]).filter((x:any)=>!['st_1','st_2'].includes(x.id));
+          this.state.instagramReels = (this.state.instagramReels||[]).filter((x:any)=>!['reel_1','reel_2'].includes(x.id));
           // Kill seeded fake trends from old saves.
           if (Array.isArray(this.state.trendingTopics) && this.state.trendingTopics.includes('#OscarBuzz')) this.state.trendingTopics = this.state.twitterRealistic.trends.map((t) => t.tag);
           if (!this.state.socialAccounts) this.state.socialAccounts = {};
@@ -1210,50 +1220,8 @@ export class SocialsService {
       postsRemainingThisWeek: 2,
 
       instagramPosts: [],
-      instagramStories: [
-        {
-          id: 'st_1',
-          authorName: 'Hollywood Pulse',
-          authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop',
-          badge: 'BLUE',
-          mediaUrl: 'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=600&auto=format&fit=crop',
-          caption: 'Red carpet glamour at the Hollywood premier gala tonight!',
-          timestamp: '2h ago',
-          seen: false,
-        },
-        {
-          id: 'st_2',
-          authorName: 'Warner Bros Studios',
-          authorAvatar: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=100&auto=format&fit=crop',
-          badge: 'GOLD',
-          mediaUrl: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop',
-          caption: 'Soundstage 4 setup complete. Major production rolling next week! 🎬',
-          timestamp: '5h ago',
-          seen: false,
-        },
-      ],
-      instagramReels: [
-        {
-          id: 'reel_1',
-          title: 'Behind the Stunts: Practical FX vs CGI',
-          videoThumbnail: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=600&auto=format&fit=crop',
-          audioTag: 'Original Audio - Stunt Coordinator Guild',
-          views: 1250000,
-          likes: 98000,
-          commentsCount: 2400,
-          durationSec: 30,
-        },
-        {
-          id: 'reel_2',
-          title: 'Hollywood Red Carpet Transformation',
-          videoThumbnail: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?w=600&auto=format&fit=crop',
-          audioTag: 'Trending - Glamour Beats V2',
-          views: 3400000,
-          likes: 245000,
-          commentsCount: 6800,
-          durationSec: 15,
-        },
-      ],
+      instagramStories: [], // event-only: no seeded fake stories
+      instagramReels: [], // event-only: no seeded fake reels/views
 
       youtubeVideos: [],
       youtubeSubscribers: 0,
@@ -1311,6 +1279,7 @@ export class SocialsService {
       analyticsHistory: [],
       trendingTopics: [], // real trends only — seeded trends were fake data
       twitterRealistic: createXRealisticState(),
+      instagramRealistic: createIgRealisticState(),
     };
 
     this.saveState(this.state);
@@ -2623,6 +2592,54 @@ export class SocialsService {
       xrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 𝕏 ${n.text}`));
     }
 
+
+    // ---- INSTAGRAM REALISTIC WEEK (visual, event-only, separate followers) ----
+    if (this.hasAccount('instagram', player)) {
+      const igr = state.instagramRealistic || (state.instagramRealistic = createIgRealisticState());
+      const events: IgEvent[] = [];
+      const movie = latestRealMovie as any;
+      if (movie?.movieTitle) {
+        const key = `${movie.movieTitle}:${movie.weeksInCinemas || 0}`;
+        if (key !== igr.lastMovieKey) {
+          igr.lastMovieKey = key;
+          const gross = movie.worldwideGross || 0; const critic = movie.criticRating || 0;
+          const flop = critic > 0 && critic < 40;
+          events.push({ type: flop ? 'FLOP' : gross >= 100_000_000 ? 'HIT' : 'BOX_OFFICE',
+            movieTitle: movie.movieTitle, gross: gross || undefined, criticScore: critic || undefined,
+            magnitude: gross >= 300_000_000 ? 3 : gross >= 100_000_000 ? 2 : gross >= 20_000_000 ? 1 : 0.5,
+            positive: !flop });
+          if (critic) events.push({ type: 'REVIEW', movieTitle: movie.movieTitle, criticScore: critic, magnitude: critic >= 80 || critic < 40 ? 2 : 1, positive: critic >= 60 });
+        }
+      }
+      const filmingNow = ((saveData as any)?.bookedProjects || []).some((b:any)=>!b.isFilmingComplete);
+      if (filmingNow && events.length===0) events.push({ type:'SET', movieTitle: realTitle || undefined, magnitude:1, positive:true });
+      if ((player.awardsWon || 0) > igr.lastAwardsWon) {
+        events.push({ type:'AWARD_WIN', movieTitle: realTitle || undefined, magnitude:3, positive:true });
+        igr.lastAwardsWon = player.awardsWon || 0;
+      }
+      const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+      if (scandal) events.push({ type:'SCANDAL', detail: typeof scandal==='string'?scandal:scandal.headline, magnitude:2, positive:false });
+      const postedThisWeek = (state.instagramCreatorPosts || []).some((p)=>p.publishWeek===player.dateWeek && p.publishYear===player.dateYear);
+      const igrResult = processIgWeek(igr, {
+        playerName: `${player.firstName} ${player.lastName}`,
+        handle: SocialsService.getHandle('instagram', player),
+        igFollowers: state.followers.Instagram || 0,
+        xFollowers: state.followers.Twitter || 0,
+        homepageFans: player.fans || 0,
+        fameXp: player.fameXp || 0,
+        premium: PremiumService.getActive(state),
+        week: player.dateWeek || 1, year: player.dateYear || 2026,
+        events, playerPosted: postedThisWeek,
+        rival: (saveData as any)?.rival ? { name:(saveData as any).rival.name, followers:(saveData as any).rival.followers||0 } : undefined,
+      });
+      if (igrResult.followerDelta !== 0) {
+        state.followers.Instagram = Math.max(0, (state.followers.Instagram || 0) + igrResult.followerDelta);
+        fanGrowth += igrResult.followerDelta;
+      }
+      socialPosts.push(...igrResult.lines);
+      igrResult.notifications.slice(0,3).forEach((n)=>socialPosts.push(`🔔 📸 ${n.text}`));
+    }
+
     const activePlatforms = (Object.keys(state.createdPlatforms) as PlatformType[]).filter((p) => state.createdPlatforms[p]);
 
     // 8. Record Social Analytics Snapshot
@@ -2879,6 +2896,28 @@ export class SocialsService {
   /**
    * GRAM HQ — schedule a creator post for a future week + slot.
    */
+
+  /** IG REALISTIC actions — story/reel/close-friends/brand deal. Follower
+   *  delta applies to IG followers only (separate from homepage/X). */
+  public static igRealisticAction(action: 'STORY'|'REEL'|'CLOSE_FRIENDS'|'BRAND_DEAL', player:any, opts?:{dealId?:string;hookQuality?:number;trendJack?:boolean}) {
+    const state = this.getState();
+    const igr = state.instagramRealistic || (state.instagramRealistic = createIgRealisticState());
+    const week = player?.dateWeek || 1, year = player?.dateYear || 2026;
+    const followers = state.followers.Instagram || 0;
+    let message = ''; let followerDelta = 0;
+    if (action==='STORY') { const r = postIgStory(igr, followers, week, year); followerDelta=r.followerDelta; message=`Story posted — ${r.views.toLocaleString()} views (${followers?Math.round(r.views/followers*100):0}% of followers), poll ${r.post.pollYesPct}% drama.`; }
+    else if (action==='REEL') { const r = postIgReel(igr, followers, opts?.hookQuality ?? 65, week, year, opts?.trendJack); followerDelta=r.followerDelta; message=r.exploded?`🔥 Reel exploded: ${r.views.toLocaleString()} views, Explore page, +${r.followersGained.toLocaleString()} followers.`:`Reel: ${r.views.toLocaleString()} views, +${r.followersGained.toLocaleString()} followers.`; }
+    else if (action==='CLOSE_FRIENDS') { const r = postCloseFriends(igr, followers, week, year); followerDelta=r.followerDelta; message=r.leaked?`Close Friends (${r.audience}) — screenshotted and leaked!`:`Close Friends posted to ${r.audience} people. No leak.`; }
+    else { const r = acceptBrandDeal(igr, opts?.dealId||'', week, year); followerDelta=r.followerDelta; message=r.message;
+      if (r.success && r.revenue>0) { state.instagramBalance=(state.instagramBalance||0)+r.revenue;
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned={youtube:0,instagram:0,twitter:0,facebook:0,reddit:0,telegram:0};
+        state.socialLifetimeEarned.instagram += r.revenue; } }
+    if (followerDelta!==0) state.followers.Instagram = Math.max(0, followers+followerDelta);
+    igr.lastPostWeek = week;
+    this.saveState(state);
+    return { success:true, message, followerDelta };
+  }
+
   public static scheduleInstagramPost(input: {
     caption: string;
     postType: InstagramCreatorPost['postType'];
