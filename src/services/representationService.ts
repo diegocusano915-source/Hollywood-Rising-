@@ -9,6 +9,7 @@ import { AGENT_POOL, MANAGER_POOL, NPC_FAN_NAMES, NPC_CELEBRITY_POOL, BLOGGER_HA
 import { FanClubTierId } from '../types/representation';
 import { publicistEffect, lawyerEffect, managerBrandBoost, normalizeManagerCommission, backendAudit } from './representationRealisticService';
 import { processFanClubWeek, engageFanClub } from './fanClubEngine';
+import { processRoadmap12Week, ensureRoadmap12 } from './roadmap12Engine';
 import { processDealsWeek, migrateSponsorships, makeOffer, tierForPlayer, conflictCheck, absWeekOf } from './endorsementEngine';
 import {
   RepresentationFullState,
@@ -372,6 +373,21 @@ export class RepresentationService {
         }
         state.fanClub.feed = state.fanClub.feed.slice(0, 60);
       }
+    }
+
+    // 7a-2. ROADMAP 12: law matters / intl / VIP / tax reserve (real state)
+    {
+      ensureRoadmap12(state);
+      const t12 = processRoadmap12Week(state, {
+        absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026),
+        fameXp: player.fameXp || 0, fans: player.fans || 0, money: player.money || 0,
+        weeklyIncome: weeklyEarnings,
+        freshRelease: !!(releasedMovies && releasedMovies[0] && (releasedMovies[0].weeksInCinemas || 99) <= 2),
+      });
+      weeklyEarnings += t12.earnings; weeklyExpenses += t12.expenses;
+      notifications.push(...t12.notifications);
+      if (t12.repDelta) state.reputation.publicReputation = Math.max(0, Math.min(100, state.reputation.publicReputation + t12.repDelta));
+      if (t12.fanDelta) player.fans = (player.fans || 0) + t12.fanDelta;
     }
 
     // 7b. SCANDAL ENGINE — fame-based frequency, real-event sources, NPC attacks

@@ -32,7 +32,8 @@ export type RepresentationFeatureId =
   | 'INTERNATIONAL_REP'
   | 'OFFICIAL_WEBSITE'
   | 'MEDIA_GALLERY'
-  | 'CHARITY_CAUSES';
+  | 'CHARITY_CAUSES'
+  | 'VIP_TAX';
 
 // 1. PUBLIC RELATIONS
 export type PRAgencyTier = 'None' | 'Specialist' | 'Boutique Agency' | 'A-List PR Firm';
@@ -340,6 +341,19 @@ export interface CharityCause {
   legacyScoreBonus: number;
 }
 
+
+// Roadmap 12: law matters, international markets, PR crisis, VIP, tax planning
+export interface LegalMatter { id:string; kind:'CONTRACT'|'DEFAMATION'|'INJUNCTION'|'SETTLEMENT'; title:string; status:'ACTIVE'|'WON'|'SETTLED'|'LOST'; weeksLeft:number; hourlyWeekly:number; potentialRecovery:number; startedAbsWeek:number; note?:string }
+export interface IntlMarket { region:string; fame:number; signed:boolean; commissionPct:number; tours:number; lastTourAbsWeek?:number }
+export interface Roadmap12State {
+  lastTickAbsWeek?:number;
+  legalMatters:LegalMatter[]; legalSpendTotal:number; legalRecoveredTotal:number;
+  markets:IntlMarket[]; intlIncomeTotal:number;
+  crisisResponses:{scandalTitle:string; strategy:string; absWeek:number; outcome:string}[]; mediaTraining:number;
+  vipTier:'None'|'Insider'|'Black Card'|'Legend'; vipSinceAbsWeek?:number; vipDuesTotal:number; vipEventsAttended:number;
+  taxResidency:'California'|'Nevada'|'Texas'|'New York'|'Offshore'; taxReserve:number; taxCompliance:number; offshoreRisk:number;
+}
+
 // FULL REPRESENTATION STATE
 export interface RepresentationFullState {
   pr: PRState;
@@ -361,5 +375,6 @@ export interface RepresentationFullState {
   weeklyManagerIds?: string[];
   pendingAgentPitches?: string[];
   pendingManagerPitches?: string[];
+  roadmap12?: Roadmap12State;
 }
 

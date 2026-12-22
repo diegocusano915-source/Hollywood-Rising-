@@ -23,6 +23,7 @@ import { InternationalRepView } from '../representation/InternationalRepView';
 import { OfficialWebsiteView } from '../representation/OfficialWebsiteView';
 import { MediaGalleryView } from '../representation/MediaGalleryView';
 import { CharityCausesView } from '../representation/CharityCausesView';
+import { Roadmap12Panel } from '../representation/Roadmap12Panel';
 
 import { HollywoodInsiderView } from '../representation/HollywoodInsiderView';
 import { AgentsManagersView } from '../representation/AgentsManagersView';
@@ -193,6 +194,15 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
     badgeText: (s) => (s.charities.length > 0 ? `${s.charities.length} Causes` : undefined),
   },
 
+  {
+    id: 'VIP_TAX',
+    title: 'VIP & Tax Planning',
+    subtitle: 'Membership, Residency, Reserve',
+    icon: Sparkles,
+    color: 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:border-amber-400',
+    badgeText: (s) => (s.roadmap12?.vipTier && s.roadmap12.vipTier !== 'None' ? s.roadmap12.vipTier : undefined),
+  },
+
   // CAREER TEAM (locked until requirements met — always visible)
   {
     id: 'TALENT_AGENTS',
@@ -274,6 +284,8 @@ export const RepresentationScreen: React.FC = () => {
         return <MediaGalleryView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'CHARITY_CAUSES':
         return <CharityCausesView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
+      case 'VIP_TAX':
+        return (<div className="space-y-4"><button onClick={() => setSelectedFeature(null)} className="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">← Back</button><Roadmap12Panel section="VIP_TAX" onRefresh={refreshState} /></div>);
       default:
         break;
     }

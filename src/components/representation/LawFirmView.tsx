@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { RepresentationFullState, LawFirmTier } from '../../types/representation';
 import { RepresentationService } from '../../services/representationService';
+import { Roadmap12Panel } from './Roadmap12Panel';
 import { Scale, ShieldCheck, ArrowLeft, Plus, CheckCircle, FileText, Gavel, AlertCircle, UserMinus } from 'lucide-react';
 
 interface LawFirmViewProps {
@@ -345,6 +346,7 @@ export const LawFirmView: React.FC<LawFirmViewProps> = ({
           </button>
         </div>
       )}
+      <Roadmap12Panel section="LAW" onRefresh={onRefresh} />
     </div>
   );
 };
