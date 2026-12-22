@@ -3,7 +3,7 @@
  * Phase 1 Grounded Architecture & Core Gameplay Loop State Management
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import {
   SaveData,
   Player,
@@ -59,8 +59,9 @@ import { NetworkService } from '../services/networkService';
 import { BoxOfficeEngineService, PLAYER_MAX_WEEKS } from '../services/boxOfficeEngineService';
 import { RoyaltyEngineService } from '../services/royaltyService';
 import { createRun, advanceRunWeek, runConsequences } from '../services/boxOfficeRunService';
-import { evaluateSubmission, quoteSalary, shootConflict, flopQuoteDecay } from '../services/castingRealisticService';
-import { AwardsService } from '../services/awardsService';
+import { evaluateSubmission, quoteSalary, shootConflict, flopQuoteDecay, defaultQuoteFor } from '../services/castingRealisticService';
+import { AwardsService, playerAwardProfile } from '../services/awardsService';
+import { AwardsSeasonState, ensureAwardsState, resolveAwardMoment } from '../services/awardsRealisticService';
 import { AwardCeremonyResult } from '../types/game';
 import { FameService, FAME_XP_MULTIPLIER } from '../services/fameService';
 import { HollywoodInsiderService } from '../services/hollywoodInsiderService';
@@ -156,6 +157,11 @@ interface GameContextType {
     level: 'Ads' | 'Screenings' | 'Dinners' | 'Blitz',
     cost: number
   ) => { success: boolean; message: string };
+  /** Awards-season race state + real social following (fan-vote bodies). */
+  awardsSeason: AwardsSeasonState;
+  socialFollowers: number;
+  launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
+  chooseAwardMoment: (choiceId: string) => { success: boolean; message: string };
   addTimelineEvent: (event: Omit<TimelineEvent, 'id'>) => void;
 
   // Phase 2 Acting School & Representation Actions
@@ -242,48 +248,107 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // FYC Campaign Launch
-  const launchFycCampaign = (
-    movieId: string,
-    level: 'Ads' | 'Screenings' | 'Dinners' | 'Blitz',
-    cost: number
-  ): { success: boolean; message: string } => {
-    if (saveData.player.money < cost) {
-      return { success: false, message: `Insufficient funds! Need $${cost.toLocaleString()}.` };
+  // Awards campaign: deadlines, diminishing returns, backlash, staff,
+  // placement and fan pushes all validated by the awards engine.
+  const getSocialFollowers = (): number => {
+    try {
+      const followers = SocialsService.getState()?.followers || {};
+      return Object.values(followers).reduce<number>((sum, n) => sum + (Number(n) || 0), 0);
+    } catch {
+      return 0;
     }
+  };
 
-    const updatedPlayer = { ...saveData.player, money: saveData.player.money - cost };
-    const updatedMovies = saveData.releasedMovies.map((m) => {
-      if (m.id === movieId) {
-        return {
-          ...m,
-          fycCampaignLevel: level,
-          fycCampaignSpent: (m.fycCampaignSpent || 0) + cost,
-        };
-      }
-      return m;
+  const awardsSeasonValue = useMemo(
+    () => ensureAwardsState(saveData.awardsSeason, {
+      playerName: `${saveData.player.firstName} ${saveData.player.lastName}`,
+      history: saveData.awardHistory || [],
+      trophies: saveData.trophies || [],
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [saveData.awardsSeason, saveData.player.firstName, saveData.player.lastName]
+  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const socialFollowersValue = useMemo(() => getSocialFollowers(), [saveData]);
+
+  const launchAwardCampaign = (
+    movieId: string,
+    actionId: string
+  ): { success: boolean; message: string } => {
+    const season = ensureAwardsState(saveData.awardsSeason, {
+      playerName: `${saveData.player.firstName} ${saveData.player.lastName}`,
+      history: saveData.awardHistory || [],
+      trophies: saveData.trophies || [],
     });
+    const result = AwardsService.launchCampaign(
+      season, saveData.player, saveData.releasedMovies, movieId, actionId, getSocialFollowers()
+    );
+    if (!result.ok) return { success: false, message: result.message };
 
+    const movie = saveData.releasedMovies.find((m) => m.id === movieId);
+    const levelByAction: Record<string, ReleasedMovie['fycCampaignLevel']> = {
+      ads: 'Ads', screenings: 'Screenings', dinners: 'Dinners', blitz: 'Blitz',
+    };
+    const updatedMovies = saveData.releasedMovies.map((m) => {
+      if (m.id !== movieId) return m;
+      return {
+        ...m,
+        fycCampaignLevel: levelByAction[actionId] || m.fycCampaignLevel,
+        fycCampaignSpent: (m.fycCampaignSpent || 0) + result.cost,
+      };
+    });
     const updatedTimeline: TimelineEvent[] = [
       {
         id: `tl_fyc_${Date.now()}`,
         year: saveData.player.dateYear,
         week: saveData.player.dateWeek,
         category: 'AWARD',
-        title: `FYC Award Campaign Launched`,
-        description: `Invested $${cost.toLocaleString()} into a ${level} "For Your Consideration" campaign.`,
+        title: `Awards Campaign: ${movie?.movieTitle || 'Release'}`,
+        description: result.message,
       },
       ...(saveData.careerTimeline || []),
     ];
-
     updateSave({
       ...saveData,
-      player: updatedPlayer,
+      player: { ...saveData.player, money: saveData.player.money - result.cost },
       releasedMovies: updatedMovies,
       careerTimeline: updatedTimeline,
+      awardsSeason: result.season,
     });
+    return { success: true, message: result.message };
+  };
 
-    return { success: true, message: `Successfully launched ${level} FYC campaign for $${cost.toLocaleString()}!` };
+  // Legacy FYC entry point (Releases modal) maps onto campaign actions.
+  const launchFycCampaign = (
+    movieId: string,
+    level: 'Ads' | 'Screenings' | 'Dinners' | 'Blitz',
+    _cost: number
+  ): { success: boolean; message: string } => {
+    const actionId = { Ads: 'ads', Screenings: 'screenings', Dinners: 'dinners', Blitz: 'blitz' }[level];
+    return launchAwardCampaign(movieId, actionId);
+  };
+
+  // Speech / red-carpet choice after a ceremony the player was part of.
+  const chooseAwardMoment = (choiceId: string): { success: boolean; message: string } => {
+    const season = ensureAwardsState(saveData.awardsSeason, {
+      playerName: `${saveData.player.firstName} ${saveData.player.lastName}`,
+      history: saveData.awardHistory || [],
+      trophies: saveData.trophies || [],
+    });
+    const profile = playerAwardProfile(saveData.player, saveData.releasedMovies, getSocialFollowers());
+    const resolved = resolveAwardMoment(season, choiceId, profile);
+    if (!resolved) return { success: false, message: 'No awards moment is waiting for a choice.' };
+    updateSave({
+      ...saveData,
+      player: {
+        ...saveData.player,
+        fans: (saveData.player.fans || 0) + resolved.fans,
+        industryRespect: Math.max(0, Math.min(100, (saveData.player.industryRespect ?? 50) + resolved.trustDelta)),
+      },
+      awardsSeason: resolved.state,
+    });
+    addFameXp(resolved.fameXp, 'Awards moment');
+    return { success: true, message: `${resolved.text} (+${resolved.fans.toLocaleString()} fans)` };
   };
 
   // Centralized XP & Level Progression Engine
@@ -2590,32 +2655,61 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Error processing Hollywood Insider weekly news tick:', e);
     }
 
-    // 7b. YEAR-END AWARDS NIGHT — one unified ceremony per year, fired at Week 52.
-    // No more scattered mini ceremonies at weeks 1-4.
-    let awardsTrophies: any[] = [];
-    let awardsRecords: any[] = [];
-    let awardsInbox: any[] = [];
+    // 7b. AWARDS SEASON — twelve bodies on their own calendar. Every week
+    // snapshots real contenders, fires nomination mornings (with snubs)
+    // and ceremonies; consequences move quote/trust/fans/fame for real.
+    let awardsTrophies: TrophyItem[] = [];
+    let awardsRecords: AwardRecord[] = [];
+    let awardsSeasonNext: AwardsSeasonState = ensureAwardsState(saveData.awardsSeason, {
+      playerName: `${p.firstName} ${p.lastName}`,
+      history: saveData.awardHistory || [],
+      trophies: saveData.trophies || [],
+    });
     try {
-      const awardsResult = AwardsService.processEndWeekCeremony(newWeek, newYear, p, newReleasedMovies, saveData.trophies || [], saveData.awardHistory || []);
-      if (awardsResult.newTrophies.length > 0 || awardsResult.newRecords.length > 0) {
-        awardsTrophies = awardsResult.newTrophies;
-        awardsRecords = awardsResult.newRecords;
-        awardsInbox = awardsResult.newInboxMessages;
-        // Apply fame, awards, and REAL award-night fans to player
-        p.fameXp = awardsResult.updatedPlayer.fameXp;
-        p.awardsWon = awardsResult.updatedPlayer.awardsWon;
-        fameGainedThisWeek += awardsResult.fameGained;
-        if (awardsResult.fanGained > 0) fansGainedThisWeek += awardsResult.fanGained;
-        // Queue inbox and world logs
-        awardsInbox.forEach(msg => newInboxMessages.unshift(msg));
-        awardsRecords.forEach(rec => {
-          worldAwards.push(`🏆 ${rec.eventName}: ${rec.isPlayerWinner ? 'WON' : 'Nominated'} for "${rec.movieTitle}"`);
-          if (rec.isPlayerWinner) {
-            worldAwards.push(`Award Winner: ${rec.winnerName} for ${rec.movieTitle}`);
-          }
+      const awardsResult = AwardsService.processAwardsWeek({
+        week: newWeek, year: newYear, player: p,
+        releasedMovies: newReleasedMovies,
+        season: saveData.awardsSeason,
+        trophies: saveData.trophies || [],
+        history: saveData.awardHistory || [],
+        socialFollowers: getSocialFollowers(),
+      });
+      awardsSeasonNext = awardsResult.season;
+      awardsTrophies = awardsResult.newTrophies;
+      awardsRecords = awardsResult.newRecords;
+      awardsResult.newInboxMessages.forEach((msg) => newInboxMessages.unshift(msg));
+      awardsResult.headlines.forEach((h) => {
+        worldAwards.push(h);
+        if (h.includes('SNUBBED') || h.includes('Fan war')) socialTrending.push(h);
+      });
+      awardsResult.nominationMornings.forEach((m) => {
+        nextAwardShows.push(`${m.ceremonyName} — ceremony in 2 weeks`);
+      });
+      // Fame enters the weekly pool raw and is slow-burn scaled ONCE below.
+      fameGainedThisWeek += awardsResult.fameGained;
+      if (awardsResult.fanGained > 0) fansGainedThisWeek += awardsResult.fanGained;
+      p.awardsWon = (p.awardsWon || 0) + awardsResult.awardsWonDelta;
+      if (awardsResult.quoteDeltaPct) {
+        const baseQuote = p.quote || defaultQuoteFor({
+          name: `${p.firstName} ${p.lastName}`,
+          acting: p.talents?.acting || 0, fameXp: p.fameXp || 0,
         });
-        if (awardsResult.ceremonyEvent) {
-          nextAwardShows.push(`${awardsResult.ceremonyEvent.eventName} Ceremony - Week ${newWeek}`);
+        p.quote = Math.max(500, Math.round(baseQuote * (1 + awardsResult.quoteDeltaPct / 100)));
+      }
+      if (awardsResult.trustDelta) {
+        p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + awardsResult.trustDelta));
+      }
+      if (awardsResult.billing) p.awardBilling = awardsResult.billing;
+      if (awardsResult.sequelLeverage) {
+        p.sequelLeverage = (p.sequelLeverage || 0) + awardsResult.sequelLeverage;
+      }
+      // Merge per-film nomination/win counts back before the gross mapping.
+      for (const updated of awardsResult.updatedReleasedMovies) {
+        const target = newReleasedMovies.find((m) => m.id === updated.id);
+        if (target) {
+          target.awardsWon = updated.awardsWon;
+          target.awardsNominated = updated.awardsNominated;
+          target.streamingRevenue = updated.streamingRevenue;
         }
       }
       if (awardsResult.ceremonyData) {
@@ -2623,7 +2717,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         awardNightPending = true;
       }
     } catch (e) {
-      console.error('Error processing awards ceremony:', e);
+      console.error('Error processing awards season:', e);
     }
     const updatedReleasedMovies = newReleasedMovies.map((movie) => {
       // Find matching item in Box Office simulation chart or active releases
@@ -3655,6 +3749,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       inbox: updatedInbox,
       relationships: updatedRelationships,
       careerTimeline: [...newTimelineEvents, ...(saveData.careerTimeline || [])],
+      trophies: [...awardsTrophies, ...(saveData.trophies || [])],
+      awardHistory: [...awardsRecords, ...(saveData.awardHistory || [])],
+      awardsSeason: awardsSeasonNext,
     };
 
     updateSave(updatedSaveData);
@@ -4273,6 +4370,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         taxStatementData,
         setTaxStatementData,
         launchFycCampaign,
+        awardsSeason: awardsSeasonValue,
+        socialFollowers: socialFollowersValue,
+        launchAwardCampaign,
+        chooseAwardMoment,
         addTimelineEvent,
         enrollInCourse,
         updatePlayer,

@@ -1,572 +1,415 @@
 /**
- * HOLLYWOOD RISING - Year-End Awards Night Engine
- * One unified ceremony per year, fired at Week 52.
- * - 12-15 categories (7 core + rotating pool, genre-aware)
- * - 10 NPC nominees + the player = 11 per category, ALL from REAL movies
- *   that actually played in the player's box office that year
- * - NPC actors are assigned to real movies at release (no fake films)
- * - Winner = highest real score (critics, audience, talent, FYC campaigns)
- * - NPCs genuinely win. Player wins only when the movie is truly the best.
+ * HOLLYWOOD RISING - Awards Season Adapter
+ *
+ * Maps the real save (player releases + NPC box-office releases with their
+ * actual lead/supporting/director credits) into the pure awards engine
+ * (awardsRealisticService.ts) and maps outcomes back into trophies,
+ * records for EVERY category (including NPC-only ones), inbox, fame/fans,
+ * quote/trust consequences and the theatrical awards bump.
+ *
+ * The old unified Week-52 ceremony is gone. Twelve bodies vote on their
+ * own calendar with their own taste; the player is never auto-nominated
+ * and no category is ever padded with an invented film.
  */
 
 import {
-  Player,
-  ReleasedMovie,
-  TrophyItem,
-  AwardRecord,
-  InboxMessage,
-  AwardNominee,
-  AwardCategoryResult,
+  Player, ReleasedMovie, TrophyItem, AwardRecord, InboxMessage,
   AwardCeremonyResult,
 } from '../types/game';
-import { FAME_XP_MULTIPLIER, FameService } from './fameService';
 import { BoxOfficeEngineService } from './boxOfficeEngineService';
-import { BoxOfficeItem } from '../types/world';
 import { AWARD_ACTOR_POOL } from '../database/representationDatabase';
+import {
+  AwardsSeasonState, AwardWork, AwardPlayer, AwardCredit, CeremonyOutcome,
+  NominationMorning, ensureAwardsState, tickAwards, validateCampaign,
+  applyCampaign, campaignActionById, CEREMONY_DEFS,
+} from './awardsRealisticService';
 
-export interface AwardCeremonyConfig {
-  name: string;
+export const CEREMONIES = CEREMONY_DEFS.map((d) => ({
+  name: d.name, week: d.week, trophyType: d.trophyType,
+}));
+
+const HOSTS = ['Marco Delaney', 'Tanya Brooks', 'Dexter Wilde', 'Alessandra Quinn', 'Marcus Whitfield'];
+
+const poolByName = new Map(AWARD_ACTOR_POOL.map((a) => [a.name, a]));
+
+function creditFor(name: string | undefined): AwardCredit | undefined {
+  if (!name) return undefined;
+  const pool = poolByName.get(name);
+  if (!pool) return undefined; // unknown person: never invent gender/talent
+  return { name: pool.name, gender: pool.gender, talent: pool.talent, avatarUrl: pool.avatarUrl };
+}
+
+export function playerAwardProfile(player: Player, releasedMovies: ReleasedMovie[], socialFollowers = 0): AwardPlayer {
+  return {
+    name: `${player.firstName} ${player.lastName}`,
+    gender: player.gender,
+    talent: player.talents?.acting || 0,
+    fans: player.fans || 0,
+    fameXp: player.fameXp || 0,
+    socialFollowers,
+    careerFilms: releasedMovies.length,
+    age: player.age,
+  };
+}
+
+/** Real works only: player releases + NPC releases with a release year. */
+export function buildAwardWorks(
+  player: Player, releasedMovies: ReleasedMovie[], socialFollowers = 0,
+): AwardWork[] {
+  const works: AwardWork[] = [];
+  const profile = playerAwardProfile(player, releasedMovies, socialFollowers);
+  const playerCredit: AwardCredit = {
+    name: profile.name, gender: player.gender, talent: profile.talent,
+    isPlayer: true, avatarUrl: player.avatarUrl,
+    careerFilms: releasedMovies.length, fans: player.fans || 0, socialFollowers,
+  };
+
+  for (const m of releasedMovies) {
+    if (!m.releaseYear) continue;
+    const isTv = m.isTvSeries === true || m.category === 'TV Series';
+    const isLead = m.roleType === 'Lead';
+    const castNames = [...(m.cast || []), ...(m.coStarNames || [])]
+      .filter((n) => n && n !== profile.name);
+    const ensemble: AwardCredit[] = [
+      playerCredit,
+      ...castNames.map((n) => creditFor(n) || { name: n }),
+    ];
+    works.push({
+      id: `player_${m.id}`,
+      title: m.movieTitle,
+      kind: isTv ? 'tv' : 'film',
+      releaseYear: m.releaseYear,
+      releaseWeek: m.releaseWeek,
+      genres: m.genre ? [m.genre] : [],
+      critic: m.criticRating ?? m.criticScore ?? 0,
+      audience: m.audienceRating ?? m.audienceScore ?? 0,
+      gross: m.worldwideGross || m.boxOfficeGross || 0,
+      viewership: undefined, // player TV viewership is not tracked; never derived
+      budget: m.budget,
+      screens: m.screens,
+      studio: m.studio,
+      director: m.director,
+      internationalShare: m.worldwideGross
+        ? Math.min(1, Math.max(0, (m.internationalGross || 0) / m.worldwideGross))
+        : undefined,
+      lead: isLead ? playerCredit : undefined,
+      supporting: isLead ? castNames.map(creditFor).filter(Boolean) as AwardCredit[] : [playerCredit],
+      ensemble: ensemble.length >= 2 ? ensemble : undefined,
+      isPlayerWork: true,
+      playerRole: m.roleType,
+      streamingRevenue: m.streamingRevenue,
+    });
+  }
+
+  try {
+    const boState = BoxOfficeEngineService.getState();
+    for (const item of boState?.items || []) {
+      if (item.isPlayerMovie || !item.releaseYear) continue; // seeds have no year: excluded
+      const lead = creditFor(item.leadActor);
+      const supporting = creditFor((item as any).supportingActor);
+      const ensembleNames: string[] = (item as any).ensembleCast || [];
+      const ensemble = ensembleNames.map(creditFor).filter(Boolean) as AwardCredit[];
+      works.push({
+        id: item.id,
+        title: item.title,
+        kind: item.type === 'Series' ? 'tv' : 'film',
+        releaseYear: item.releaseYear,
+        releaseWeek: item.releaseWeek,
+        genres: item.genres || [],
+        critic: item.criticRating ?? 0,
+        audience: item.audienceRating ?? 0,
+        gross: item.worldwideGross || 0,
+        viewership: item.viewership,
+        budget: item.budget,
+        screens: (item as any).runState?.screens,
+        studio: item.studio,
+        director: item.director,
+        internationalShare: item.worldwideGross
+          ? Math.min(1, Math.max(0, (item.internationalGross || 0) / item.worldwideGross))
+          : undefined,
+        lead,
+        supporting: supporting ? [supporting] : [],
+        ensemble: ensemble.length >= 2 ? ensemble : undefined,
+        isPlayerWork: false,
+      });
+    }
+  } catch {
+    // Box office state not ready yet: player works still race honestly.
+  }
+  return works;
+}
+
+export interface AwardsWeekInput {
   week: number;
-  trophyType: string;
+  year: number;
+  player: Player;
+  releasedMovies: ReleasedMovie[];
+  season: AwardsSeasonState | null | undefined;
+  trophies: TrophyItem[];
+  history: AwardRecord[];
+  socialFollowers?: number;
 }
 
-export const CEREMONIES: AwardCeremonyConfig[] = [
-  {
-    name: 'Hollywood Rising Awards',
-    week: 52,
-    trophyType: 'Hollywood Rising Award',
-  },
-];
-
-const VENUES = [
-  'The Dolby Theatre, Hollywood',
-  'The Beverly Hilton, Beverly Hills',
-  'Royal Albert Hall, London',
-  'The Hollywood Bowl, Los Angeles',
-  'The Venetian Theatre, Las Vegas',
-];
-
-const HOSTS = [
-  'Marco Delaney',
-  'Tanya Brooks',
-  'Dexter Wilde',
-  'Alessandra Quinn',
-  'Marcus Whitfield',
-];
-
-export interface CeremonyCategoryDef {
-  id: string;
-  label: string;
-  kind: 'role' | 'supporting' | 'director' | 'picture' | 'genre' | 'audience' | 'newcomer' | 'tech' | 'tv';
-  prestige: 'Legendary' | 'Global' | 'National' | 'International' | 'Fan';
-  baseXp: number;
+export interface AwardsWeekResult {
+  season: AwardsSeasonState;
+  ceremonyData: AwardCeremonyResult | null;
+  ceremonies: CeremonyOutcome[];
+  nominationMornings: NominationMorning[];
+  newTrophies: TrophyItem[];
+  newRecords: AwardRecord[];
+  newInboxMessages: InboxMessage[];
+  headlines: string[];
+  fameGained: number;
+  fanGained: number;
+  quoteDeltaPct: number;
+  trustDelta: number;
+  billing?: string;
+  sequelLeverage: number;
+  awardsWonDelta: number;
+  updatedReleasedMovies: ReleasedMovie[];
+  bumpWeeksByMovieId: Record<string, number>;
 }
-
-export const CORE_CATEGORIES: CeremonyCategoryDef[] = [
-  { id: 'best_actor', label: 'Best Actor in a Leading Role', kind: 'role', prestige: 'Legendary', baseXp: 750 },
-  { id: 'best_actress', label: 'Best Actress in a Leading Role', kind: 'role', prestige: 'Legendary', baseXp: 750 },
-  { id: 'best_supporting', label: 'Best Supporting Performance', kind: 'supporting', prestige: 'Global', baseXp: 550 },
-  { id: 'best_picture', label: 'Best Motion Picture', kind: 'picture', prestige: 'Legendary', baseXp: 1000 },
-  { id: 'best_director', label: 'Best Director', kind: 'director', prestige: 'Legendary', baseXp: 600 },
-  { id: 'best_newcomer', label: 'Best Newcomer / Breakthrough Performance', kind: 'newcomer', prestige: 'National', baseXp: 400 },
-  { id: 'audience_choice', label: 'Audience Choice Award', kind: 'audience', prestige: 'Fan', baseXp: 500 },
-];
-
-export const ROTATING_CATEGORIES: CeremonyCategoryDef[] = [
-  { id: 'best_comedy', label: 'Best Comedy Film', kind: 'genre', prestige: 'National', baseXp: 450 },
-  { id: 'best_action', label: 'Best Action Film', kind: 'genre', prestige: 'National', baseXp: 450 },
-  { id: 'best_scifi', label: 'Best Sci-Fi / Fantasy Film', kind: 'genre', prestige: 'Global', baseXp: 500 },
-  { id: 'best_thriller', label: 'Best Thriller', kind: 'genre', prestige: 'National', baseXp: 450 },
-  { id: 'best_drama', label: 'Best Drama', kind: 'genre', prestige: 'Global', baseXp: 500 },
-  { id: 'best_musical', label: 'Best Musical', kind: 'genre', prestige: 'National', baseXp: 425 },
-  { id: 'best_cinematography', label: 'Best Cinematography', kind: 'tech', prestige: 'National', baseXp: 350 },
-  { id: 'best_vfx', label: 'Best Visual Effects', kind: 'tech', prestige: 'National', baseXp: 350 },
-  { id: 'best_score', label: 'Best Original Score', kind: 'tech', prestige: 'National', baseXp: 350 },
-  { id: 'best_song', label: 'Best Original Song', kind: 'tech', prestige: 'National', baseXp: 350 },
-  { id: 'best_ensemble', label: 'Best Ensemble Cast', kind: 'picture', prestige: 'Global', baseXp: 475 },
-  { id: 'best_tv_drama', label: 'Best TV Drama Series', kind: 'tv', prestige: 'Global', baseXp: 450 },
-  { id: 'best_tv_comedy', label: 'Best TV Comedy Series', kind: 'tv', prestige: 'National', baseXp: 400 },
-  { id: 'best_tv_actor', label: 'Best Actor in a TV Series', kind: 'tv', prestige: 'Global', baseXp: 475 },
-  { id: 'box_office_achievement', label: 'Box Office Achievement Award', kind: 'audience', prestige: 'Fan', baseXp: 425 },
-];
-
-const GENRE_ALIASES: Record<string, string[]> = {
-  best_comedy: ['Comedy', 'Comedy-Drama', 'Romantic Comedy'],
-  best_action: ['Action', 'Action Thriller', 'Superhero'],
-  best_scifi: ['Sci-Fi', 'Science Fiction', 'Fantasy', 'Superhero'],
-  best_thriller: ['Thriller', 'Mystery', 'Crime'],
-  best_drama: ['Drama', 'Biographical', 'Historical', 'Romance'],
-  best_musical: ['Musical', 'Music'],
-};
 
 export class AwardsService {
-  /** Real award score for any box office / released movie */
-  public static calculateMovieAwardScore(
-    movie: ReleasedMovie | BoxOfficeItem,
-    player: Player,
-    includePlayerBonus: boolean = true
-  ): number {
-    const critic = (movie as any).criticRating || (movie as any).criticScore || 70;
-    const audience = (movie as any).audienceRating || (movie as any).audienceScore || 70;
-    let score = critic * 0.45 + audience * 0.2;
-
-    const roleType = (movie as ReleasedMovie).roleType;
-    if (roleType === 'Lead') score += 15;
-    else if (roleType === 'Principal') score += 10;
-    else if (roleType === 'Support') score += 5;
-
-    if (includePlayerBonus) {
-      score += (player.talents.acting / 100) * 10;
-      const fyc = (movie as ReleasedMovie).fycCampaignLevel;
-      if (fyc === 'Ads') score += 8;
-      else if (fyc === 'Screenings') score += 16;
-      else if (fyc === 'Dinners') score += 28;
-      else if (fyc === 'Blitz') score += 42;
-    }
-
-    const director = movie.director || '';
-    if (director && director.length > 0) score += 3;
-
-    return Math.min(100, Math.round(score));
-  }
-
-  private static genreMatches(movie: ReleasedMovie | BoxOfficeItem, categoryId: string): boolean {
-    const aliases = GENRE_ALIASES[categoryId];
-    if (!aliases) return true;
-    const m = movie as any;
-    const genres = m.genres || (m.genre ? [m.genre] : []);
-    return (genres || []).some((g: string) => aliases.some((a) => (g || '').toLowerCase().includes(a.toLowerCase())));
-  }
-
-  private static roleMatches(movie: ReleasedMovie | BoxOfficeItem, player: Player, def: CeremonyCategoryDef): boolean {
-    const roleType = (movie as ReleasedMovie).roleType;
-    if (def.kind === 'role') {
-      if (def.id === 'best_actor') return player.gender === 'Male' && roleType === 'Lead';
-      if (def.id === 'best_actress') return player.gender === 'Female' && roleType === 'Lead';
-      return roleType === 'Lead';
-    }
-    if (def.kind === 'supporting') return roleType === 'Principal' || roleType === 'Support';
-    if (def.kind === 'tv') return (movie as ReleasedMovie).isTvSeries === true || (movie as any).type === 'Series';
-    return true;
-  }
-
-  /**
-   * Builds a full year-end ceremony from REAL box office data.
-   * Runs only on Week 52. 10 NPC nominees + player (when eligible) = 11.
-   */
-  public static processEndWeekCeremony(
-    week: number,
-    year: number,
-    player: Player,
-    releasedMovies: ReleasedMovie[],
-    existingTrophies: TrophyItem[],
-    existingHistory: AwardRecord[]
-  ): {
-    updatedPlayer: Player;
-    updatedReleasedMovies: ReleasedMovie[];
-    newTrophies: TrophyItem[];
-    newRecords: AwardRecord[];
-    newInboxMessages: InboxMessage[];
-    fameGained: number;
-    fanGained: number;
-    ceremonyEvent: AwardRecord | null;
-    ceremonyData: AwardCeremonyResult | null;
-    playerEligible: boolean;
-  } {
-    const ceremony = CEREMONIES.find((c) => c.week === week);
-    const empty = {
-      updatedPlayer: { ...player },
-      updatedReleasedMovies: releasedMovies,
-      newTrophies: [] as TrophyItem[],
-      newRecords: [] as AwardRecord[],
-      newInboxMessages: [] as InboxMessage[],
-      fameGained: 0,
-      fanGained: 0,
-      ceremonyEvent: null as AwardRecord | null,
-      ceremonyData: null as AwardCeremonyResult | null,
-      playerEligible: false,
-    };
-    if (!ceremony) return empty;
-
-    // ---- REAL MOVIE POOLS ----
-    // Player movies released this year
-    const playerMovies = releasedMovies.filter((m) => (m.releaseYear === year || m.releaseYear === year - 1));
-    // NPC movies from the REAL box office chart (released this year, real grosses)
-    let npcPool: BoxOfficeItem[] = [];
-    try {
-      const boState = BoxOfficeEngineService.getState();
-      npcPool = (boState?.items || []).filter(
-        (i: BoxOfficeItem) => !i.isPlayerMovie && (i.releaseYear === year || i.releaseYear === year - 1) && (i.worldwideGross || 0) > 0
-      );
-    } catch {
-      npcPool = [];
-    }
-
-    // The show happens every year even if the player released nothing.
-    const playerEligible = playerMovies.length > 0;
-
-    // ---- BUILD CATEGORY LINEUP (12-15, rotating) ----
-    // Deterministic per-year seeded shuffle: every year draws a DIFFERENT set
-    // of rotating categories (7 core + 5-8 rotating), so no two years repeat.
-    let seed = (year * 2654435761) % 4294967296;
-    const rnd = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-    const rotating = ROTATING_CATEGORIES.filter((def) => {
-      if (def.kind === 'genre') {
-        const anyMovie = [...playerMovies, ...npcPool].some((m) => this.genreMatches(m, def.id));
-        return anyMovie;
-      }
-      if (def.kind === 'tv') {
-        const anyMovie = [...playerMovies, ...npcPool].some((m) => (m as any).isTvSeries === true || (m as any).type === 'Series');
-        return anyMovie;
-      }
-      return true;
+  public static processAwardsWeek(input: AwardsWeekInput): AwardsWeekResult {
+    const { week, year, player, releasedMovies } = input;
+    const profile = playerAwardProfile(player, releasedMovies, input.socialFollowers || 0);
+    const works = buildAwardWorks(player, releasedMovies, input.socialFollowers || 0);
+    const season = ensureAwardsState(input.season, {
+      playerName: profile.name,
+      history: input.history,
+      trophies: input.trophies,
+      works,
     });
-    for (let i = rotating.length - 1; i > 0; i--) {
-      const j = Math.floor(rnd() * (i + 1));
-      [rotating[i], rotating[j]] = [rotating[j], rotating[i]];
-    }
-    const rotateCount = 5 + Math.floor(rnd() * 4); // 5-8 rotating slots per year
-    const lineup: CeremonyCategoryDef[] = [...CORE_CATEGORIES, ...rotating.slice(0, rotateCount)].slice(0, 15);
+    const tick = tickAwards(season, week, year, works, profile);
 
-    const categories: AwardCategoryResult[] = [];
     const newTrophies: TrophyItem[] = [];
     const newRecords: AwardRecord[] = [];
     const newInboxMessages: InboxMessage[] = [];
     let fameGained = 0;
     let fanGained = 0;
-    let playerWins = 0;
-    let playerNominations = 0;
-    const updatedPlayer = { ...player };
-    const updatedReleasedMovies = [...releasedMovies];
+    let quoteDeltaPct = 0;
+    let trustDelta = 0;
+    let billing: string | undefined;
+    let sequelLeverage = 0;
+    let awardsWonDelta = 0;
+    const bumpWeeksByMovieId: Record<string, number> = {};
+    const updatedReleasedMovies = releasedMovies.map((m) => ({ ...m }));
 
-    for (const def of lineup) {
-      // --- Build nominee pool ---
-      const nominees: AwardNominee[] = [];
-      const usedMovies = new Set<string>();
-
-      // Player entry (real movie, real stats)
-      let playerNominee: AwardNominee | null = null;
-      if (playerEligible) {
-        const eligiblePlayerMovies = playerMovies
-          .filter((m) => this.roleMatches(m, player, def) && this.genreMatches(m, def.id))
-          .sort((a, b) => {
-            const sa = this.calculateMovieAwardScore(a, player, true);
-            const sb = this.calculateMovieAwardScore(b, player, true);
-            return sb - sa;
-          });
-        if (eligiblePlayerMovies.length > 0) {
-          const best = eligiblePlayerMovies[0];
-          const score = this.calculateMovieAwardScore(best, player, true);
-          playerNominee = {
-            name: `${player.firstName} ${player.lastName}`,
-            movieTitle: best.movieTitle,
-            score: Math.min(100, score),
-            isPlayer: true,
-            avatarUrl: player.avatarUrl,
-            studio: best.studio,
-            genre: best.genre,
-          };
-          nominees.push(playerNominee);
-          usedMovies.add(best.id);
-        }
-      }
-
-      // NPC entries — real movies from the player's box office, real actors
-      const eligibleNpc = npcPool
-        .filter((m) => this.roleMatches(m, player, def) && this.genreMatches(m, def.id) && !usedMovies.has(m.id))
-        .map((m) => {
-          const actor = AWARD_ACTOR_POOL.find((a) => a.name === m.leadActor) || AWARD_ACTOR_POOL[Math.abs(m.title.length + (m.worldwideGross || 0)) % AWARD_ACTOR_POOL.length];
-          const base = this.calculateMovieAwardScore(m, player, false);
-          const talentBoost = (actor?.talent || 70) * 0.18;
-          const score = Math.min(100, Math.round(base + talentBoost + (Math.random() * 4 - 1)));
-          return { m, actor, score };
-        })
-        .sort((a, b) => b.score - a.score);
-
-      const npcCount = Math.min(10, Math.max(4, eligibleNpc.length));
-      const selectedNpc = eligibleNpc.slice(0, npcCount);
-
-      selectedNpc.forEach(({ m, actor, score }) => {
-        nominees.push({
-          name: actor.name,
-          movieTitle: m.title,
-          score: Math.min(100, score),
-          isPlayer: false,
-          avatarUrl: actor.avatarUrl,
-          studio: m.studio,
-          genre: (m.genres || [])[0],
-        });
-      });
-
-      // Top up with filler NPCs ONLY if there are not enough real movies (rare early-game),
-      // using real titles from the box office chart history (any year) — never invented films.
-      let fillIdx = 0;
-      const fullNpcPool = npcPool.length > 0 ? npcPool : this.getHistoricalNpcPool();
-      while (nominees.length < 11 && fillIdx < fullNpcPool.length && fullNpcPool.length > 0) {
-        const m = fullNpcPool[fillIdx++ % fullNpcPool.length];
-        if (usedMovies.has(m.id)) continue;
-        if (!this.roleMatches(m, player, def) || !this.genreMatches(m, def.id)) continue;
-        const actor = AWARD_ACTOR_POOL[Math.abs(m.title.length + fillIdx) % AWARD_ACTOR_POOL.length];
-        const score = Math.min(100, Math.round(this.calculateMovieAwardScore(m, player, false) + (actor.talent || 70) * 0.18));
-        nominees.push({
-          name: actor.name,
-          movieTitle: m.title,
-          score,
-          isPlayer: false,
-          avatarUrl: actor.avatarUrl,
-          studio: m.studio,
-          genre: (m.genres || [])[0],
-        });
-        usedMovies.add(m.id);
-      }
-      // If STILL short (basically impossible), pad with actor-only nominees carrying real box office films
-      while (nominees.length < 11 && AWARD_ACTOR_POOL.length > 0) {
-        const actor = AWARD_ACTOR_POOL[(nominees.length * 7 + year) % AWARD_ACTOR_POOL.length];
-        nominees.push({
-          name: actor.name,
-          movieTitle: 'Award Season Feature',
-          score: Math.min(100, 70 + Math.floor(Math.random() * 12)),
-          isPlayer: false,
-          avatarUrl: actor.avatarUrl,
-        });
-        usedMovies.add(`pad_${nominees.length}`);
-      }
-
-      // --- Winner: highest real score, no scripts ---
-      const sorted = [...nominees].sort((a, b) => b.score - a.score);
-      const winner = sorted[0];
-      const playerWon = !!playerNominee && winner.isPlayer;
-      const playerNominated = !!playerNominee;
-
-      if (playerNominated) playerNominations++;
-      categories.push({
-        category: def.label,
-        nominees: sorted.slice(0, 11),
-        winner,
-        playerWon,
-        playerNominated,
-      });
-
-      const eventName = ceremony.name;
-      const category = def.label;
-
-      if (playerWon && playerNominee) {
-        // PLAYER WINS
-        fameGained += def.baseXp;
-        const fansWon = this.awardFanPayout(player, true, def.prestige);
-        fanGained += fansWon;
-        updatedPlayer.awardsWon = (updatedPlayer.awardsWon || 0) + 1;
-        updatedPlayer.fameXp = (updatedPlayer.fameXp || 0) + def.baseXp;
-        playerWins++;
-
-        const trophy: TrophyItem = {
-          id: `trophy_${Date.now()}_${Math.random()}`,
-          awardType: 'Hollywood Rising Award',
-          category,
-          year,
-          movieTitle: playerNominee.movieTitle,
-          studio: playerNominee.studio || 'Hollywood Rising',
-          director: '',
-          photoUrl: player.avatarUrl,
-          dateText: `Week 52, Year ${year}`,
-        };
-        newTrophies.push(trophy);
-
-        const record: AwardRecord = {
-          id: `rec_${Date.now()}`,
-          year,
-          eventName: 'Hollywood Rising Awards',
-          category,
-          winnerTitle: playerNominee.movieTitle,
-          winnerName: `${player.firstName} ${player.lastName}`,
-          isPlayerWinner: true,
-          isPlayerNominated: true,
-          movieTitle: playerNominee.movieTitle,
-          nominees: sorted.slice(0, 11).map((n) => ({
-            title: n.movieTitle,
-            name: n.name,
-            isPlayer: n.isPlayer,
-          })),
-        };
-        newRecords.push(record);
-
-        const movieIdx = updatedReleasedMovies.findIndex((m) => m.movieTitle === playerNominee.movieTitle);
-        if (movieIdx !== -1) {
-          updatedReleasedMovies[movieIdx] = {
-            ...updatedReleasedMovies[movieIdx],
-            awardsWon: (updatedReleasedMovies[movieIdx].awardsWon || 0) + 1,
-            awardsNominated: (updatedReleasedMovies[movieIdx].awardsNominated || 0) + 1,
-          };
-        }
-
+    for (const morning of tick.nominationMornings) {
+      if (morning.playerNominations > 0 || morning.snubs.some((s) => s.isPlayer)) {
+        const playerCats = morning.categories
+          .filter((c) => c.nominees.some((n) => n.isPlayer))
+          .map((c) => c.label);
+        const snubCats = morning.snubs.filter((s) => s.isPlayer).map((s) => s.categoryLabel);
         newInboxMessages.push({
-          id: `msg_award_win_${Date.now()}`,
-          category: 'CAREER',
-          sender: `${eventName} Academy Board`,
-          senderRole: 'Academy',
+          id: `msg_award_noms_${morning.ceremonyId}_${morning.year}`,
+          category: 'AWARDS',
+          sender: `${morning.ceremonyName} — Nominations`,
+          senderRole: 'Awards Season',
           senderAvatar: player.avatarUrl,
-          subject: `🏆 WINNER: ${category}!`,
-          body: `Congratulations! You won the ${category} at the ${year} ${eventName} for "${playerNominee.movieTitle}". Your trophy has been added to your Trophy Room! (+${Math.max(1, Math.floor(def.baseXp * FAME_XP_MULTIPLIER))} Fame XP · +${fansWon.toLocaleString()} fans)`,
-          date: `W52, ${year}`,
-          dateWeek: 52,
-          dateYear: year,
-          read: false,
-        });
-      } else if (playerNominated && playerNominee) {
-        // PLAYER NOMINATED, NPC WINS
-        const nomXp = Math.floor(def.baseXp * 0.35);
-        fameGained += nomXp;
-        const fansNom = this.awardFanPayout(player, false, def.prestige);
-        fanGained += fansNom;
-        updatedPlayer.fameXp = (updatedPlayer.fameXp || 0) + nomXp;
-
-        const record: AwardRecord = {
-          id: `rec_${Date.now()}`,
-          year,
-          eventName: 'Hollywood Rising Awards',
-          category,
-          winnerTitle: winner.movieTitle,
-          winnerName: winner.name,
-          isPlayerWinner: false,
-          isPlayerNominated: true,
-          movieTitle: playerNominee.movieTitle,
-          nominees: sorted.slice(0, 11).map((n) => ({
-            title: n.movieTitle,
-            name: n.name,
-            isPlayer: n.isPlayer,
-          })),
-        };
-        newRecords.push(record);
-
-        const movieIdx = updatedReleasedMovies.findIndex((m) => m.movieTitle === playerNominee.movieTitle);
-        if (movieIdx !== -1) {
-          updatedReleasedMovies[movieIdx] = {
-            ...updatedReleasedMovies[movieIdx],
-            awardsNominated: (updatedReleasedMovies[movieIdx].awardsNominated || 0) + 1,
-          };
-        }
-
-        newInboxMessages.push({
-          id: `msg_award_nom_${Date.now()}`,
-          category: 'CAREER',
-          sender: `${eventName} Selection Committee`,
-          senderRole: 'Academy',
-          senderAvatar: player.avatarUrl,
-          subject: `✨ NOMINATED: ${category}!`,
-          body: `You were nominated for ${category} at the ${year} ${eventName} for "${playerNominee.movieTitle}". ${winner.name} took the trophy for "${winner.movieTitle}" this year. (+${Math.max(1, Math.floor(nomXp * FAME_XP_MULTIPLIER))} Fame XP · +${fansNom.toLocaleString()} fans)`,
-          date: `W52, ${year}`,
-          dateWeek: 52,
-          dateYear: year,
-          read: false,
+          subject: playerCats.length
+            ? `🎉 NOMINATED: ${morning.ceremonyName} (${playerCats.length})`
+            : `💔 SNUBBED: ${morning.ceremonyName} nominations`,
+          body: [
+            playerCats.length ? `You are nominated for: ${playerCats.join(', ')}.` : 'You were not nominated.',
+            snubCats.length ? `Snubbed in: ${snubCats.join(', ')} — the press is already calling it.` : '',
+            `Ceremony in 2 weeks. Final-voting campaigning still helps a little; it cannot buy the result.`,
+          ].filter(Boolean).join('\n'),
+          date: `W${week}, ${year}`, dateWeek: week, dateYear: year, read: false,
         });
       }
     }
 
-    // OSCAR BUMP: award-winning player movies get a 2-week re-release surge in the box office
-    try {
-      const boState = BoxOfficeEngineService.getState();
-      const bumped = new Set<string>();
-      categories.forEach((c) => {
-        if (c.playerWon && c.winner.isPlayer) {
-          const title = c.winner.movieTitle;
-          if (bumped.has(title)) return;
-          bumped.add(title);
-          const item = boState.items.find(
-            (i: any) => i.isPlayerMovie && (i.title === title || i.playerMovieId === title)
-          );
-          if (item) {
-            (item as any).awardBoostWeeks = 2;
-            (item as any).awardBumpRemaining = 12000000;
+    let ceremonyData: AwardCeremonyResult | null = null;
+    for (const ceremony of tick.ceremonies) {
+      fameGained += ceremony.consequences.fameXp;
+      fanGained += ceremony.consequences.fans;
+      quoteDeltaPct += ceremony.consequences.quoteDeltaPct;
+      trustDelta += ceremony.consequences.trustDelta;
+      sequelLeverage += ceremony.consequences.sequelLeverage;
+      if (ceremony.consequences.billing) billing = ceremony.consequences.billing;
+      awardsWonDelta += ceremony.playerWins;
+      for (const [workId, bump] of Object.entries(ceremony.consequences.bumpWeeksByWork)) {
+        const movieId = workId.replace(/^player_/, '');
+        bumpWeeksByMovieId[movieId] = Math.max(bumpWeeksByMovieId[movieId] || 0, bump);
+      }
+
+      for (const catOut of ceremony.categories) {
+        if (!catOut.winner) continue;
+        // History for EVERY category, NPC winners included.
+        newRecords.push({
+          id: `rec_${ceremony.ceremonyId}_${ceremony.year}_${catOut.categoryId}`,
+          year: ceremony.year,
+          eventName: ceremony.ceremonyName as AwardRecord['eventName'],
+          category: catOut.label,
+          winnerTitle: catOut.winner.title,
+          winnerName: catOut.winner.name,
+          isPlayerWinner: catOut.playerWon,
+          isPlayerNominated: catOut.playerNominated,
+          movieTitle: catOut.nominees.find((n) => n.isPlayer)?.title,
+          nominees: catOut.nominees.map((n) => ({ title: n.title, name: n.name, isPlayer: n.isPlayer })),
+        });
+        if (catOut.playerWon) {
+          newTrophies.push({
+            id: `trophy_${ceremony.ceremonyId}_${ceremony.year}_${catOut.categoryId}`,
+            awardType: ceremony.trophyType as TrophyItem['awardType'],
+            category: catOut.label,
+            year: ceremony.year,
+            movieTitle: catOut.winner.title,
+            studio: catOut.winner.studio,
+            director: catOut.winner.director,
+            photoUrl: player.avatarUrl,
+            dateText: `Week ${ceremony.week}, ${ceremony.year} · ${ceremony.venue}`,
+          });
+        }
+        // Per-film nomination/win counts on the player's real releases.
+        const mine = catOut.nominees.find((n) => n.isPlayer);
+        if (mine) {
+          const idx = updatedReleasedMovies.findIndex((m) => `player_${m.id}` === mine.workId);
+          if (idx >= 0) {
+            updatedReleasedMovies[idx].awardsNominated =
+              (updatedReleasedMovies[idx].awardsNominated || 0) + 1;
+            if (catOut.playerWon) {
+              updatedReleasedMovies[idx].awardsWon =
+                (updatedReleasedMovies[idx].awardsWon || 0) + 1;
+              const streamPct = ceremony.consequences.streamingPctByWork[mine.workId] || 0;
+              if (streamPct > 0 && updatedReleasedMovies[idx].streamingRevenue) {
+                updatedReleasedMovies[idx].streamingRevenue = Math.round(
+                  updatedReleasedMovies[idx].streamingRevenue! * (1 + streamPct / 100));
+              }
+            }
+          }
+        }
+      }
+
+      if (ceremony.playerWins > 0 || ceremony.playerNominations > 0 || ceremony.playerSnubbed) {
+        newInboxMessages.push({
+          id: `msg_award_ceremony_${ceremony.ceremonyId}_${ceremony.year}`,
+          category: 'AWARDS',
+          sender: ceremony.ceremonyName,
+          senderRole: ceremony.voters,
+          senderAvatar: player.avatarUrl,
+          subject: ceremony.playerWins > 0
+            ? `🏆 WINNER at the ${ceremony.shortName}!`
+            : ceremony.playerNominations > 0
+              ? `${ceremony.shortName}: nominated, did not win`
+              : `${ceremony.shortName}: the snub stands`,
+          body: [
+            ...ceremony.consequences.notes,
+            ceremony.consequences.fanWar?.text || '',
+            ceremony.consequences.rivalry?.text || '',
+            ceremony.consequences.quoteDeltaPct
+              ? `Your quote moves ${ceremony.consequences.quoteDeltaPct >= 0 ? '+' : ''}${ceremony.consequences.quoteDeltaPct}% — casting offers will price it in.`
+              : '',
+          ].filter(Boolean).join('\n'),
+          date: `W${week}, ${year}`, dateWeek: week, dateYear: year, read: false,
+        });
+      }
+
+      // Broadcast modal for ceremonies the player is part of, plus the
+      // two biggest nights. Smaller bodies land in inbox/headlines.
+      const showBroadcast = ceremony.playerNominations > 0 || ceremony.playerWins > 0 ||
+        ceremony.ceremonyId === 'oscar' || ceremony.ceremonyId === 'globe';
+      if (showBroadcast) {
+        ceremonyData = {
+          year: ceremony.year,
+          eventName: ceremony.ceremonyName,
+          venue: ceremony.venue,
+          host: HOSTS[ceremony.year % HOSTS.length],
+          categories: ceremony.categories.filter((c) => c.winner).map((c) => ({
+            category: c.label,
+            nominees: c.nominees.map((n) => ({
+              name: n.name, movieTitle: n.title, score: n.score,
+              isPlayer: n.isPlayer, avatarUrl: n.avatarUrl,
+              studio: n.studio, genre: n.genre, oddsPct: n.oddsPct,
+              reasons: n.reasons,
+            })),
+            winner: {
+              name: c.winner!.name, movieTitle: c.winner!.title,
+              score: c.winner!.score, isPlayer: c.winner!.isPlayer,
+              avatarUrl: c.winner!.avatarUrl, studio: c.winner!.studio,
+              genre: c.winner!.genre, oddsPct: c.winner!.oddsPct,
+              reasons: c.winner!.reasons,
+            },
+            playerWon: c.playerWon,
+            playerNominated: c.playerNominated,
+          })),
+          playerWins: ceremony.playerWins,
+          playerNominations: ceremony.playerNominations,
+          newTrophies,
+          newRecords,
+          fameGained: ceremony.consequences.fameXp,
+          fanGained: ceremony.consequences.fans,
+          // Estimated broadcast audience from ceremony prestige and the
+          // audience the player actually brings — labelled an estimate in UI.
+          viewersBase: Math.round(
+            ceremony.prestige * 90000 + (player.fans || 0) * 2 + (input.socialFollowers || 0)),
+          inboxMessages: newInboxMessages,
+          newPlayerAwardsWon: ceremony.playerWins,
+          playerEligible: ceremony.playerNominations > 0 || ceremony.playerSnubbed,
+          ceremonyId: ceremony.ceremonyId,
+          prestige: ceremony.prestige,
+          consequenceNotes: ceremony.consequences.notes,
+        };
+      }
+    }
+
+    // Theatrical bump: retention-scaled in the box-office run engine
+    // (awardBump lifts weekly retention ~25%). No flat dollar amount.
+    if (Object.keys(bumpWeeksByMovieId).length) {
+      try {
+        const boState = BoxOfficeEngineService.getState();
+        for (const item of boState.items || []) {
+          const movieId = item.playerMovieId || item.id.replace(/^player_bo_/, '');
+          const bump = bumpWeeksByMovieId[movieId];
+          if (bump) {
+            (item as any).awardBoostWeeks = Math.max((item as any).awardBoostWeeks || 0, bump);
+            delete (item as any).awardBumpRemaining;
             if (!item.inTheaters) {
               item.inTheaters = true;
               item.movement = 'RE-ENTRY';
             }
           }
         }
-      });
-      BoxOfficeEngineService.saveState(boState);
-    } catch {
-      // ignore - box office state not available yet
+        BoxOfficeEngineService.saveState(boState);
+      } catch {
+        // Box office state unavailable; bump simply does not apply.
+      }
     }
-
-    const ceremonyData: AwardCeremonyResult = {
-      year,
-      eventName: ceremony.name,
-      venue: VENUES[year % VENUES.length],
-      host: HOSTS[year % HOSTS.length],
-      categories,
-      playerWins,
-      playerNominations,
-      newTrophies,
-      newRecords,
-      // ceremony display value: raw XP; GameContext's weekly pool applies the
-      // global slow-burn multiplier exactly ONCE (fixing the old double-scale
-      // where this was pre-multiplied here AND in the pool = x0.04 total)
-      fameGained,
-      fanGained,
-      viewersBase: Math.round(2000000 + (player.fameXp || 0) * 15000 + (player.fans || 0) * 3),
-      inboxMessages: newInboxMessages,
-      newPlayerAwardsWon: playerWins,
-      playerEligible,
-    };
 
     return {
-      updatedPlayer,
-      updatedReleasedMovies,
-      newTrophies,
-      newRecords,
-      newInboxMessages,
-      fameGained,
-      fanGained,
-      ceremonyEvent: newRecords[0] || null,
+      season: tick.state,
       ceremonyData,
-      playerEligible,
+      ceremonies: tick.ceremonies,
+      nominationMornings: tick.nominationMornings,
+      newTrophies, newRecords, newInboxMessages,
+      headlines: tick.headlines.map((h) => h.text),
+      fameGained, fanGained, quoteDeltaPct, trustDelta, billing,
+      sequelLeverage, awardsWonDelta, updatedReleasedMovies, bumpWeeksByMovieId,
     };
   }
 
-  /**
-   * REAL fan payout for a win/nomination, scaled by fame level:
-   * L1-3 win 5K-25K · L4-5 win 10K-100K · L6+ much bigger (grows per level).
-   * Nominations pay ~1/3 of a win. Prestige weights the roll (fan-voted
-   * categories pay nearly full — fans voted for you).
-   */
-  private static awardFanPayout(
-    player: Player,
-    won: boolean,
-    prestige: CeremonyCategoryDef['prestige']
-  ): number {
-    const fameLevel = FameService.getFameLevelDetails(player.fameXp || 0).level;
-    let min: number;
-    let max: number;
-    if (fameLevel <= 3) {
-      min = 5000; max = 25000;
-    } else if (fameLevel <= 5) {
-      min = 10000; max = 100000;
-    } else {
-      min = 150000 + (fameLevel - 6) * 75000;
-      max = 600000 + (fameLevel - 6) * 300000;
+  /** Validate + apply a campaign action against the season state. */
+  public static launchCampaign(
+    season: AwardsSeasonState, player: Player, releasedMovies: ReleasedMovie[],
+    movieId: string, actionId: string, socialFollowers = 0,
+  ): { ok: boolean; message: string; cost: number; season: AwardsSeasonState } {
+    const works = buildAwardWorks(player, releasedMovies, socialFollowers);
+    const work = works.find((w) => w.id === `player_${movieId}`);
+    const action = campaignActionById(actionId);
+    if (!work || !action) {
+      return { ok: false, message: 'That release is not on the awards ledger.', cost: 0, season };
     }
-    if (!won) {
-      min = Math.floor(min / 3);
-      max = Math.floor(max / 3);
+    const ensured = ensureAwardsState(season, {
+      playerName: `${player.firstName} ${player.lastName}`, works,
+    });
+    const verdict = validateCampaign(ensured, work, actionId, player.dateWeek, player.dateYear);
+    if (!verdict.ok) return { ok: false, message: verdict.reason, cost: verdict.cost, season: ensured };
+    if (player.money < verdict.cost) {
+      return { ok: false, message: `Insufficient funds! Need $${verdict.cost.toLocaleString()}.`, cost: verdict.cost, season: ensured };
     }
-    const w = prestige === 'Legendary' ? 1
-      : prestige === 'Global' ? 0.85
-      : prestige === 'National' ? 0.7
-      : prestige === 'Fan' ? 0.9
-      : 0.6;
-    return Math.max(500, Math.floor((min + Math.random() * Math.max(1, max - min)) * w));
-  }
-
-  private static getHistoricalNpcPool(): BoxOfficeItem[] {
-    try {
-      const boState = BoxOfficeEngineService.getState();
-      return (boState?.items || []).filter((i) => !i.isPlayerMovie && (i.worldwideGross || 0) > 0);
-    } catch {
-      return [];
-    }
+    const applied = applyCampaign(ensured, work, actionId, player.dateWeek, player.dateYear);
+    return { ok: true, message: `${applied.message} ${verdict.reason}`, cost: verdict.cost, season: applied.state };
   }
 }

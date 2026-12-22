@@ -618,6 +618,12 @@ export class BoxOfficeEngineService {
       const criticRating = Math.floor(18 + Math.random() * 78);
       const audienceRating = Math.floor(25 + Math.random() * 72);
       const actor = AWARD_ACTOR_POOL[Math.floor(Math.random() * AWARD_ACTOR_POOL.length)];
+      // Real supporting/ensemble credits, distinct from the lead, so
+      // supporting and ensemble award categories have honest contenders.
+      const castPool = AWARD_ACTOR_POOL.filter((a) => a.name !== actor.name);
+      const supportingActor = castPool[Math.floor(Math.random() * castPool.length)];
+      const thirdCast = castPool.filter((a) => a.name !== supportingActor.name)[
+        Math.floor(Math.random() * (castPool.length - 1))];
 
       // Weekly run engine: opening earned from screens x PTA, cumulative starts at week 1 only
       const npcId = `npc_rel_w${week}_y${year}_${i}_${Math.random().toString(36).substring(2, 6)}`;
@@ -659,9 +665,43 @@ export class BoxOfficeEngineService {
         openingWeekendGross: openingGross,
         director,
         leadActor: actor.name,
+        supportingActor: supportingActor.name,
+        ensembleCast: [actor.name, supportingActor.name, thirdCast.name],
       };
       applyRun(item, run);
       newReleases.push(item);
+    }
+
+    // NPC TV premieres (roughly one most weeks): real series with lead /
+    // supporting credits and viewership, so the Emmys have an honest field.
+    // They earn no theatrical gross and never enter the movie chart ranks.
+    if (Math.random() < 0.75) {
+      const studioObj = HOLLYWOOD_STUDIOS[Math.floor(Math.random() * HOLLYWOOD_STUDIOS.length)];
+      const tvGenres = [['Drama', 'Crime'], ['Comedy', 'Romance'], ['Drama', 'Thriller'], ['Comedy'], ['Drama', 'Mystery']][
+        Math.floor(Math.random() * 5)];
+      const title = `${MOVIE_TITLE_PREFIXES[Math.floor(Math.random() * MOVIE_TITLE_PREFIXES.length)]} ${MOVIE_TITLE_NOUNS[Math.floor(Math.random() * MOVIE_TITLE_NOUNS.length)]}`;
+      const lead = AWARD_ACTOR_POOL[Math.floor(Math.random() * AWARD_ACTOR_POOL.length)];
+      const supPool = AWARD_ACTOR_POOL.filter((a) => a.name !== lead.name);
+      const supporting = supPool[Math.floor(Math.random() * supPool.length)];
+      const criticRating = Math.floor(30 + Math.random() * 68);
+      const audienceRating = Math.floor(35 + Math.random() * 63);
+      newReleases.push({
+        id: `npc_tv_w${week}_y${year}_${Math.random().toString(36).substring(2, 6)}`,
+        title, type: 'Series', currentRank: 0, previousRank: null,
+        weeklyGross: 0, domesticGross: 0, internationalGross: 0,
+        worldwideGross: 0, lifetimeGross: 0,
+        weeksReleased: 1, weeksInRelease: 1, movement: 'NEW',
+        studio: studioObj.name, genres: tvGenres,
+        posterUrl: POSTERS[Math.floor(Math.random() * POSTERS.length)],
+        budget: Math.floor((5 + Math.random() * 60) * 1000000),
+        criticRating, audienceRating, wordOfMouth: audienceRating,
+        inTheaters: false, releaseWeek: week, releaseYear: year,
+        viewership: Math.floor((3 + Math.random() * 90) * 1000000 * (0.4 + audienceRating / 100)),
+        seriesSeason: 1,
+        director: DIRECTORS[Math.floor(Math.random() * DIRECTORS.length)],
+        leadActor: lead.name, supportingActor: supporting.name,
+        ensembleCast: [lead.name, supporting.name],
+      });
     }
 
     return newReleases;
@@ -827,7 +867,12 @@ export class BoxOfficeEngineService {
       version: 1,
       lastProcessedWeek: currentWeek,
       lastProcessedYear: currentYear,
-      items: activeTheatrical, // only films that actually released
+      // Active theatrical films + recent TV series (Emmy field). Seeds with
+      // no release year are dropped here, as before for films.
+      items: [
+        ...activeTheatrical,
+        ...mergedItems.filter((i) => i.type === 'Series' && i.releaseYear && i.releaseYear >= currentYear - 1).slice(0, 80),
+      ],
       records: updatedRecords,
       studios: updatedStudios,
       weeklyLogs: logs,

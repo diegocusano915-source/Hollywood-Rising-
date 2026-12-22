@@ -55,7 +55,9 @@ export interface BoxOfficeItem {
   sequelPart?: number;
   seriesSeason?: number;
   director?: string;
-  leadActor?: string; // assigned at release for the Awards Night (real movies only)
+  leadActor?: string; // assigned at release for awards season (real movies only)
+  supportingActor?: string; // real supporting credit assigned at release
+  ensembleCast?: string[]; // lead + supporting + third credit, for ensemble categories
   // Dynamic Theatrical Run Engine
   previousWeeklyGross?: number;
   expansionWeeksLeft?: number;
