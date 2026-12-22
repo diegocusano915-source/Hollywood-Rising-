@@ -19,15 +19,9 @@ import {
   computeYtAlgoScore,
   YouTubeVideo,
 } from '../../services/socialsService';
+import { YT_MILESTONES, nextMilestone, rollingYpp, yppEligibility, ytLeaderboard, YT_THUMBS } from '../../services/youtubeSlowBurnService';
 
-const THUMB_POOL = [
-  'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=600&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=600&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=600&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1515372039744-b8f02a3ae446?w=600&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1519671482749-fd09be7ccebf?w=600&auto=format&fit=crop',
-];
+const THUMB_POOL = [YT_THUMBS.vlog,YT_THUMBS.set,YT_THUMBS.qa,YT_THUMBS.trailer,YT_THUMBS.award,YT_THUMBS.live];
 
 const VIDEO_TYPES: Array<{ cat: YouTubeVideo['category']; icon: string; name: string; meta: string; lockSubs?: number }> = [
   { cat: 'VLOG', icon: '📹', name: 'Vlog', meta: 'cheap · personal pull' },
@@ -107,6 +101,14 @@ export const YouTubeView: React.FC<{ onBack: () => void }> = () => {
     refresh();
   };
 
+  const ysb = state.youtubeSlowBurn;
+  const roll = ysb ? rollingYpp(ysb,(state.lastProcessedYear||2026)*52+(state.lastProcessedWeek||1)) : {watchHours12mo:0,shortsViews90d:0};
+  const watch12 = Math.max(roll.watchHours12mo, ysb&&ysb.watchBuckets.length?0:(state.youtubeWatchHours||0));
+  const elig = yppEligibility(subs,watch12,roll.shortsViews90d);
+  const nextMs = nextMilestone(subs);
+  const board = ysb ? ytLeaderboard(`${player.firstName} ${player.lastName}`,subs,ysb) : [];
+  const doShort = () => { const r=SocialsService.postYouTubeShort(title.trim()||'Set life in 30 seconds',72,!!latestMovie); showFb(r.message,r.success); refresh(); };
+  const doLive = () => { const r=SocialsService.hostYouTubeLive(latestMovie?2:1); showFb(r.message,r.success); refresh(); };
   const doPayout = () => {
     const res = SocialsService.requestYouTubePayout(parseInt(payoutAmt) || 0);
     showFb(res.message, res.success);
@@ -333,8 +335,11 @@ export const YouTubeView: React.FC<{ onBack: () => void }> = () => {
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[8px]"><span className="text-gray-400">Subscribers</span><b className="font-mono">{subs.toLocaleString()} / 1,000</b></div>
                   <div className="h-1.5 rounded-full bg-white/10 overflow-hidden"><i className="block h-full bg-fuchsia-500" style={{ width: `${Math.min(100, (subs / 1000) * 100)}%` }} /></div>
-                  <div className="flex justify-between text-[8px]"><span className="text-gray-400">Watch hours</span><b className="font-mono">{Math.round(state.youtubeWatchHours || 0).toLocaleString()} / 4,000</b></div>
-                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden"><i className="block h-full bg-fuchsia-500" style={{ width: `${Math.min(100, ((state.youtubeWatchHours || 0) / 4000) * 100)}%` }} /></div>
+                  <div className="flex justify-between text-[8px]"><span className="text-gray-400">Watch hours (last 12 months)</span><b className="font-mono">{Math.floor(watch12).toLocaleString()} / 4,000</b></div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden"><i className="block h-full bg-fuchsia-500" style={{ width: `${elig.watchPct*100}%` }} /></div>
+                  <div className="flex justify-between text-[8px]"><span className="text-gray-400">OR Shorts views (last 90 days)</span><b className="font-mono">{roll.shortsViews90d.toLocaleString()} / 10,000,000</b></div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden"><i className="block h-full bg-rose-500" style={{ width: `${elig.shortsPct*100}%` }} /></div>
+                  {ysb&&ysb.demonetizedWeeks>0&&<p className="text-[8px] text-rose-300 font-bold">⚠️ Demonetized {ysb.demonetizedWeeks} week(s) — scandal fallout, $0 RPM.</p>}
                 </div>
                 <p className="text-[8px] text-amber-300 mt-2 font-bold">Monetization (not Premium) is YouTube's revenue gate — every video earns once APPROVED.</p>
               </>
@@ -396,6 +401,33 @@ export const YouTubeView: React.FC<{ onBack: () => void }> = () => {
             })
           )}
 
+          {/* Slow-burn actions */}
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={doShort} className="py-2.5 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[10px] font-black cursor-pointer">⚡ POST SHORT</button>
+            <button onClick={doLive} className="py-2.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-200 text-[10px] font-black cursor-pointer">🎙️ GO LIVE {subs<100?'(100 subs)':''}</button>
+          </div>
+          {(ysb?.celebrations||[]).slice(0,2).map(c=>(
+            <div key={c.subs} className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 flex gap-3">
+              <img src={c.icon} alt="" className="w-20 h-14 object-cover rounded-lg"/>
+              <div className="min-w-0"><b className="text-[11px] text-amber-200 block">🏆 {c.award} — {c.label} subs</b>
+              {c.reactions.slice(0,2).map(r=><span key={r} className="text-[8px] text-gray-300 block truncate">{r}</span>)}</div>
+            </div>))}
+          {(ysb?.notifications||[]).slice(0,3).map(n=>(
+            <div key={n.id} className="rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-[9px] text-gray-200">🔔 {n.text}</div>))}
+          {(ysb?.feed||[]).length>0&&(<div className="pt-1">
+            <b className="text-[9px] font-black text-gray-400 tracking-[1.5px] block mb-2">📺 NPC CHANNELS ON YOU — EVENT-ONLY</b>
+            {(ysb?.feed||[]).slice(0,5).map(v=>(
+              <div key={v.id} className="rounded-2xl border border-white/5 bg-black/30 overflow-hidden flex mb-2">
+                <img src={v.thumb} alt="" className="w-24 shrink-0 object-cover"/>
+                <div className="p-2.5 flex-1 min-w-0">
+                  <b className="text-[9.5px] text-gray-200 block line-clamp-2 leading-tight">{v.title}</b>
+                  <span className="text-[7.5px] text-gray-500 block mt-1">{v.channelName} · {v.channelSubs.toLocaleString()} subs · {v.views.toLocaleString()} views</span>
+                  {(ysb?.comments[v.id]||[]).slice(0,2).map(c=>(
+                    <button key={c.id} onClick={()=>{const r=SocialsService.heartYouTubeComment(v.id,c.id);showFb(r.message,r.success);refresh();}}
+                      className="block text-left text-[8px] text-gray-400 mt-1 cursor-pointer">{c.pinned?'📌 ':''}{c.hearted?'❤️ ':''}{c.authorName}: {c.text} · {c.likes.toLocaleString()}</button>))}
+                </div>
+              </div>))}
+          </div>)}
           {/* NPC videos */}
           {(state.npcYouTubeChannels || []).length > 0 && (
             <div className="pt-1">
@@ -404,8 +436,8 @@ export const YouTubeView: React.FC<{ onBack: () => void }> = () => {
                 <div key={npc.id} className="rounded-2xl border border-white/5 bg-black/30 overflow-hidden flex mb-2">
                   <div className="w-24 shrink-0 bg-white/5 flex items-center justify-center text-xl">{npc.category === 'MOVIE_REVIEWS' ? '🎞️' : '📺'}</div>
                   <div className="p-2.5 flex-1 min-w-0">
-                    <b className="text-[9.5px] text-gray-200 block line-clamp-2 leading-tight">{npc.latestVideo?.title || `${npc.name} weekly upload`}</b>
-                    <span className="text-[7.5px] text-gray-500 block mt-1">{npc.name} · {((npc.latestVideo?.views) || 0).toLocaleString()} views</span>
+                    <b className="text-[9.5px] text-gray-200 block line-clamp-2 leading-tight">{`${npc.name} — quiet until a real event`}</b>
+                    <span className="text-[7.5px] text-gray-500 block mt-1">{npc.name} · event-only feed above</span>
                     <span className="text-[7px] text-gray-600">{npc.subscribers.toLocaleString()} subs{npc.verified ? ' · ✓' : ''}</span>
                   </div>
                 </div>
@@ -440,6 +472,23 @@ export const YouTubeView: React.FC<{ onBack: () => void }> = () => {
                 <b className="text-[11px] font-mono text-gray-100">{v}</b>
               </div>
             ))}
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5">
+            <b className="text-[10px] text-amber-200 block mb-2">🏆 MILESTONES & PLAY BUTTONS {nextMs?`· next ${nextMs.label} (${nextMs.award})`:''}</b>
+            <div className="grid grid-cols-4 gap-2">
+              {YT_MILESTONES.map(m=>{const hit=subs>=m.subs;return(
+                <div key={m.subs} className={`text-center rounded-xl border p-1.5 ${hit?'border-amber-400/60 bg-amber-500/10':'border-white/10 opacity-45'}`}>
+                  <img src={m.icon} alt="" className="w-full h-10 object-cover rounded"/>
+                  <b className="text-[8px] block mt-1">{m.label}</b><span className="text-[6px] text-gray-400 block leading-tight">{m.playButton?`${m.playButton} Play Button`:m.award}</span>
+                </div>);})}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5">
+            <b className="text-[10px] text-gray-200 block mb-2">👑 MOST-SUBSCRIBED — LEADERBOARD</b>
+            {board.slice(0,6).map(r=>(
+              <div key={r.name} className={`flex justify-between text-[9px] py-1 ${r.you?'text-amber-300 font-black':'text-gray-300'}`}>
+                <span>#{r.rank} {r.name}{r.you?' (you)':''}</span><b className="font-mono">{r.subs.toLocaleString()}</b>
+              </div>))}
           </div>
           <p className="text-[8px] text-gray-500 leading-relaxed px-1">
             The climb: Tier 2 ≈ 3 months of consistent uploads. 1M lifetime views typically arrives at Tier 4 — about 1-2 years of weekly uploads. Skipped weeks bleed authority (−4 XP). The algorithm rewards nothing except showing up.

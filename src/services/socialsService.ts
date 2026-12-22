@@ -18,6 +18,11 @@ import {
   IgRealisticState, IgEvent, createIgRealisticState, migrateIgRealisticState,
   processIgWeek, postIgStory, postIgReel, postCloseFriends, acceptBrandDeal,
 } from './instagramRealisticService';
+import {
+  YtSlowBurnState, YtEvent, createYtSlowBurnState, migrateYtSlowBurnState,
+  processYtWeek, postYtShort, hostYtLive, heartComment, yppEligibility,
+  rollingYpp, recordWatch, rpmFor, catalogViews, YT_THUMBS, YPP,
+} from './youtubeSlowBurnService';
 
 export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
@@ -431,8 +436,9 @@ export interface NpcYouTubeChannel {
 }
 
 export const YOUTUBE_MONETIZATION_REQUIREMENTS = {
-  minSubscribers: 1000,
-  minWatchHours: 4000,
+  minSubscribers: YPP.minSubs,
+  minWatchHours: YPP.watchHours12mo,
+  minShortsViews90d: YPP.shortsViews90d,
   maxCommunityStrikes: 0,
   maxCopyrightStrikes: 0,
   reviewWeeksMin: 2,
@@ -681,6 +687,8 @@ export interface SocialsState {
   twitterRealistic?: XRealisticState;
   /** INSTAGRAM REALISTIC v5 — persistent NPCs/feed/stories/reels/deals. */
   instagramRealistic?: IgRealisticState;
+  /** YOUTUBE SLOW-BURN v5 — NPC channels/feed/comments/milestones/YPP buckets. */
+  youtubeSlowBurn?: YtSlowBurnState;
 }
 
 /** @deprecated Fake envelope removed (Twitter Realistic v5): no invented
@@ -991,6 +999,9 @@ export class SocialsService {
           if (!this.state.npcYouTubeChannels) this.state.npcYouTubeChannels = DEFAULT_NPC_YOUTUBE_CHANNELS;
           this.state.twitterRealistic = migrateXRealisticState(this.state.twitterRealistic);
           this.state.instagramRealistic = migrateIgRealisticState(this.state.instagramRealistic);
+          this.state.youtubeSlowBurn = migrateYtSlowBurnState(this.state.youtubeSlowBurn);
+          // Kill seeded fake NPC latest-videos (invented views/titles, real-brand channel)
+          if (Array.isArray(this.state.npcYouTubeChannels)) this.state.npcYouTubeChannels.forEach((c:any)=>{ delete c.latestVideo; });
           // Kill seeded fake IG stories/reels (invented 1.25M/3.4M views)
           this.state.instagramStories = (this.state.instagramStories||[]).filter((x:any)=>!['st_1','st_2'].includes(x.id));
           this.state.instagramReels = (this.state.instagramReels||[]).filter((x:any)=>!['reel_1','reel_2'].includes(x.id));
@@ -1280,6 +1291,7 @@ export class SocialsService {
       trendingTopics: [], // real trends only — seeded trends were fake data
       twitterRealistic: createXRealisticState(),
       instagramRealistic: createIgRealisticState(),
+      youtubeSlowBurn: createYtSlowBurnState(),
     };
 
     this.saveState(this.state);
@@ -2029,11 +2041,16 @@ export class SocialsService {
         }
       }
 
-      // 7b. Monetization Requirement Check (1,000 Subs & 4,000 Watch Hours)
+      // 7b. Exact YPP: 1,000 subs + (4,000 watch hrs/12mo OR 10M Shorts/90d)
       if (state.youtubeMonetizationStatus === 'NOT_ELIGIBLE' || state.youtubeMonetizationStatus === 'REJECTED') {
-        if (state.youtubeSubscribers >= 1000 && state.youtubeWatchHours >= 4000) {
+        const ysb0 = state.youtubeSlowBurn || (state.youtubeSlowBurn = createYtSlowBurnState());
+        const roll = rollingYpp(ysb0, (player.dateYear||2026)*52+(player.dateWeek||1));
+        // Legacy saves: lifetime watch hours count toward first window until buckets fill
+        const watch12 = Math.max(roll.watchHours12mo, ysb0.watchBuckets.length ? 0 : (state.youtubeWatchHours||0));
+        const elig = yppEligibility(state.youtubeSubscribers||0, watch12, roll.shortsViews90d);
+        if (elig.eligible) {
           state.youtubeMonetizationStatus = 'ELIGIBLE';
-          socialPosts.push(`⭐ You unlocked YouTube Monetization! (1,000 Subs & 4,000 Watch Hours reached). Click 'Apply for Monetization' in YouTube Studio.`);
+          socialPosts.push(`⭐ YPP unlocked via ${elig.longPath?'long-form (1,000 subs + 4,000 watch hours/12mo)':'Shorts (1,000 subs + 10M Shorts views/90d)'}! Apply in YouTube Studio.`);
         }
       }
 
@@ -2057,7 +2074,7 @@ export class SocialsService {
           state.youtubeVideos.unshift({
             id: `ytv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             title: sched.title,
-            thumbnailUrl: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop',
+            thumbnailUrl: sched.category==='AWARD_SPEECH'?YT_THUMBS.award:sched.category==='TRAILER'?YT_THUMBS.trailer:sched.category==='LIVESTREAM'?YT_THUMBS.live:sched.category==='INTERVIEW'?YT_THUMBS.qa:sched.category==='BEHIND_SCENES'?YT_THUMBS.set:YT_THUMBS.vlog,
             category: sched.category,
             views: 0,
             likes: 0,
@@ -2103,7 +2120,24 @@ export class SocialsService {
       state.youtubeVideos.forEach((vid) => {
         const weeksOld = Math.max(0, (player.dateYear || 2026) * 52 + (player.dateWeek || 1) - (vid.uploadYear * 52 + vid.uploadWeek));
         const isActive = weeksOld <= 6;
-        if (!isActive) return; // old videos are frozen history (no zombie growth)
+        if (!isActive) {
+          // CATALOG: old videos drip evergreen views; a movie hit surges back-catalog
+          const hitBoost = (latestRealMovie as any)?.worldwideGross >= 100_000_000 ? 6 : 1;
+          const catViews = catalogViews(vid.views, weeksOld, hitBoost, Math.random);
+          if (catViews > 0) {
+            vid.views += catViews; totalNewViewsThisWeek += catViews;
+            const hrs = parseFloat(((catViews * (vid.durationSec||600) * ((vid.retentionPercent||50)/100))/3600).toFixed(1));
+            vid.watchTimeHours = parseFloat(((vid.watchTimeHours||0)+hrs).toFixed(1));
+            totalNewWatchHrsThisWeek += hrs;
+            const cs = Math.floor(catViews*0.01); vid.subscribersGained=(vid.subscribersGained||0)+cs; totalNewSubsThisWeek+=cs;
+            const ysbC = state.youtubeSlowBurn;
+            if (state.youtubeMonetizationStatus==='APPROVED' && !(ysbC && ysbC.demonetizedWeeks>0)) {
+              const rev = Math.floor((catViews/1000)*rpmFor(vid.category));
+              vid.estimatedRevenue += rev; totalYtRevenueThisWeek += rev;
+            }
+          }
+          return;
+        }
 
         // Per-video score from real CTR/retention + publish-time score
         const score = Math.min(100, Math.round((vid.algoScore || 50) * 0.4 + vid.ctrPercent * 4 * 0.3 + vid.retentionPercent * 0.3));
@@ -2145,9 +2179,8 @@ export class SocialsService {
 
         // Monetized revenue accrues to the YT MINI-BANK (not the wallet),
         // clamped by the global $25K monthly social envelope
-        if (state.youtubeMonetizationStatus === 'APPROVED' && newViews > 0 && remainingMonthlyCap() > 0) {
-          const rpm = tier.rpm + Math.random() * 0.8;
-          const rev = Math.min(Math.floor((newViews / 1000) * rpm), remainingMonthlyCap());
+        if (state.youtubeMonetizationStatus === 'APPROVED' && newViews > 0 && !(state.youtubeSlowBurn && state.youtubeSlowBurn.demonetizedWeeks>0)) {
+          const rev = Math.floor((newViews / 1000) * rpmFor(vid.category));
           vid.estimatedRevenue += rev;
           totalYtRevenueThisWeek += rev;
           if (state.socialMonthlyEarnings) state.socialMonthlyEarnings.accrued += rev;
@@ -2185,6 +2218,8 @@ export class SocialsService {
       state.youtubeWatchHours = parseFloat(((state.youtubeWatchHours || 0) + totalNewWatchHrsThisWeek).toFixed(1));
       state.youtubeSubscribers = (state.youtubeSubscribers || 0) + totalNewSubsThisWeek;
       state.youtubeTotalViews = (state.youtubeTotalViews || 0) + totalNewViewsThisWeek;
+      { const ysbR = state.youtubeSlowBurn || (state.youtubeSlowBurn = createYtSlowBurnState());
+        recordWatch(ysbR, (player.dateYear||2026)*52+(player.dateWeek||1), totalNewWatchHrsThisWeek, 0); }
 
       if (totalYtRevenueThisWeek > 0) {
         socialPosts.push(`📺 YT ad revenue +$${totalYtRevenueThisWeek.toLocaleString()} → Creator Bank (balance $${(state.youtubeBalance || 0).toLocaleString()}).`);
@@ -2193,15 +2228,52 @@ export class SocialsService {
       // 7d. Update Algorithm Status from the authority ladder
       state.youtubeAlgorithmStatus = `Tier ${tier.tier} · ${tier.name} — weekly push capped at ${tier.weeklyViewCap.toLocaleString()} views`;
 
-      // 7e. NPC Channels Activity
-      if (state.npcYouTubeChannels) {
-        state.npcYouTubeChannels.forEach((npc) => {
-          const gain = Math.floor(Math.random() * 5000) + 1000;
-          npc.subscribers += gain;
-          if (npc.latestVideo) {
-            npc.latestVideo.views += Math.floor(Math.random() * 25000) + 2000;
+      // 7e. YOUTUBE SLOW-BURN WEEK — event-only NPC channels, milestones/
+      // play buttons + celebrations, fan wars, scandal demonetization,
+      // silence cooling. No random NPC growth, no invented videos.
+      {
+        const ysb = state.youtubeSlowBurn || (state.youtubeSlowBurn = createYtSlowBurnState());
+        const events: YtEvent[] = [];
+        const movie = latestRealMovie as any;
+        if (movie?.movieTitle) {
+          const key = `${movie.movieTitle}:${movie.weeksInCinemas||0}`;
+          if (key !== ysb.lastMovieKey) {
+            ysb.lastMovieKey = key;
+            const gross = movie.worldwideGross||0, critic = movie.criticRating||0;
+            const flop = critic>0 && critic<40;
+            events.push({type:flop?'FLOP':gross>=100_000_000?'HIT':'BOX_OFFICE',movieTitle:movie.movieTitle,
+              gross:gross||undefined,criticScore:critic||undefined,
+              magnitude:gross>=300_000_000?3:gross>=100_000_000?2:gross>=20_000_000?1:0.5,positive:!flop});
+            if (critic) events.push({type:'REVIEW',movieTitle:movie.movieTitle,criticScore:critic,
+              magnitude:critic>=80||critic<40?2:1,positive:critic>=60});
           }
+        }
+        if ((player.awardsWon||0) > ysb.lastAwardsWon) {
+          events.push({type:'AWARD_WIN',movieTitle:realTitle||undefined,magnitude:3,positive:true});
+          ysb.lastAwardsWon = player.awardsWon||0;
+        }
+        const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+        if (scandal) events.push({type:'SCANDAL',detail:typeof scandal==='string'?scandal:scandal.headline,magnitude:2,positive:false});
+        const ysbResult = processYtWeek(ysb, {
+          playerName:`${player.firstName} ${player.lastName}`,
+          handle: SocialsService.getHandle('youtube', player),
+          subs: state.youtubeSubscribers||0, homepageFans: player.fans||0,
+          xFollowers: state.followers.Twitter||0, igFollowers: state.followers.Instagram||0,
+          fameXp: player.fameXp||0, week: player.dateWeek||1, year: player.dateYear||2026,
+          events, uploadedThisWeek: publishedThisWeek.length>0,
+          monetized: state.youtubeMonetizationStatus==='APPROVED',
+          rival: (saveData as any)?.rival ? {name:(saveData as any).rival.name, subs:(saveData as any).rival.followers||0} : undefined,
         });
+        if (ysbResult.subDelta !== 0) {
+          state.youtubeSubscribers = Math.max(0,(state.youtubeSubscribers||0)+ysbResult.subDelta);
+          fanGrowth += ysbResult.subDelta;
+        }
+        socialPosts.push(...ysbResult.lines);
+        ysbResult.notifications.slice(0,3).forEach(n=>socialPosts.push(`🔔 📺 ${n.text}`));
+        // Sync legacy NPC list from realistic channels (real subs only)
+        state.npcYouTubeChannels = ysb.npcs.map(n=>({id:n.id,name:n.name,handle:n.handle,avatar:n.avatar,
+          category:(n.kind==='REVIEWER'?'MOVIE_REVIEWS':n.kind==='DRAMA'?'GOSSIP':n.kind==='STUDIO'?'STUDIO':n.kind==='ACTOR'?'ACTOR':n.kind==='INTERVIEW'?'INTERVIEW':'ENTERTAINMENT_NEWS') as any,
+          subscribers:n.subs,verified:n.verified}));
       }
     }
 
@@ -2816,6 +2888,10 @@ export class SocialsService {
     const title = input.title.trim();
     if (!title) return { success: false, message: 'Enter a title — the algorithm scans it.' };
 
+    const ysbT = state.youtubeSlowBurn || (state.youtubeSlowBurn = createYtSlowBurnState());
+    if (ysbT.titleHistory.some(t=>t.toLowerCase()===title.toLowerCase()) || (state.youtubeVideos||[]).some(v=>v.title.toLowerCase()===title.toLowerCase()))
+      return { success:false, message:'That exact title already exists on your channel — titles must not repeat. Change the angle.' };
+    ysbT.titleHistory.push(title);
     const slot = YT_SLOTS.find((s) => s.id === input.slotId) || YT_SLOTS[0];
     const weeks = Math.max(1, Math.min(4, Math.floor(input.weeksFromNow)));
     const curWeek = state.lastProcessedWeek || 1;
@@ -2855,6 +2931,36 @@ export class SocialsService {
       score,
     };
   }
+
+  /** YT SLOW-BURN actions: Shorts / Live / heart comment. */
+  public static postYouTubeShort(title:string, hookQuality=70, trendJack=false){
+    const state=this.getState(); if(!this.hasAccount('youtube')) return {success:false,message:'Create your YouTube account first.'};
+    const ysb=state.youtubeSlowBurn||(state.youtubeSlowBurn=createYtSlowBurnState());
+    const out=postYtShort(ysb,state.youtubeSubscribers||0,title,hookQuality,state.lastProcessedWeek||1,state.lastProcessedYear||2026,trendJack);
+    state.youtubeSubscribers=Math.max(0,(state.youtubeSubscribers||0)+out.subDelta);
+    state.youtubeTotalViews=(state.youtubeTotalViews||0)+out.views;
+    if(state.youtubeMonetizationStatus==='APPROVED'&&ysb.demonetizedWeeks<=0){
+      const rev=Math.floor((out.views/1000)*rpmFor('SHORTS'));
+      state.youtubeBalance=(state.youtubeBalance||0)+rev;
+    }
+    this.saveState(state);
+    return {success:true,message:out.exploded?`🔥 Short exploded: ${out.views.toLocaleString()} views, +${out.subDelta.toLocaleString()} subs.`:`Short posted: ${out.views.toLocaleString()} views, +${out.subDelta.toLocaleString()} subs. Slow burn.`,...out};
+  }
+  public static hostYouTubeLive(eventMagnitude=1){
+    const state=this.getState(); if(!this.hasAccount('youtube')) return {success:false,message:'Create your YouTube account first.'};
+    if((state.youtubeSubscribers||0)<100) return {success:false,message:'Live unlocks at 100 subscribers — build the slow burn first.'};
+    const ysb=state.youtubeSlowBurn||(state.youtubeSlowBurn=createYtSlowBurnState());
+    const out=hostYtLive(ysb,state.youtubeSubscribers||0,eventMagnitude,state.lastProcessedWeek||1,state.lastProcessedYear||2026);
+    state.youtubeSubscribers=Math.max(0,(state.youtubeSubscribers||0)+out.subDelta);
+    state.youtubeBalance=(state.youtubeBalance||0)+out.revenue;
+    this.saveState(state);
+    return {success:true,message:`🎙️ Live done: ${out.concurrent.toLocaleString()} watching, $${out.revenue.toLocaleString()} Super Chats → YT bank (20% tax on transfer, bank line on arrival).`,...out};
+  }
+  public static heartYouTubeComment(videoId:string,commentId:string){
+    const state=this.getState(); const ysb=state.youtubeSlowBurn||(state.youtubeSlowBurn=createYtSlowBurnState());
+    const out=heartComment(ysb,videoId,commentId); this.saveState(state); return out;
+  }
+  public static getYouTubeSlowBurn(){ const s=this.getState(); if(!s.youtubeSlowBurn){s.youtubeSlowBurn=createYtSlowBurnState();this.saveState(s);} return s.youtubeSlowBurn; }
 
   /**
    * CREATOR HQ — transfer from the YT mini-bank to the player wallet.
@@ -3684,14 +3790,12 @@ export class SocialsService {
    */
   public static applyForYouTubeMonetization(): { success: boolean; message: string } {
     const state = this.getState();
-    if (
-      (state.youtubeSubscribers || 0) < YOUTUBE_MONETIZATION_REQUIREMENTS.minSubscribers ||
-      (state.youtubeWatchHours || 0) < YOUTUBE_MONETIZATION_REQUIREMENTS.minWatchHours
-    ) {
-      return {
-        success: false,
-        message: `Requirements not met: Must have ${YOUTUBE_MONETIZATION_REQUIREMENTS.minSubscribers.toLocaleString()} Subscribers and ${YOUTUBE_MONETIZATION_REQUIREMENTS.minWatchHours.toLocaleString()} Watch Hours.`,
-      };
+    const ysbA = state.youtubeSlowBurn || (state.youtubeSlowBurn = createYtSlowBurnState());
+    const rollA = rollingYpp(ysbA, (state.lastProcessedYear||2026)*52+(state.lastProcessedWeek||1));
+    const watch12A = Math.max(rollA.watchHours12mo, ysbA.watchBuckets.length ? 0 : (state.youtubeWatchHours||0));
+    const eligA = yppEligibility(state.youtubeSubscribers||0, watch12A, rollA.shortsViews90d);
+    if (!eligA.eligible) {
+      return { success:false, message:`YPP not met: need 1,000 subs (you: ${(state.youtubeSubscribers||0).toLocaleString()}) + 4,000 watch hours/12mo (you: ${Math.floor(watch12A).toLocaleString()}) OR 10M Shorts views/90d (you: ${rollA.shortsViews90d.toLocaleString()}). Slow burn — catalog compounds.` };
     }
     if (state.youtubeMonetizationStatus === 'UNDER_REVIEW') {
       return { success: false, message: 'Your application is already under review.' };
