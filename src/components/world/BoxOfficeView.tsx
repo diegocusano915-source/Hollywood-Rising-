@@ -67,11 +67,9 @@ export const BoxOfficeView: React.FC<BoxOfficeViewProps> = ({ onBack }) => {
     if (filterType === 'SERIES' && item.type !== 'Series') return false;
 
     // Tab filter
-    if (mainTab === 'IN_THEATERS') return item.inTheaters && item.type === 'Movie' && (item.weeklyGross || 0) >= 1250000;
+    if (mainTab === 'IN_THEATERS') return item.inTheaters && item.type === 'Movie' && (item.weeklyGross || 0) > 0;
     if (mainTab === 'PLAYER_FILMS') return item.isPlayerMovie;
 
-    // REALISTIC CHART FLOOR: movies below the theater floor never chart (no $0.62M junk)
-    if ((item.weeklyGross || 0) < 1250000 && !item.isPlayerMovie) return false;
 
     return true;
   });
@@ -160,10 +158,10 @@ export const BoxOfficeView: React.FC<BoxOfficeViewProps> = ({ onBack }) => {
             </div>
             <div>
               <h1 className="text-2xl font-black text-white tracking-tight">
-                TOP 200 BOX OFFICE & RELEASE SIMULATION
+                WEEKLY BOX OFFICE — EARNED RUNS
               </h1>
               <p className="text-xs text-amber-300/90 font-medium">
-                Live weekly gross rankings, theatrical decay tracking, all-time records & studio market share.
+                Only films that actually released. Gross earned week by week (screens × per-screen), flops pulled early, sleepers leg to 20 weeks.
               </p>
             </div>
           </div>
@@ -194,7 +192,7 @@ export const BoxOfficeView: React.FC<BoxOfficeViewProps> = ({ onBack }) => {
       {/* Main Tabs Navigation */}
       <div className="flex items-center gap-2 border-b border-white/10 pb-3 overflow-x-auto no-scrollbar">
         {[
-          { id: 'CHART', label: 'Top 200 Chart', icon: TrendingUp, count: items.length },
+          { id: 'CHART', label: 'Weekly Chart', icon: TrendingUp, count: items.length },
           { id: 'IN_THEATERS', label: 'In Theaters Now', icon: Flame, count: activeInTheatersCount },
           { id: 'PLAYER_FILMS', label: 'Your Motion Pictures', icon: Star, count: playerFilmsCount },
           { id: 'RECORDS', label: 'Box Office Records', icon: Trophy, count: records.length },
@@ -364,7 +362,19 @@ export const BoxOfficeView: React.FC<BoxOfficeViewProps> = ({ onBack }) => {
                         <span className="text-[10px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-emerald-400 font-extrabold">
                           ROI: {roi}x
                         </span>
+                        {(item as any).screens ? <span className="text-[10px] text-gray-400 font-bold">{(item as any).screens.toLocaleString()} screens · PTA ${((item as any).perScreenAverage || 0).toLocaleString()}</span> : null}
+                        {(item as any).breakevenPct !== undefined ? <span className="text-[10px] font-extrabold text-amber-300">Breakeven {(item as any).breakevenPct}%</span> : null}
+                        {(item as any).runStatus === 'pulled' ? <span className="text-[10px] font-extrabold text-rose-300">PULLED</span> : null}
                       </div>
+                      {item.isPlayerMovie && Array.isArray((item as any).weeklyLog) && (item as any).weeklyLog.length > 0 && (
+                        <div className="flex gap-1 flex-wrap pt-1">
+                          {(item as any).weeklyLog.slice(-8).map((w: any) => (
+                            <span key={w.week} className="text-[8.5px] font-mono px-1.5 py-0.5 rounded bg-black/50 border border-white/10 text-gray-300">
+                              W{w.week} ${(w.worldwide / 1e6).toFixed(1)}M{w.dropPct ? ` ${w.dropPct > 0 ? '-' : '+'}${Math.abs(Math.round(w.dropPct))}%` : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -415,7 +425,7 @@ export const BoxOfficeView: React.FC<BoxOfficeViewProps> = ({ onBack }) => {
                           Dom: ${(dom / 1000000).toFixed(1)}M | Intl: ${(intl / 1000000).toFixed(1)}M
                         </div>
                         {item.isPlayerMovie && item.inTheaters && (() => {
-                          const runMax = 15;
+                          const runMax = 20;
                           const runWeek = item.weeksReleased || 1;
                           return (
                             <div className="text-[9px] text-amber-300/80 font-bold">

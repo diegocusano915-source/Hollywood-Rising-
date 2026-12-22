@@ -226,7 +226,7 @@ export function generateSinglePrincipalRole(playerFameXp: number = 0, seedIndex:
     description,
     decisionTimeWeeks: Math.floor(2 + Math.random() * 3),
     requiredFameXp: tier === 'A-List' ? 500 : tier === 'Established Star' ? 200 : tier === 'Rising Actor' ? 50 : 0,
-    requiredActing: Math.max(10, Math.floor(playerFameXp / 5)),
+    requiredActing: Math.min(85, Math.max(10, Math.floor(playerFameXp / 5))), // capped: talent maxes at 100, uncapped fame/5 locked A-listers out forever
     requiredCourses: coursesRequiredFor(budget, roleType),
     coStars: ['Timothée Chalamet', 'Zendaya', 'Florence Pugh'].slice(0, 2),
     isFranchise,

@@ -10,7 +10,6 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { X, Film, Zap } from 'lucide-react';
 import { CallboardProject, BookedProject, Player } from '../../types/game';
-import { ContractNegotiationModal } from './ContractNegotiationModal';
 
 const RIVAL_NAMES = ['Jonas Merek', 'Sasha Lane', 'Devon Cole', 'Mira Vasquez', 'Elliot Shaw', 'Priya Nandi', 'Cole Hartman', 'Ingrid Solis', 'Marcus Bell', 'Talia Reyes'];
 
@@ -79,7 +78,6 @@ export const CallboardModal: React.FC = () => {
   const { setActiveModal, callboard, applyToCallboard, player, saveData, updateSave } = useGame();
 
   const [activeTab, setActiveTab] = useState<'ARENA' | 'FOR_YOU' | 'LOCKED' | 'IN_ROOM'>('ARENA');
-  const [negotiatingProject, setNegotiatingProject] = useState<CallboardProject | null>(null);
   const [decline, setDecline] = useState<{ title: string; reasons: string[] } | null>(null);
 
   const coursesDone = Math.max(player.completedCourseIds?.length || 0, player.completedCourseRecords?.length || 0);
@@ -105,22 +103,9 @@ export const CallboardModal: React.FC = () => {
     }
   };
 
-  const handleContractSigned = (newBooked: BookedProject) => {
-    const updatedCallboard = callboard.filter((p) => p.id !== newBooked.projectId);
-    updateSave({
-      ...saveData,
-      callboard: updatedCallboard,
-      bookedProjects: [newBooked, ...saveData.bookedProjects],
-    });
-    setNegotiatingProject(null);
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-4 bg-black/90 backdrop-blur-md animate-fadeIn">
-      {negotiatingProject && (
-        <ContractNegotiationModal project={negotiatingProject} onClose={() => setNegotiatingProject(null)} onSuccess={handleContractSigned} />
-      )}
-
       <div className="w-full max-w-lg max-h-[94vh] rounded-3xl flex flex-col overflow-hidden border shadow-2xl bg-[#0b0b14] border-purple-500/25">
         {/* Header */}
         <div className="p-4 flex items-center justify-between border-b border-white/10 bg-gradient-to-r from-purple-500/15 via-[#0d0d18] to-[#0d0d18]">
@@ -291,7 +276,7 @@ export const CallboardModal: React.FC = () => {
                       </div>
                     ) : (
                       <>
-                        <button onClick={() => setNegotiatingProject(proj)} className="px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-gray-200 text-[9.5px] font-black cursor-pointer">NEGOTIATE</button>
+                        <span className="px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-gray-400 text-[8.5px] font-black" title="Negotiation opens only after an offer">SUBMIT → SHORTLIST → CALLBACK → OFFER</span>
                         <button onClick={() => handleApply(proj)} className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-purple-500 to-fuchsia-500 text-white text-[10px] font-black cursor-pointer shadow-lg shadow-purple-500/30">
                           ENTER THE ROOM (−20⚡)
                         </button>

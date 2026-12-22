@@ -270,6 +270,14 @@ export interface AuditionApplication {
   director?: string;
   category?: ProjectCategory;
   isTvSeries?: boolean;
+  // Full project record carried through the casting pipeline (no dropped terms)
+  genre?: string;
+  budget?: number;
+  backendPercent?: number;
+  profitSharePercent?: number;
+  boxOfficeBonus?: number;
+  pipelineStage?: 'submission' | 'shortlist' | 'callback' | 'offer';
+  shootStartWeek?: number;
 }
 
 export type ProductionStage =
@@ -415,6 +423,18 @@ export interface ReleasedMovie {
   sequelOffered?: boolean;
   sequelOfferedPart?: number;
   sequelTarget?: number;
+  // Contract + weekly-run economics (backend actually pays from rentals)
+  backendPercent?: number;
+  profitSharePercent?: number;
+  boxOfficeBonus?: number;
+  paSpend?: number;
+  screens?: number;
+  perScreenAverage?: number;
+  admissions?: number;
+  breakevenPct?: number;
+  backendPaidTotal?: number;
+  runStatus?: 'in_theaters' | 'pulled' | 'ended';
+  weeklyLog?: Array<{ week: number; domestic: number; international: number; worldwide: number; screens: number; pta: number; admissions: number; dropPct: number }>;
 }
 
 export interface TrophyItem {

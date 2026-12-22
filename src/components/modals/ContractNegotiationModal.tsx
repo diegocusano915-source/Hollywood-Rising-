@@ -10,6 +10,7 @@ import { useGame } from '../../context/GameContext';
 import { CallboardProject, BookedProject } from '../../types/game';
 import { THEMES } from '../../theme/colors';
 import { soundService } from '../../services/soundService';
+import { negotiateRound, NegotiationState } from '../../services/castingRealisticService';
 
 interface ContractNegotiationModalProps {
   project: CallboardProject;
@@ -39,6 +40,7 @@ export const ContractNegotiationModal: React.FC<ContractNegotiationModalProps> =
   const [boxOfficeBonus, setBoxOfficeBonus] = useState(initialContract.boxOfficeBonus);
 
   const [negotiationStatus, setNegotiationStatus] = useState<'IDLE' | 'ACCEPTED' | 'COUNTER' | 'REJECTED'>('IDLE');
+  const [negState, setNegState] = useState<NegotiationState>({ offerSalary: initialContract.salary, backendPercent: initialContract.backendPercent, round: 0, deadlineRounds: 3, studioWalkedAway: false, memory: [] });
   const [feedbackMessage, setFeedbackMessage] = useState('');
 
   // Calculate Leverage
@@ -57,73 +59,39 @@ export const ContractNegotiationModal: React.FC<ContractNegotiationModalProps> =
 
   const handleNegotiate = () => {
     soundService.playClick();
-
-    if (demandScore <= totalLeverage + 20) {
-      // ACCEPTED
+    // Multi-round negotiation with deadline + memory; accepting the studio's
+    // own offer always closes (inverted-leverage bug fixed in the engine).
+    const result = negotiateRound(negState, { salary, backendPercent }, totalLeverage,
+      player.representation?.agent?.signed ? { name: player.representation.agent.name, tier: 2, negotiationBonus: (player.representation.agent as any).negotiationBonus || 0, leadFlow: 50 } : null);
+    setNegState(result.state);
+    if (result.accepted) {
       soundService.playSuccessSound();
       setNegotiationStatus('ACCEPTED');
-      setFeedbackMessage(`DEAL SIGNED! Studio Executives accepted your contract terms ($${salary.toLocaleString()} base salary + ${backendPercent}% backend).`);
-
+      setFeedbackMessage(`DEAL SIGNED (round ${result.state.round})! $${salary.toLocaleString()} + ${backendPercent}% backend. ${result.reasons.join(' ')}`);
       const newBooked: BookedProject = {
         id: `book_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
         projectId: (project as any).originalProjectId || (project as any).projectId || project.id,
-        movieTitle: project.title,
-        posterUrl: project.posterUrl,
-        roleType: project.roleType,
-        category: project.category || 'Feature Film',
-        salary: salary,
-        totalFilmingWeeks: project.filmingWeeks,
-        weeksRemaining: project.filmingWeeks,
-        isFilmingComplete: false,
-        studio: project.studio,
-        director: project.director,
-        genre: project.genre,
-        budget: project.budget,
+        movieTitle: project.title, posterUrl: project.posterUrl, roleType: project.roleType,
+        category: project.category || 'Feature Film', salary,
+        totalFilmingWeeks: project.filmingWeeks, weeksRemaining: project.filmingWeeks,
+        isFilmingComplete: false, studio: project.studio, director: project.director,
+        genre: project.genre, budget: project.budget,
         location: `${project.studio} Soundstages, Hollywood`,
-        backendPercent,
-        profitSharePercent: profitShare,
-        boxOfficeBonus,
-        status: 'Pre-Production',
-        stageWeeksRemaining: 2, // 2 weeks pre-production
-        totalStageWeeks: 2,
-        hypeScore: 35 + Math.floor(player.fameXp / 20),
-        socialBuzz: 2500,
-        productionLog: [
-          {
-            week: player.dateWeek,
-            year: player.dateYear,
-            stage: 'Contract Signed',
-            eventText: `Contract officially signed with ${project.studio} for $${salary.toLocaleString()} base salary.`,
-            type: 'milestone',
-          },
-          {
-            week: player.dateWeek,
-            year: player.dateYear,
-            stage: 'Pre-Production',
-            eventText: 'Pre-production commenced: Table reads, costume fittings, and script walk-throughs.',
-            type: 'info',
-          }
-        ],
+        backendPercent, profitSharePercent: profitShare, boxOfficeBonus,
+        status: 'Pre-Production', stageWeeksRemaining: 2, totalStageWeeks: 2,
+        hypeScore: 35 + Math.floor(player.fameXp / 20), socialBuzz: 2500,
+        productionLog: [{ week: player.dateWeek, year: player.dateYear, stage: 'Contract Signed', eventText: `Contract signed with ${project.studio} for $${salary.toLocaleString()} after ${result.state.round} round(s).`, type: 'milestone' }],
       };
-
-      setTimeout(() => {
-        onSuccess(newBooked);
-      }, 1500);
-
-    } else if (demandScore <= totalLeverage + 50) {
-      // COUNTER OFFER
-      soundService.playGoldChime();
-      const counterSal = Math.floor(initialContract.salary * (1 + (totalLeverage / 200)));
-      const counterBackend = Number((initialContract.backendPercent * 1.2).toFixed(1));
-      setSalary(counterSal);
-      setBackendPercent(counterBackend);
-      setNegotiationStatus('COUNTER');
-      setFeedbackMessage(`STUDIO COUNTER OFFER: Studio refused your ambitious demand, but countered with $${counterSal.toLocaleString()} base salary and ${counterBackend}% backend points.`);
-    } else {
-      // REJECTED
-      soundService.playClick();
+      setTimeout(() => onSuccess(newBooked), 1500);
+    } else if (result.state.studioWalkedAway) {
       setNegotiationStatus('REJECTED');
-      setFeedbackMessage('NEGOTIATIONS BROKE DOWN: Studio executives walked away due to unreasonable contract demands.');
+      setFeedbackMessage(`STUDIO WALKED AWAY (deadline round ${result.state.round}/${result.state.deadlineRounds}). ${result.reasons.join(' ')}`);
+    } else {
+      soundService.playGoldChime();
+      setSalary(result.counterSalary);
+      setBackendPercent(result.counterBackendPercent);
+      setNegotiationStatus('COUNTER');
+      setFeedbackMessage(`COUNTER (round ${result.state.round}/${result.state.deadlineRounds}): $${result.counterSalary.toLocaleString()} + ${result.counterBackendPercent}% backend. ${result.reasons.join(' ')}`);
     }
   };
 
