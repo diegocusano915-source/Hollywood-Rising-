@@ -373,6 +373,59 @@ export interface RivalPower {
   awards: number; // comparable to player.awardsWon
 }
 
+export type RivalPersonalityKind =
+  | 'Ruthless' | 'Showman' | 'Method Purist' | 'Corporate Shark'
+  | 'Beloved Veteran' | 'Chaos Agent' | 'Quiet Assassin' | 'Legacy Guardian';
+
+export interface RivalPersonality {
+  kind: RivalPersonalityKind;
+  tagline: string;
+  aggression: number;      // 0-100: strikes / stealing appetite
+  ego: number;             // 0-100: trash-talk sensitivity
+  respectfulness: number;  // 0-100: how fast respect arc can grow
+  volatility: number;      // 0-100: career swing size
+  workEthic: number;       // 0-100: release cadence / growth
+  mediaSavvy: number;      // 0-100: showdown / social edge
+}
+
+export type RivalRespectArc = 'Hostile' | 'Grudging' | 'Professional' | 'Mutual Respect' | "Legends' Circle";
+
+export interface RivalCareerState {
+  filmsReleased: number;
+  hits: number;
+  flops: number;
+  totalGross: number;       // simulated lifetime gross, grows only on release weeks
+  quote: number;            // $ salary quote, moves on hits/flops like the player's
+  momentum: number;         // -50..+50
+  status: 'Rising' | 'Peak' | 'Steady' | 'Fading' | 'Comeback' | 'Retired';
+  lastReleaseWeek?: number;
+  nextReleaseWeek: number;
+  lastCareerWeek?: number;  // idempotency guard for the weekly sim
+  lastFilmTitle?: string;
+  lastFilmGross?: number;
+}
+
+export interface RivalShowdown {
+  kind: 'Opening Weekend' | 'Awards Night' | 'Social War' | 'Premiere Clash';
+  scheduledWeek: number;
+  resolveWeek: number;
+  hype: number;             // builds each week until resolution
+  resolved?: boolean;
+  winner?: 'player' | 'rival' | 'draw';
+  playerScore?: number;
+  rivalScore?: number;
+}
+
+export interface RivalLegacyVerdict {
+  playerPoints: number;
+  rivalPoints: number;
+  verdict: string;
+  lines: string[];
+  finalized: boolean;
+  week?: number;
+  year?: number;
+}
+
 export interface RivalryNPC {
   id: string;
   name: string;
@@ -412,6 +465,23 @@ export interface RivalryNPC {
   lastEventWeek?: number; // for heat decay when a feud goes quiet
   resolved?: boolean; // feud finished (peace or burnout)
   resolution?: string; // how it ended
+  // --- Roadmap 14 fields (optional: old saves migrate deterministically) ---
+  personality?: RivalPersonality;
+  respect?: number;               // 0-100 respect arc meter
+  respectArc?: RivalRespectArc;
+  trashTalkCount?: number;
+  respectMoves?: number;
+  stolenRolesByPlayer?: number;
+  stolenBrandsByPlayer?: number;
+  stolenRolesByRival?: number;
+  stolenBrandsByRival?: number;
+  nextStealWeek?: number;
+  careerSim?: RivalCareerState;
+  showdown?: RivalShowdown | null;
+  showdownsWon?: number;
+  showdownsLost?: number;
+  legacyVerdict?: RivalLegacyVerdict;
+  saidLines?: string[];           // anti-repetition memory for trash/respect lines
 }
 
 export type EliteCategory =

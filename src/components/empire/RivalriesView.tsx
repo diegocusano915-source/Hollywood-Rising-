@@ -21,6 +21,11 @@ import {
   getPlayerPower,
   getActionLock,
   spawnRival,
+  ensureRivalry14,
+  getHeadToHead,
+  computeLegacyVerdict,
+  absWeekOf,
+  playerQuote,
 } from '../../services/rivalryService';
 import {
   Swords,
@@ -103,13 +108,13 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
   // Old-save migration: rivals from before the rebuild get a power block
   // snapshotted once from the live player, then saved back.
   useEffect(() => {
-    const missing = empireState.rivalries.some((r) => !r.power);
+    const missing = empireState.rivalries.some((r) => !r.power || !r.personality || !r.careerSim);
     if (!missing) return;
     const next: EmpireFullState = {
       ...empireState,
       rivalries: empireState.rivalries.map((r) => {
         const copy = { ...r };
-        ensureRivalPower(copy, player, bestGross);
+        ensureRivalry14(copy, player, bestGross);
         return copy;
       }),
     };
@@ -166,6 +171,7 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
       return;
     }
     // Apply the real career effects, then persist both sides.
+    if (result.moneyDelta) player.money = Math.max(0, (player.money || 0) + result.moneyDelta);
     if (result.fansDelta !== 0) player.fans = Math.max(0, (player.fans || 0) + result.fansDelta);
     if (result.fameXpDelta !== 0) player.fameXp = Math.max(0, (player.fameXp || 0) + result.fameXpDelta);
     if (result.repDelta !== 0) {
@@ -319,6 +325,11 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                         <div className="min-w-0">
                           <h4 className="text-sm font-black text-white truncate">{rival.name}</h4>
                           <p className="text-[10px] text-gray-400 font-medium truncate">{rival.role} • {rival.career}</p>
+                          {rival.personality && (
+                            <p className="text-[9px] text-purple-300 font-bold truncate">
+                              {rival.personality.kind} • {rival.respectArc || 'Hostile'} ({Math.round(rival.respect || 0)})
+                            </p>
+                          )}
                         </div>
                       </div>
                       {rival.resolved ? (
@@ -429,6 +440,8 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                     {renderVsRow('Social Followers', <Share2 className="w-3 h-3 text-emerald-400" />, playerPower.followers, rivalPower.followers, fmtN)}
                     {renderVsRow('Best Box Office', <Film className="w-3 h-3 text-red-400" />, playerPower.boxOffice, rivalPower.boxOffice, fmtMoney)}
                     {renderVsRow('Awards Won', <Award className="w-3 h-3 text-purple-400" />, playerPower.awards, rivalPower.awards, fmtN)}
+                    {renderVsRow('Salary Quote', <Scale className="w-3 h-3 text-emerald-400" />, playerQuote(player, bestGross), selectedRival.careerSim?.quote || 0, fmtMoney)}
+                    {renderVsRow('Films Released', <Film className="w-3 h-3 text-sky-400" />, player.moviesCompleted || 0, selectedRival.careerSim?.filmsReleased || 0, fmtN)}
                     {renderVsRow(
                       'Last Move',
                       <Clock className="w-3 h-3 text-gray-400" />,
@@ -438,6 +451,94 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                     )}
                   </div>
                 </div>
+
+
+                {/* ROADMAP 14: personality / respect arc / career / showdown / legacy */}
+                {(() => {
+                  ensureRivalry14(selectedRival, player, bestGross);
+                  const pers = selectedRival.personality!;
+                  const sim = selectedRival.careerSim!;
+                  const h2h = getHeadToHead(player, selectedRival, bestGross);
+                  const legacy = selectedRival.legacyVerdict || computeLegacyVerdict(player, selectedRival, bestGross, !!selectedRival.resolved);
+                  const sd = selectedRival.showdown;
+                  const sdIn = sd && !sd.resolved ? Math.max(0, sd.resolveWeek - absWeekOf(player.dateWeek, player.dateYear)) : null;
+                  const traits: Array<[string, number]> = [
+                    ['Aggression', pers.aggression], ['Ego', pers.ego], ['Respectfulness', pers.respectfulness],
+                    ['Volatility', pers.volatility], ['Work Ethic', pers.workEthic], ['Media Savvy', pers.mediaSavvy],
+                  ];
+                  return (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        <div className="p-3.5 rounded-2xl bg-purple-500/5 border border-purple-500/20 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[10px] font-black uppercase text-purple-300 tracking-wider">🎭 {pers.kind}</span>
+                            <span className="text-[9px] text-gray-400 italic">{pers.tagline}</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                            {traits.map(([label, v]) => (
+                              <div key={label} className="flex items-center gap-1.5">
+                                <span className="text-[8px] font-black uppercase text-gray-500 w-20 shrink-0 truncate">{label}</span>
+                                <div className="flex-1 h-1.5 rounded-full bg-white/5 overflow-hidden">
+                                  <div className="h-full rounded-full bg-purple-400" style={{ width: `${v}%` }} />
+                                </div>
+                                <span className="text-[9px] font-mono text-purple-200 w-6 text-right">{v}</span>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="space-y-1 pt-1">
+                            <div className="flex items-center justify-between text-[9px] font-black uppercase">
+                              <span className="text-gray-500">Respect Arc</span>
+                              <span className="text-emerald-300">{selectedRival.respectArc} • {Math.round(selectedRival.respect || 0)}/100</span>
+                            </div>
+                            <div className="h-2 rounded-full bg-white/5 overflow-hidden border border-white/10">
+                              <div className="h-full rounded-full bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400" style={{ width: `${Math.round(selectedRival.respect || 0)}%` }} />
+                            </div>
+                            <p className="text-[8px] font-mono text-gray-600">HOSTILE → GRUDGING → PROFESSIONAL → MUTUAL RESPECT → LEGENDS' CIRCLE</p>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-black/60 border border-white/5 space-y-1.5 text-[11px]">
+                          <span className="text-[10px] font-black uppercase text-gray-300 tracking-wider block">🎬 Their Simulated Career</span>
+                          <p className="text-gray-300">
+                            <span className="font-black text-white">{sim.status}</span> • {sim.filmsReleased} films ({sim.hits} hits / {sim.flops} flops)
+                            • lifetime {fmtMoney(sim.totalGross)}
+                          </p>
+                          <p className="text-gray-400">
+                            Quote <span className="font-mono font-bold text-emerald-300">{fmtMoney(sim.quote)}</span>
+                            {' '}• Momentum <span className={`font-mono font-bold ${sim.momentum >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>{sim.momentum > 0 ? '+' : ''}{sim.momentum}</span>
+                            {sim.lastFilmTitle ? <> • Last: “{sim.lastFilmTitle}” {sim.lastFilmGross ? fmtMoney(sim.lastFilmGross) : ''}</> : null}
+                          </p>
+                          <p className="text-gray-400">
+                            Stolen — you took {(selectedRival.stolenRolesByPlayer || 0)} roles / {(selectedRival.stolenBrandsByPlayer || 0)} brands;
+                            they took {(selectedRival.stolenRolesByRival || 0)} / {(selectedRival.stolenBrandsByRival || 0)}
+                          </p>
+                          {sd && !sd.resolved ? (
+                            <p className="text-purple-300 font-bold">🏟️ {sd.kind} showdown in {sdIn} week{sdIn === 1 ? '' : 's'} • hype {Math.round(sd.hype)}/100</p>
+                          ) : sd?.resolved ? (
+                            <p className="text-gray-400">🏟️ Last showdown: {sd.kind} {sd.playerScore}-{sd.rivalScore} ({sd.winner === 'draw' ? 'draw' : sd.winner === 'player' ? 'you won' : 'they won'}) • showdowns {selectedRival.showdownsWon || 0}-{selectedRival.showdownsLost || 0}</p>
+                          ) : (
+                            <p className="text-gray-500">🏟️ No showdown set — call one from the Battle Plan.</p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10px] font-black uppercase text-amber-300 tracking-wider">
+                            🏆 Legacy Verdict {legacy.finalized ? '(Final)' : '(Provisional)'}
+                          </span>
+                          <span className="text-[10px] font-mono font-black text-white">
+                            YOU {legacy.playerPoints} — {legacy.rivalPoints} THEM • H2H categories {h2h.youLead}-{h2h.themLead}
+                          </span>
+                        </div>
+                        <p className="text-sm font-black text-white">{legacy.verdict}</p>
+                        <ul className="text-[10px] text-gray-400 space-y-0.5 list-disc list-inside">
+                          {legacy.lines.map((l, i) => <li key={i}>{l}</li>)}
+                        </ul>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Sub-Tabs */}
                 <div className="flex items-center gap-2 border-b border-white/10 pb-2">
@@ -470,6 +571,8 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                           criticRep: player.criticReputation,
                           industryRespect: player.industryRespect,
                           netWorth: player.netWorth,
+                          personality: selectedRival.personality,
+                          respect: selectedRival.respect,
                         });
                         const lock = getActionLock(selectedRival, action.type, playerPower, player.dateWeek);
                         const noFunds = player.money < action.cost;
@@ -494,6 +597,8 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                             <div className="flex items-center justify-between pt-0.5">
                               {action.type === 'TRUCE_SUMMIT' ? (
                                 <span className="text-[10px] font-black text-emerald-300 font-mono">GUARANTEED COOL-DOWN</span>
+                              ) : action.type === 'SCHEDULE_SHOWDOWN' ? (
+                                <span className="text-[10px] font-black text-purple-300 font-mono">RESOLVES IN 3 WEEKS</span>
                               ) : (
                                 <span className="text-[10px] font-black font-mono text-gray-300">
                                   WIN ODDS:{' '}

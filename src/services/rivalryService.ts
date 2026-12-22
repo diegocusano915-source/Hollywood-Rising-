@@ -12,7 +12,7 @@
  */
 
 import { Player } from '../types/game';
-import { EmpireFullState, RivalryNPC, RivalPower, RivalryLevel } from '../types/empire';
+import { EmpireFullState, RivalryNPC, RivalPower, RivalryLevel, RivalPersonality, RivalPersonalityKind, RivalRespectArc, RivalLegacyVerdict } from '../types/empire';
 import { SocialsService } from './socialsService';
 import { HollywoodInsiderService } from './hollywoodInsiderService';
 import { portraitForName } from './personGeneratorService';
@@ -284,7 +284,7 @@ export function spawnRival(player: Player, existing: RivalryNPC[], bestGross: nu
   const cause = pick(arch.causes);
   const hashtag = `#${first}${last.replace(/[^A-Za-z]/g, '')}Vs${(player.lastName || 'Player').replace(/[^A-Za-z]/g, '')}`;
 
-  return {
+  const rival: RivalryNPC = {
     id: `rival_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: `${first} ${last}`,
     role,
@@ -334,7 +334,15 @@ export function spawnRival(player: Player, existing: RivalryNPC[], bestGross: nu
     nextStrikeWeek: (player.dateWeek || 1) + 3 + Math.floor(Math.random() * 3),
     lastEventWeek: player.dateWeek,
     resolved: false,
+    personality: makePersonality(pick(Object.keys(PERSONALITY_DEFS) as RivalPersonalityKind[])),
+    respect: 0, // set by ensureRivalry14 below from personality
+    trashTalkCount: 0, respectMoves: 0,
+    stolenRolesByPlayer: 0, stolenBrandsByPlayer: 0,
+    stolenRolesByRival: 0, stolenBrandsByRival: 0,
+    showdown: null, showdownsWon: 0, showdownsLost: 0, saidLines: [],
   };
+  ensureRivalry14(rival, player, bestGross);
+  return rival;
 }
 
 /** Old-save migration: rivals created before the rebuild get a power block
@@ -354,6 +362,225 @@ export function ensureRivalPower(rival: RivalryNPC, player: Player, bestGross: n
   return power;
 }
 
+
+// ---------------------------------------------------------------------------
+// ROADMAP 14 — personalities, respect arc, stealing, showdowns, simulated
+// rival careers, legacy verdict. Rival careers only move on real weekly
+// ticks; nothing here runs on render.
+// ---------------------------------------------------------------------------
+
+export const absWeekOf = (week: number, year: number) => (year || 0) * 52 + (week || 0);
+
+interface PersonalityDef {
+  tagline: string;
+  ranges: Record<'aggression'|'ego'|'respectfulness'|'volatility'|'workEthic'|'mediaSavvy', [number, number]>;
+  trashLines: string[];    // their comeback when you trash-talk
+  respectLines: string[];  // their response when you show respect
+  stealStyle: string;
+}
+
+export const PERSONALITY_DEFS: Record<RivalPersonalityKind, PersonalityDef> = {
+  'Ruthless': { tagline: 'Wins first, apologises never', ranges: { aggression:[80,98], ego:[70,95], respectfulness:[5,30], volatility:[40,70], workEthic:[60,90], mediaSavvy:[50,80] },
+    trashLines: ['"Cute. Now check the opening numbers."','"I don\'t feud with opening acts."','"Say it again when your quote matches mine."'],
+    respectLines: ['"Respect is earned at the box office. See you there."','"Flattery noted. It changes nothing."','"Keep your flowers. I\'ll take your slot."'],
+    stealStyle: 'goes straight for your role and your brand deal in the same week' },
+  'Showman': { tagline: 'Every feud is a press tour', ranges: { aggression:[55,85], ego:[80,98], respectfulness:[30,60], volatility:[60,90], workEthic:[45,75], mediaSavvy:[85,99] },
+    trashLines: ['"Darling, I invented this headline."','"You\'re trending because of ME. You\'re welcome."','"Encore? The crowd only chants one name."'],
+    respectLines: ['"Class recognises class. Now let\'s sell some tickets."','"A worthy rival makes the show bigger."','"Respect returned — on camera, obviously."'],
+    stealStyle: 'steals the spotlight first, the contract second' },
+  'Method Purist': { tagline: 'Craft over clout, always', ranges: { aggression:[25,55], ego:[40,70], respectfulness:[55,85], volatility:[20,45], workEthic:[80,99], mediaSavvy:[20,50] },
+    trashLines: ['"I was in character for eight months. Your tweet took eight seconds."','"The work speaks. Yours is mumbling."','"Come back when you\'ve suffered for a role."'],
+    respectLines: ['"You respect the craft. That matters more than the feud."','"Perhaps we are not so different."','"One day we should do a scene together. Properly."'],
+    stealStyle: 'takes the prestige role you wanted, on merit' },
+  'Corporate Shark': { tagline: 'Feuds are just hostile takeovers', ranges: { aggression:[65,90], ego:[50,80], respectfulness:[20,45], volatility:[30,55], workEthic:[70,95], mediaSavvy:[55,85] },
+    trashLines: ['"My team has already drafted the response. And the lawsuit."','"Sentiment is down. Mine is a stock, yours is a mood."','"I bought the building your premiere is in."'],
+    respectLines: ['"Professional. I can work with professional."','"Respect is a currency. I accept."','"Truce terms are negotiable. Everything is."'],
+    stealStyle: 'outbids you in the boardroom before you hear about it' },
+  'Beloved Veteran': { tagline: 'Thirty years in, still the standard', ranges: { aggression:[15,40], ego:[25,55], respectfulness:[75,98], volatility:[10,35], workEthic:[55,85], mediaSavvy:[60,90] },
+    trashLines: ['"Kid, I\'ve buried better feuds than this."','"When you\'ve done thirty years, then we\'ll talk."','"The audience remembers. That\'s the whole game."'],
+    respectLines: ['"That\'s how it\'s done. You\'ll go far."','"Rivals keep each other sharp. Thank you."','"One day they\'ll compare the next kid to you."'],
+    stealStyle: 'rarely steals — studios simply offer them your part first' },
+  'Chaos Agent': { tagline: 'Unpredictable is the brand', ranges: { aggression:[70,99], ego:[60,95], respectfulness:[10,40], volatility:[85,99], workEthic:[25,60], mediaSavvy:[70,98] },
+    trashLines: ['"LOL. Anyway, watch my story at midnight."','"You planned that post. I AM the post."','"Rules? Never met them."'],
+    respectLines: ['"Wait, are we friends now? Boring. Kidding. Maybe."','"Respect?? Plot twist!"','"Fine. Truce until I get bored."'],
+    stealStyle: 'steals whatever is shiny that week, role or brand' },
+  'Quiet Assassin': { tagline: 'Says nothing, takes everything', ranges: { aggression:[50,80], ego:[30,60], respectfulness:[45,75], volatility:[15,40], workEthic:[75,98], mediaSavvy:[35,65] },
+    trashLines: ['"…"','"Noted."','"See you at the premiere. Mine."'],
+    respectLines: ['"Acknowledged. And returned."','"You fight clean. Rare."','"No words needed. We understand each other."'],
+    stealStyle: 'quietly signs your target role before trades notice' },
+  'Legacy Guardian': { tagline: 'Protecting a name built over decades', ranges: { aggression:[35,65], ego:[55,85], respectfulness:[60,90], volatility:[20,50], workEthic:[60,90], mediaSavvy:[50,80] },
+    trashLines: ['"Legacies aren\'t built on posts."','"History will sort us out."','"My name is on a building. Yours is on a hashtag."'],
+    respectLines: ['"You understand what lasts. Good."','"Respect between eras — that\'s the real story."','"When I step back, the stage is yours to earn."'],
+    stealStyle: 'defends their legacy slots — awards roles and heritage brands' },
+};
+
+function hashStr(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return Math.abs(h);
+}
+
+export function makePersonality(kind: RivalPersonalityKind, seed?: number): RivalPersonality {
+  const def = PERSONALITY_DEFS[kind];
+  const trait = (key: keyof PersonalityDef['ranges'], salt: number) => {
+    const [lo, hi] = def.ranges[key];
+    const t = seed === undefined ? Math.random() : ((seed >> salt) % 1000) / 1000;
+    return Math.round(lo + t * (hi - lo));
+  };
+  return {
+    kind, tagline: def.tagline,
+    aggression: trait('aggression', 0), ego: trait('ego', 3),
+    respectfulness: trait('respectfulness', 6), volatility: trait('volatility', 9),
+    workEthic: trait('workEthic', 12), mediaSavvy: trait('mediaSavvy', 15),
+  };
+}
+
+export function respectArcFor(respect: number): RivalRespectArc {
+  if (respect >= 85) return "Legends' Circle";
+  if (respect >= 65) return 'Mutual Respect';
+  if (respect >= 45) return 'Professional';
+  if (respect >= 25) return 'Grudging';
+  return 'Hostile';
+}
+
+/** Salary quote implied by a power block (same shape as casting's default). */
+export function quoteForPower(power: RivalPower): number {
+  const famePart = 3000 * Math.pow(4, Math.min(5, Math.log10(1 + Math.max(0, power.fame))));
+  const grossPart = Math.min(12_000_000, Math.max(0, power.boxOffice) * 0.02);
+  const awardPart = Math.max(0, power.awards) * 400_000;
+  return Math.min(35_000_000, Math.max(5_000, Math.round(famePart + grossPart + awardPart)));
+}
+
+export function playerQuote(player: Player, bestGross: number): number {
+  return player.quote && player.quote > 0 ? player.quote : quoteForPower(getPlayerPower(player, bestGross));
+}
+
+const FILM_ADJ = ['Velvet','Midnight','Scarlet','Hollow','Golden','Silent','Burning','Paper','Iron','Glass','Electric','Fallen','Hidden','Crimson','Lonely','Savage'];
+const FILM_NOUN = ['Empire','Confession','Harbor','Witness','Crown','Signal','Garden','Ledger','Mirage','Verdict','Static','Orchard','Monsoon','Archive','Lantern','Requiem'];
+
+/**
+ * Lazy deterministic migration for roadmap-14 fields. Old saves get a stable
+ * personality from their name hash — never re-rolled on render.
+ */
+export function ensureRivalry14(rival: RivalryNPC, player: Player, bestGross: number): RivalryNPC {
+  const power = ensureRivalPower(rival, player, bestGross);
+  if (!rival.personality) {
+    const seed = hashStr(`${rival.id}:${rival.name}`);
+    const kinds = Object.keys(PERSONALITY_DEFS) as RivalPersonalityKind[];
+    rival.personality = makePersonality(kinds[seed % kinds.length], seed);
+  }
+  if (rival.respect === undefined || rival.respect === 0) {
+    rival.respect = Math.round(10 + rival.personality.respectfulness * 0.45);
+  }
+  rival.respectArc = respectArcFor(rival.respect);
+  rival.trashTalkCount = rival.trashTalkCount || 0;
+  rival.respectMoves = rival.respectMoves || 0;
+  rival.stolenRolesByPlayer = rival.stolenRolesByPlayer || 0;
+  rival.stolenBrandsByPlayer = rival.stolenBrandsByPlayer || 0;
+  rival.stolenRolesByRival = rival.stolenRolesByRival || 0;
+  rival.stolenBrandsByRival = rival.stolenBrandsByRival || 0;
+  rival.showdownsWon = rival.showdownsWon || 0;
+  rival.showdownsLost = rival.showdownsLost || 0;
+  rival.saidLines = rival.saidLines || [];
+  const abs = absWeekOf(player.dateWeek || 1, player.dateYear || 2026);
+  if (!rival.nextStealWeek) {
+    rival.nextStealWeek = abs + Math.max(4, Math.round(14 - rival.personality.aggression / 10));
+  }
+  if (!rival.careerSim) {
+    const films = Math.max(2, Math.min(30, Math.round(power.fame / 1200) + 3));
+    rival.careerSim = {
+      filmsReleased: films,
+      hits: Math.round(films * 0.35),
+      flops: Math.round(films * 0.25),
+      totalGross: Math.round(power.boxOffice * (1 + films * 0.45)),
+      quote: quoteForPower(power),
+      momentum: Math.round((rival.personality.workEthic - 55) / 2),
+      status: power.fame >= 5000 ? 'Peak' : 'Rising',
+      nextReleaseWeek: abs + Math.max(6, Math.round(30 - rival.personality.workEthic / 4)),
+    };
+  }
+  return rival;
+}
+
+function pickFreshLine(rival: RivalryNPC, lines: string[]): string {
+  const said = new Set(rival.saidLines || []);
+  const fresh = lines.filter((l) => !said.has(l));
+  const line = fresh.length ? pick(fresh) : pick(lines);
+  rival.saidLines = [...(rival.saidLines || []), line].slice(-24);
+  return line;
+}
+
+export interface HeadToHeadRow { label: string; you: number; them: number; leader: 'you' | 'them' | 'tied'; }
+export interface HeadToHead { rows: HeadToHeadRow[]; youLead: number; themLead: number; overall: 'you' | 'them' | 'tied'; }
+
+export function getHeadToHead(player: Player, rival: RivalryNPC, bestGross: number): HeadToHead {
+  ensureRivalry14(rival, player, bestGross);
+  const pp = getPlayerPower(player, bestGross);
+  const rp = rival.power!;
+  const raw: Array<[string, number, number]> = [
+    ['Fame XP', pp.fame, rp.fame],
+    ['Fans', pp.fans, rp.fans],
+    ['Social Followers', pp.followers, rp.followers],
+    ['Best Box Office', pp.boxOffice, rp.boxOffice],
+    ['Awards Won', pp.awards, rp.awards],
+    ['Salary Quote', playerQuote(player, bestGross), rival.careerSim!.quote],
+    ['Films Released', player.moviesCompleted || 0, rival.careerSim!.filmsReleased],
+    ['Head-to-Head Wins', rival.playerWins || 0, rival.rivalWins || 0],
+  ];
+  const rows = raw.map(([label, you, them]) => ({
+    label, you, them,
+    leader: (you === them ? 'tied' : you > them ? 'you' : 'them') as HeadToHeadRow['leader'],
+  }));
+  const youLead = rows.filter((r) => r.leader === 'you').length;
+  const themLead = rows.filter((r) => r.leader === 'them').length;
+  return { rows, youLead, themLead, overall: youLead === themLead ? 'tied' : youLead > themLead ? 'you' : 'them' };
+}
+
+/** Legacy points + verdict. Provisional live, finalized on resolution/retirement. */
+export function computeLegacyVerdict(player: Player, rival: RivalryNPC, bestGross: number, finalized = false): RivalLegacyVerdict {
+  ensureRivalry14(rival, player, bestGross);
+  const pp = getPlayerPower(player, bestGross);
+  const rp = rival.power!;
+  const logPts = (v: number, w: number) => Math.log10(1 + Math.max(0, v)) * w;
+  const respectBonus = (rival.respect || 0) >= 65 ? 6 : (rival.respect || 0) >= 45 ? 3 : 0;
+  const playerPoints = Math.round(
+    logPts(pp.fame, 6) + logPts(pp.fans, 4) + logPts(pp.followers, 3) + logPts(pp.boxOffice, 5)
+    + pp.awards * 8 + (player.moviesCompleted || 0) * 1.5
+    + (rival.playerWins || 0) * 4 - (rival.rivalWins || 0) * 2
+    + ((rival.stolenRolesByPlayer || 0) + (rival.stolenBrandsByPlayer || 0)) * 3
+    - ((rival.stolenRolesByRival || 0) + (rival.stolenBrandsByRival || 0)) * 2
+    + ((rival.showdownsWon || 0) - (rival.showdownsLost || 0)) * 5 + respectBonus
+  );
+  const rivalPoints = Math.round(
+    logPts(rp.fame, 6) + logPts(rp.fans, 4) + logPts(rp.followers, 3) + logPts(rp.boxOffice, 5)
+    + rp.awards * 8 + rival.careerSim!.filmsReleased * 1.5 + logPts(rival.careerSim!.totalGross, 2)
+    + (rival.rivalWins || 0) * 4 - (rival.playerWins || 0) * 2
+    + ((rival.stolenRolesByRival || 0) + (rival.stolenBrandsByRival || 0)) * 3
+    - ((rival.stolenRolesByPlayer || 0) + (rival.stolenBrandsByPlayer || 0)) * 2
+    + ((rival.showdownsLost || 0) - (rival.showdownsWon || 0)) * 5 + respectBonus
+  );
+  const diff = playerPoints - rivalPoints;
+  const arc = rival.respectArc || 'Hostile';
+  const verdict =
+    Math.abs(diff) <= 4
+      ? (arc === 'Mutual Respect' || arc === "Legends' Circle" ? 'Dead Heat — Legends Both' : 'Dead Heat — Unfinished Business')
+      : diff > 18 ? 'You Own This Era'
+      : diff > 4 ? 'You Edge The Legacy'
+      : diff < -18 ? `${rival.name} Owns This Era`
+      : `${rival.name} Edges The Legacy`;
+  const lines = [
+    `Record ${rival.playerWins || 0}-${rival.rivalWins || 0}-${rival.draws || 0}, showdowns ${rival.showdownsWon || 0}-${rival.showdownsLost || 0}`,
+    `Awards ${pp.awards} vs ${rp.awards} • Best gross ${fmtM(pp.boxOffice)} vs ${fmtM(rp.boxOffice)}`,
+    `Quote ${fmtM(playerQuote(player, bestGross))} vs ${fmtM(rival.careerSim!.quote)} • Respect arc: ${arc} (${Math.round(rival.respect || 0)}/100)`,
+    `Stolen — roles/brands you took ${(rival.stolenRolesByPlayer || 0) + (rival.stolenBrandsByPlayer || 0)}, they took ${(rival.stolenRolesByRival || 0) + (rival.stolenBrandsByRival || 0)}`,
+  ];
+  return { playerPoints, rivalPoints, verdict, lines, finalized, week: player.dateWeek, year: player.dateYear };
+}
+
+function finalizeLegacy(player: Player, rival: RivalryNPC, bestGross: number): void {
+  rival.legacyVerdict = computeLegacyVerdict(player, rival, bestGross, true);
+}
+
 // ---------------------------------------------------------------------------
 // ACTIONS — resolved against real stats, odds shown to the player
 // ---------------------------------------------------------------------------
@@ -364,7 +591,12 @@ export type RivalryActionType =
   | 'LEAKED_SCOOP'
   | 'AWARD_LOBBY'
   | 'BOX_OFFICE_SHOWDOWN'
-  | 'CEASE_DESIST';
+  | 'CEASE_DESIST'
+  | 'TRASH_TALK'
+  | 'SHOW_RESPECT'
+  | 'STEAL_ROLE'
+  | 'STEAL_BRAND'
+  | 'SCHEDULE_SHOWDOWN';
 
 export interface RivalryActionMeta {
   type: RivalryActionType;
@@ -424,6 +656,51 @@ export const RIVALRY_ACTIONS: RivalryActionMeta[] = [
     accent: 'purple',
   },
   {
+    type: 'TRASH_TALK',
+    emoji: '\u{1F5E3}\uFE0F',
+    label: 'Trash Talk',
+    cost: 5000,
+    blurb: 'Public shots, personality vs personality. Their ego is the target \u2014 heat up, respect down.',
+    category: 'Social Media',
+    accent: 'orange',
+  },
+  {
+    type: 'SHOW_RESPECT',
+    emoji: '\u{1F91C}',
+    label: 'Show Respect',
+    cost: 5000,
+    blurb: 'Praise them publicly / defend them in the press. Builds the respect arc toward Mutual Respect.',
+    category: 'Peace',
+    accent: 'emerald',
+  },
+  {
+    type: 'STEAL_ROLE',
+    emoji: '\u{1F3AD}',
+    label: 'Steal Their Role',
+    cost: 60000,
+    blurb: 'Poach the lead role they are circling. Win a signing advance at your quote; lose and they book it.',
+    category: 'Business',
+    accent: 'red',
+  },
+  {
+    type: 'STEAL_BRAND',
+    emoji: '\u{1F4BC}',
+    label: 'Steal Their Brand Deal',
+    cost: 40000,
+    blurb: 'Category exclusivity war: take their endorsement slot. Win the fee; lose and they sign instead.',
+    category: 'Business',
+    accent: 'sky',
+  },
+  {
+    type: 'SCHEDULE_SHOWDOWN',
+    emoji: '\u{1F3DF}\uFE0F',
+    label: 'Call A Showdown',
+    cost: 75000,
+    blurb: 'Lock a dated head-to-head (opening / awards / social war) resolving in 3 weeks on real stats then.',
+    category: 'Business',
+    accent: 'purple',
+  },
+  {
     type: 'TRUCE_SUMMIT',
     emoji: '\u{1F91D}',
     label: 'Chateau Marmont Truce',
@@ -446,7 +723,7 @@ export function computeActionOdds(
   playerPower: RivalPower,
   rivalPower: RivalPower,
   type: RivalryActionType,
-  extra: { criticRep?: number; industryRespect?: number; netWorth?: number }
+  extra: { criticRep?: number; industryRespect?: number; netWorth?: number; personality?: RivalPersonality; respect?: number }
 ): number {
   switch (type) {
     case 'SOCIAL_CLAPBACK':
@@ -463,6 +740,25 @@ export function computeActionOdds(
       return clampOdds(0.58 + 0.003 * ((extra.industryRespect ?? 50) - 50) + 0.00000002 * (extra.netWorth || 0), 0.4, 0.85);
     case 'TRUCE_SUMMIT':
       return 1; // guaranteed, gated by feud age instead
+    case 'TRASH_TALK': {
+      const ratio = playerPower.followers / (playerPower.followers + rivalPower.followers + 1);
+      const egoEdge = ((extra.personality?.ego ?? 60) - 50) / 250; // big ego = easier to rattle
+      return clampOdds(0.25 + 0.55 * ratio + egoEdge, 0.15, 0.9);
+    }
+    case 'SHOW_RESPECT':
+      return clampOdds(0.3 + ((extra.personality?.respectfulness ?? 50) / 100) * 0.65, 0.25, 0.97);
+    case 'STEAL_ROLE': {
+      const you = playerPower.fame + playerPower.awards * 1500;
+      const them = rivalPower.fame + rivalPower.awards * 1500;
+      return clampOdds(you / (you + them + 1), 0.12, 0.88);
+    }
+    case 'STEAL_BRAND': {
+      const you = playerPower.followers + playerPower.fans * 0.5;
+      const them = rivalPower.followers + rivalPower.fans * 0.5;
+      return clampOdds(you / (you + them + 1), 0.12, 0.88);
+    }
+    case 'SCHEDULE_SHOWDOWN':
+      return 1; // scheduling is guaranteed; resolution rolls in 3 weeks
   }
 }
 
@@ -482,6 +778,13 @@ export function getActionLock(
   }
   if (type === 'BOX_OFFICE_SHOWDOWN' && playerPower.boxOffice <= 0) return 'Release a movie first';
   if (type === 'AWARD_LOBBY' && playerPower.awards < 1) return 'Win an award first';
+  if (type === 'STEAL_ROLE' && playerPower.fame < 300) return 'Needs 300+ Fame XP to be castable';
+  if (type === 'STEAL_BRAND' && playerPower.fans < 1000 && playerPower.followers < 1000) return 'Brands need 1K+ fans/followers';
+  if (type === 'SCHEDULE_SHOWDOWN') {
+    if (rival.showdown && !rival.showdown.resolved) return `Showdown already set (${rival.showdown.kind})`;
+    if ((rival.rivalryScore || 0) < 15) return 'Feud too cold for a showdown';
+  }
+  if (type === 'SHOW_RESPECT' && (rival.respect || 0) >= 97) return "Already Legends' Circle";
   return null;
 }
 
@@ -492,6 +795,7 @@ export interface RivalryActionResult {
   fansDelta: number;
   fameXpDelta: number;
   repDelta: number;
+  moneyDelta?: number; // signing/brand fees credited to the player by caller
 }
 
 function headline(template: string, player: Player, rival: RivalryNPC): string {
@@ -531,6 +835,11 @@ function fameReward(action: RivalryActionType, rival: RivalryNPC): number {
     BOX_OFFICE_SHOWDOWN: 220,
     CEASE_DESIST: 170,
     TRUCE_SUMMIT: 30,
+    TRASH_TALK: 45,
+    SHOW_RESPECT: 35,
+    STEAL_ROLE: 160,
+    STEAL_BRAND: 110,
+    SCHEDULE_SHOWDOWN: 50,
   };
   const hi = heatIndex(rival.heatLevel);
   const mult = 0.6 + 0.2 * Math.max(0, hi); // Tension 0.6x \u2192 Legendary 1.6x
@@ -560,7 +869,8 @@ export function executeRivalryAction(
 
   const meta = getActionMeta(type);
   const pp = getPlayerPower(player, bestGross);
-  const rp = ensureRivalPower(rival, player, bestGross);
+  ensureRivalry14(rival, player, bestGross);
+  const rp = rival.power!;
 
   if (player.money < meta.cost) {
     return { ok: false, message: `Insufficient funds \u2014 ${meta.label} costs ${fmtM(meta.cost)}.`, state, fansDelta: 0, fameXpDelta: 0, repDelta: 0 };
@@ -577,6 +887,7 @@ export function executeRivalryAction(
   let fansDelta = 0;
   let fameXpDelta = 0;
   let repDelta = 0;
+  let moneyDelta = 0;
   let eventText = '';
   let headlineText = '';
   let resultLabel = '';
@@ -594,7 +905,123 @@ export function executeRivalryAction(
     if (rv.rivalryScore <= 5) {
       rv.resolved = true;
       rv.resolution = 'Peace brokered at Chateau Marmont.';
+      rv.respect = Math.min(100, (rv.respect || 0) + 12);
+      rv.respectArc = respectArcFor(rv.respect);
+      finalizeLegacy(player, rv, bestGross);
       resultLabel += ' The feud is RESOLVED.';
+    }
+  } else if (['TRASH_TALK','SHOW_RESPECT','STEAL_ROLE','STEAL_BRAND','SCHEDULE_SHOWDOWN'].includes(type)) {
+    ensureRivalry14(rv, player, bestGross);
+    const pers = rv.personality!;
+    const def = PERSONALITY_DEFS[pers.kind];
+    const odds = computeActionOdds(pp, rp, type, {
+      criticRep: player.criticReputation, industryRespect: player.industryRespect,
+      netWorth: player.netWorth, personality: pers, respect: rv.respect,
+    });
+    const won = Math.random() < odds;
+    const bumpHeat = (d: number) => {
+      rv.rivalryScore = Math.min(100, Math.max(0, (rv.rivalryScore || 0) + d));
+      rv.heatLevel = scoreToHeat(rv.rivalryScore);
+      rv.relationshipLevel = rv.heatLevel;
+    };
+    const bumpRespect = (d: number) => {
+      const before = rv.respectArc;
+      rv.respect = Math.min(100, Math.max(0, (rv.respect || 0) + d));
+      rv.respectArc = respectArcFor(rv.respect);
+      return before !== rv.respectArc ? rv.respectArc : null;
+    };
+
+    if (type === 'TRASH_TALK') {
+      rv.trashTalkCount = (rv.trashTalkCount || 0) + 1;
+      const comeback = pickFreshLine(rv, def.trashLines);
+      if (won) {
+        rv.playerWins = (rv.playerWins || 0) + 1;
+        fansDelta = Math.round(fanGain(player, rv) * 0.6);
+        fameXpDelta = fameReward(type, rv);
+        eventText = `Trash-talked ${rv.name} (${pers.kind}) and won the exchange. Their comeback: ${comeback}`;
+        headlineText = headline('PopCrave: {P} cooks {R} in public — the timeline has chosen a side', player, rv);
+        resultLabel = `🗣️ TRASH TALK LANDED — +${fmtN(fansDelta)} fans, +${fameXpDelta} XP. ${rv.name}: ${comeback}`;
+      } else {
+        rv.rivalWins = (rv.rivalWins || 0) + 1;
+        repDelta = -1;
+        eventText = `Trash-talked ${rv.name} (${pers.kind}) and got cooked back: ${comeback}`;
+        headlineText = headline('PopCrave: {R} ends {P} with one line', player, rv);
+        resultLabel = `😬 OUT-TALKED — reputation -1. ${rv.name}: ${comeback}`;
+      }
+      bumpHeat(8); bumpRespect(-6);
+    } else if (type === 'SHOW_RESPECT') {
+      rv.respectMoves = (rv.respectMoves || 0) + 1;
+      const line = pickFreshLine(rv, def.respectLines);
+      if (won) {
+        const arcUp = bumpRespect(6 + Math.round(pers.respectfulness / 10));
+        bumpHeat(-6);
+        fameXpDelta = fameReward(type, rv);
+        repDelta = arcUp ? 1 : 0;
+        eventText = `Showed ${rv.name} public respect. Their response: ${line} Respect arc: ${rv.respectArc}.`;
+        headlineText = headline('Hollywood Reporter: {P} praises {R} — feud thaws into respect', player, rv);
+        resultLabel = `🤜 RESPECT GIVEN — arc now ${rv.respectArc} (${Math.round(rv.respect || 0)}/100), +${fameXpDelta} XP${arcUp ? ', +1 rep' : ''}. ${rv.name}: ${line}`;
+      } else {
+        bumpRespect(2); bumpHeat(3);
+        eventText = `Showed ${rv.name} respect; the ${pers.kind} mocked it: ${line}`;
+        headlineText = headline('Page Six: {R} mocks {P}\'s olive branch', player, rv);
+        resultLabel = `🙄 RESPECT MOCKED — small respect gain anyway. ${rv.name}: ${line}`;
+      }
+    } else if (type === 'STEAL_ROLE') {
+      if (won) {
+        rv.playerWins = (rv.playerWins || 0) + 1;
+        rv.stolenRolesByPlayer = (rv.stolenRolesByPlayer || 0) + 1;
+        moneyDelta = Math.round(playerQuote(player, bestGross) * 0.25);
+        fameXpDelta = fameReward(type, rv);
+        rv.careerSim!.momentum = Math.max(-50, rv.careerSim!.momentum - 12);
+        rv.careerSim!.quote = Math.round(rv.careerSim!.quote * 0.95);
+        eventText = `Stole the lead role ${rv.name} was circling — signing advance ${fmtM(moneyDelta)} at your quote.`;
+        headlineText = headline('Deadline: {P} snatches the role {R} was circling!', player, rv);
+        resultLabel = `🎭 ROLE STOLEN — +${fmtM(moneyDelta)} advance, +${fameXpDelta} XP. Their momentum craters.`;
+        fileInsiderStory(player, rv, 'Industry News', headlineText, `Casting insiders say ${rv.name}'s camp is furious.`, 'Rivalry action: Steal Role');
+      } else {
+        rv.rivalWins = (rv.rivalWins || 0) + 1;
+        rv.stolenRolesByRival = (rv.stolenRolesByRival || 0) + 1;
+        repDelta = -1;
+        rv.careerSim!.momentum = Math.min(50, rv.careerSim!.momentum + 12);
+        rv.careerSim!.quote = Math.round(rv.careerSim!.quote * 1.08);
+        eventText = `Went for ${rv.name}'s target role and lost — they booked it, quote up to ${fmtM(rv.careerSim!.quote)}.`;
+        headlineText = headline('Deadline: {R} books the role over {P}', player, rv);
+        resultLabel = `🎭 ROLE LOST — ${rv.name} books it, momentum surging. Reputation -1.`;
+      }
+      bumpHeat(10); bumpRespect(-4);
+    } else if (type === 'STEAL_BRAND') {
+      if (won) {
+        rv.playerWins = (rv.playerWins || 0) + 1;
+        rv.stolenBrandsByPlayer = (rv.stolenBrandsByPlayer || 0) + 1;
+        moneyDelta = Math.min(2_000_000, Math.max(25_000, Math.round(pp.fans * 1.5 + pp.followers * 0.8)));
+        fameXpDelta = fameReward(type, rv);
+        rp.followers = Math.round(rp.followers * 0.98);
+        eventText = `Took ${rv.name}'s brand category slot — exclusivity fee ${fmtM(moneyDelta)}.`;
+        headlineText = headline('Adweek: {P} takes the endorsement slot from {R}', player, rv);
+        resultLabel = `💼 BRAND STOLEN — +${fmtM(moneyDelta)} fee, +${fameXpDelta} XP. Category locked to you.`;
+      } else {
+        rv.rivalWins = (rv.rivalWins || 0) + 1;
+        rv.stolenBrandsByRival = (rv.stolenBrandsByRival || 0) + 1;
+        repDelta = -1;
+        rv.careerSim!.momentum = Math.min(50, rv.careerSim!.momentum + 6);
+        eventText = `Brand war lost — ${rv.name} signed the category deal instead.`;
+        headlineText = headline('Adweek: {R} signs the deal {P} chased', player, rv);
+        resultLabel = `💼 BRAND LOST — ${rv.name} signs, category locked against you. Reputation -1.`;
+      }
+      bumpHeat(8); bumpRespect(-3);
+    } else { // SCHEDULE_SHOWDOWN
+      const kinds: Array<NonNullable<RivalryNPC['showdown']>['kind']> = pp.boxOffice > 0
+        ? ['Opening Weekend', 'Premiere Clash', 'Social War', ...(pp.awards > 0 ? ['Awards Night' as const] : [])]
+        : ['Social War', 'Premiere Clash'];
+      const kind = kinds[((rv.showdownsWon || 0) + (rv.showdownsLost || 0)) % kinds.length];
+      const abs = absWeekOf(player.dateWeek || 1, player.dateYear || 2026);
+      rv.showdown = { kind, scheduledWeek: abs, resolveWeek: abs + 3, hype: Math.round((rv.rivalryScore || 0) / 2) };
+      fameXpDelta = fameReward(type, rv);
+      eventText = `Called a ${kind} showdown with ${rv.name} — resolves in 3 weeks on the real numbers then.`;
+      headlineText = headline(`Variety: IT'S ON — {P} vs {R}, ${kind} showdown set`, player, rv);
+      resultLabel = `🏟️ SHOWDOWN SET — ${kind} in 3 weeks. Build your numbers; hype is already ${rv.showdown.hype}.`;
+      fileInsiderStory(player, rv, 'Industry News', headlineText, `Three weeks of build-up. Winner takes the era narrative.`, 'Rivalry action: Showdown');
+      bumpHeat(5);
     }
   } else {
     const odds = computeActionOdds(pp, rp, type, {
@@ -725,7 +1152,7 @@ export function executeRivalryAction(
   rv.mediaHeadlines = [headlineText, ...(rv.mediaHeadlines || [])].slice(0, 8);
   rv.lastEventDescription = eventText;
   rv.lastEventWeek = player.dateWeek;
-  rv.cooldownUntilWeek = (player.dateWeek || 1) + 2;
+  rv.cooldownUntilWeek = (player.dateWeek || 1) + (['STEAL_ROLE','STEAL_BRAND','SCHEDULE_SHOWDOWN'].includes(type) ? 4 : 2);
   rv.nextStrikeWeek = Math.max(rv.nextStrikeWeek || 0, (player.dateWeek || 1) + 2); // they retaliate after cooling
   if (fansDelta !== 0) rv.fansCount = Math.max(0, (rv.fansCount || 0) - Math.round(fansDelta * 0.5));
   if (type === 'AWARD_LOBBY' || type === 'BOX_OFFICE_SHOWDOWN') {
@@ -735,7 +1162,8 @@ export function executeRivalryAction(
     };
   }
 
-  return { ok: true, message: resultLabel, state: next, fansDelta, fameXpDelta, repDelta };
+  if (!rv.resolved) rv.legacyVerdict = computeLegacyVerdict(player, rv, bestGross, false);
+  return { ok: true, message: resultLabel, state: next, fansDelta, fameXpDelta, repDelta, moneyDelta };
 }
 
 // ---------------------------------------------------------------------------
@@ -754,6 +1182,210 @@ export interface RivalryWeekResult {
  * Real-time weekly processing. Called ONCE per advanceWeek from
  * EmpireService.processEndWeek \u2014 never from a render.
  */
+
+/** One week of a rival's simulated career. Idempotent per absolute week. */
+function simulateRivalCareerWeek(
+  rival: RivalryNPC, player: Player, bestGross: number, week: number, year: number,
+  res: RivalryWeekResult
+): void {
+  ensureRivalry14(rival, player, bestGross);
+  const sim = rival.careerSim!;
+  const pers = rival.personality!;
+  const power = rival.power!;
+  const abs = absWeekOf(week, year);
+  if (sim.lastCareerWeek === abs || sim.status === 'Retired') return;
+  sim.lastCareerWeek = abs;
+
+  // Between releases: slow drift from work ethic + momentum (never fake jumps)
+  const drift = 1 + ((pers.workEthic - 55) / 100) * 0.002 + (sim.momentum / 100) * 0.0015;
+  power.followers = Math.max(0, Math.round(power.followers * drift));
+  power.fans = Math.max(0, Math.round(power.fans * drift));
+  rival.fansCount = power.fans;
+  if (rival.socialMediaActivity) rival.socialMediaActivity.followersCount = power.followers;
+  sim.momentum = Math.max(-50, Math.min(50, sim.momentum + (pers.workEthic >= 75 ? 1 : pers.workEthic <= 35 ? -1 : 0)));
+
+  // Release week: a real simulated film with hit/flop consequences
+  if (abs >= sim.nextReleaseWeek) {
+    let title = `${pick(FILM_ADJ)} ${pick(FILM_NOUN)}`;
+    if (title === sim.lastFilmTitle) title = `${pick(FILM_ADJ)} ${pick(FILM_NOUN)}`;
+    const swing = rand(0.25, 1.6) * (1 + sim.momentum / 200) * (1 + (pers.volatility - 50) / 400);
+    const gross = Math.max(500_000, Math.round(Math.max(power.boxOffice, 5_000_000) * swing));
+    sim.filmsReleased += 1;
+    sim.totalGross += gross;
+    sim.lastFilmTitle = title;
+    sim.lastFilmGross = gross;
+    sim.lastReleaseWeek = abs;
+    sim.nextReleaseWeek = abs + Math.max(8, Math.round(32 - pers.workEthic / 4 + rand(-3, 3)));
+    const ratio = gross / Math.max(1, power.boxOffice);
+    if (ratio >= 0.9) {
+      sim.hits += 1;
+      sim.momentum = Math.min(50, sim.momentum + 14);
+      power.fame = Math.round(power.fame * 1.04);
+      power.fans = Math.round(power.fans * 1.03);
+      if (gross > power.boxOffice) power.boxOffice = gross;
+      sim.quote = Math.round(sim.quote * 0.6 + quoteForPower(power) * 0.4) ;
+      sim.quote = Math.round(sim.quote * 1.08);
+      let awardNote = '';
+      if (Math.random() < 0.16 + pers.workEthic / 500) {
+        power.awards += 1;
+        awardNote = ` and took home an award (now ${power.awards})`;
+      }
+      sim.status = sim.momentum >= 25 ? 'Peak' : sim.momentum >= 5 ? 'Comeback' : 'Steady';
+      const eventText = `${rival.name}'s "${title}" opened big — ${fmtM(gross)}${awardNote}. Quote now ${fmtM(sim.quote)}.`;
+      rival.timeline = [{ id: `tl_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, week, year, eventText, category: 'Business' as const }, ...(rival.timeline || [])].slice(0, 60);
+      rival.mediaHeadlines = [`Box Office: ${rival.name}'s "${title}" storms to ${fmtM(gross)}`, ...(rival.mediaHeadlines || [])].slice(0, 8);
+      res.logMessages.push(`🎬 ${rival.name} HIT: "${title}" ${fmtM(gross)}${awardNote}.`);
+    } else if (ratio < 0.45) {
+      sim.flops += 1;
+      sim.momentum = Math.max(-50, sim.momentum - 16);
+      power.fame = Math.round(power.fame * 0.99);
+      power.fans = Math.round(power.fans * 0.98);
+      sim.quote = Math.round(sim.quote * 0.88);
+      sim.status = sim.momentum <= -25 ? 'Fading' : 'Steady';
+      const eventText = `${rival.name}'s "${title}" flopped at ${fmtM(gross)} — quote cut to ${fmtM(sim.quote)}.`;
+      rival.timeline = [{ id: `tl_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, week, year, eventText, category: 'Business' as const }, ...(rival.timeline || [])].slice(0, 60);
+      rival.mediaHeadlines = [`Box Office: ${rival.name}'s "${title}" bombs at ${fmtM(gross)}`, ...(rival.mediaHeadlines || [])].slice(0, 8);
+      res.logMessages.push(`📉 ${rival.name} FLOP: "${title}" ${fmtM(gross)}.`);
+    } else {
+      sim.status = 'Steady';
+      sim.quote = Math.round(sim.quote * 0.8 + quoteForPower(power) * 0.2);
+    }
+    rival.fansCount = power.fans;
+
+    // Retirement: long career + fading momentum, or a very long career
+    const retireChance = sim.filmsReleased >= 40 ? 0.05 : (sim.filmsReleased >= 25 && sim.momentum <= -25) ? 0.04 : 0;
+    if (retireChance > 0 && Math.random() < retireChance) {
+      sim.status = 'Retired';
+      if (!rival.resolved) {
+        rival.resolved = true;
+        rival.resolution = `${rival.name} retired after ${sim.filmsReleased} films.`;
+        rival.heatLevel = 'Calm';
+        rival.relationshipLevel = 'Calm';
+      }
+      finalizeLegacy(player, rival, bestGross);
+      res.logMessages.push(`🏁 ${rival.name} RETIRED after ${sim.filmsReleased} films — legacy verdict: ${rival.legacyVerdict?.verdict} (${rival.legacyVerdict?.playerPoints}-${rival.legacyVerdict?.rivalPoints}).`);
+      fileInsiderStory(player, rival, 'Industry News',
+        `Industry News: ${rival.name} retires — the ${player.lastName} feud enters the history books`,
+        `Legacy verdict: ${rival.legacyVerdict?.verdict}.`,
+        'Rivalry retirement');
+    }
+  }
+}
+
+/** Resolve a scheduled showdown on the real numbers at resolution week. */
+function resolveShowdownWeek(
+  rival: RivalryNPC, player: Player, bestGross: number, week: number, year: number,
+  res: RivalryWeekResult
+): void {
+  const sd = rival.showdown;
+  if (!sd || sd.resolved || rival.resolved) return;
+  const abs = absWeekOf(week, year);
+  sd.hype = Math.min(100, sd.hype + Math.round((rival.rivalryScore || 0) / 10));
+  if (abs < sd.resolveWeek) return;
+  ensureRivalry14(rival, player, bestGross);
+  const pp = getPlayerPower(player, bestGross);
+  const rp = rival.power!;
+  const pers = rival.personality!;
+  const statFor = (kind: string, you: boolean) => {
+    switch (kind) {
+      case 'Opening Weekend': return you ? pp.boxOffice : rp.boxOffice;
+      case 'Awards Night': return (you ? pp.awards : rp.awards) * 10_000_000 + (you ? pp.fame : rp.fame) * 1000;
+      case 'Social War': return (you ? pp.followers + pp.fans : rp.followers + rp.fans);
+      default: return (you ? pp.fame * 1000 + pp.fans : rp.fame * 1000 + rp.fans); // Premiere Clash
+    }
+  };
+  const youStat = Math.max(1, statFor(sd.kind, true));
+  const themStat = Math.max(1, statFor(sd.kind, false));
+  const playerScore = Math.round(100 * youStat / (youStat + themStat) + sd.hype / 10 + rand(-4, 4));
+  const rivalScore = Math.round(100 * themStat / (youStat + themStat) + pers.mediaSavvy / 10 + rand(-4, 4));
+  sd.playerScore = playerScore;
+  sd.rivalScore = rivalScore;
+  sd.resolved = true;
+  const close = Math.abs(playerScore - rivalScore) <= 6;
+  let eventText = '';
+  if (close) {
+    sd.winner = 'draw';
+    rival.draws = (rival.draws || 0) + 1;
+    rival.respect = Math.min(100, (rival.respect || 0) + 6);
+    res.fameXpDelta += 80;
+    eventText = `${sd.kind} showdown with ${rival.name} ended ${playerScore}-${rivalScore} — a classic. Respect grows.`;
+    res.logMessages.push(`🏟️ SHOWDOWN DRAW vs ${rival.name} (${playerScore}-${rivalScore}) — respect arc up.`);
+  } else if (playerScore > rivalScore) {
+    sd.winner = 'player';
+    rival.playerWins = (rival.playerWins || 0) + 1;
+    rival.showdownsWon = (rival.showdownsWon || 0) + 1;
+    const fans = fanGain(player, rival);
+    res.fansDelta += fans;
+    res.fameXpDelta += 200;
+    res.repDelta += 1;
+    rival.careerSim!.momentum = Math.max(-50, rival.careerSim!.momentum - 10);
+    eventText = `${sd.kind} showdown WON ${playerScore}-${rivalScore} against ${rival.name} — +${fmtN(fans)} fans.`;
+    res.logMessages.push(`🏟️ SHOWDOWN WON vs ${rival.name} (${playerScore}-${rivalScore}) +${fmtN(fans)} fans.`);
+  } else {
+    sd.winner = 'rival';
+    rival.rivalWins = (rival.rivalWins || 0) + 1;
+    rival.showdownsLost = (rival.showdownsLost || 0) + 1;
+    const fansHit = player.fans > 500 ? Math.round(player.fans * 0.01) : 0;
+    res.fansDelta -= fansHit;
+    res.repDelta -= 1;
+    rival.careerSim!.momentum = Math.min(50, rival.careerSim!.momentum + 10);
+    eventText = `${sd.kind} showdown LOST ${playerScore}-${rivalScore} to ${rival.name}.`;
+    res.logMessages.push(`🏟️ SHOWDOWN LOST vs ${rival.name} (${playerScore}-${rivalScore}).`);
+  }
+  rival.respectArc = respectArcFor(rival.respect || 0);
+  rival.timeline = [{ id: `tl_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, week, year, eventText, category: 'Business' as const }, ...(rival.timeline || [])].slice(0, 60);
+  rival.mediaHeadlines = [`${sd.kind}: ${player.firstName} ${player.lastName} ${playerScore}-${rivalScore} ${rival.name}`, ...(rival.mediaHeadlines || [])].slice(0, 8);
+  rival.lastEventDescription = eventText;
+  rival.lastEventWeek = week;
+  rival.legacyVerdict = computeLegacyVerdict(player, rival, bestGross, false);
+  fileInsiderStory(player, rival, 'Industry News',
+    `Industry News: ${sd.kind} showdown — ${player.lastName} ${playerScore}-${rivalScore} ${rival.name}`,
+    eventText, 'Rivalry showdown');
+}
+
+/** Aggressive rivals try to steal your role/brand on their own schedule. */
+function rivalStealAttemptWeek(
+  rival: RivalryNPC, player: Player, bestGross: number, week: number, year: number,
+  res: RivalryWeekResult
+): void {
+  if (rival.resolved) return;
+  ensureRivalry14(rival, player, bestGross);
+  const pers = rival.personality!;
+  const abs = absWeekOf(week, year);
+  if (abs < (rival.nextStealWeek || Infinity)) return;
+  rival.nextStealWeek = abs + Math.max(6, Math.round(16 - pers.aggression / 8 + rand(0, 4)));
+  if ((rival.rivalryScore || 0) < 50 || pers.aggression < 55) return; // only hot, aggressive rivals steal
+  const pp = getPlayerPower(player, bestGross);
+  const rp = rival.power!;
+  const stealRole = ((rival.stolenRolesByRival || 0) + (rival.stolenBrandsByRival || 0)) % 2 === 0;
+  const you = stealRole ? pp.fame + pp.awards * 1500 : pp.followers + pp.fans * 0.5;
+  const them = stealRole ? rp.fame + rp.awards * 1500 : rp.followers + rp.fans * 0.5;
+  const rivalOdds = clampOdds(them / (you + them + 1), 0.12, 0.85);
+  const label = stealRole ? 'lead role' : 'brand category';
+  let eventText = '';
+  if (Math.random() < rivalOdds) {
+    if (stealRole) rival.stolenRolesByRival = (rival.stolenRolesByRival || 0) + 1;
+    else rival.stolenBrandsByRival = (rival.stolenBrandsByRival || 0) + 1;
+    const fansHit = player.fans > 500 ? Math.round(player.fans * rand(0.004, 0.01)) : 0;
+    res.fansDelta -= fansHit;
+    res.repDelta -= 1;
+    rival.careerSim!.momentum = Math.min(50, rival.careerSim!.momentum + 8);
+    eventText = `${rival.name} (${pers.kind}) stole your ${label} — ${PERSONALITY_DEFS[pers.kind].stealStyle}.`;
+    res.logMessages.push(`🥷 ${rival.name} STOLE your ${label}${fansHit ? ` (-${fmtN(fansHit)} fans)` : ''}.`);
+  } else {
+    const fans = Math.round(fanGain(player, rival) * 0.3);
+    res.fansDelta += fans;
+    rival.respect = Math.min(100, (rival.respect || 0) + 2);
+    rival.respectArc = respectArcFor(rival.respect);
+    eventText = `${rival.name} tried to steal your ${label} and failed — your camp held the line.`;
+    res.logMessages.push(`🛡️ Held off ${rival.name}'s ${label} steal (+${fmtN(fans)} fans).`);
+  }
+  rival.timeline = [{ id: `tl_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, week, year, eventText, category: 'Business' as const }, ...(rival.timeline || [])].slice(0, 60);
+  rival.mediaHeadlines = [eventText, ...(rival.mediaHeadlines || [])].slice(0, 8);
+  rival.lastEventDescription = eventText;
+  rival.lastEventWeek = week;
+}
+
 export function processRivalriesWeek(
   state: EmpireFullState,
   player: Player,
@@ -765,8 +1397,18 @@ export function processRivalriesWeek(
   if (!Array.isArray(state.rivalries)) state.rivalries = [];
 
   for (const rival of state.rivalries) {
+    // Simulated career runs even after a feud resolves (they still work);
+    // strikes/steals/showdowns only while the feud is live.
+    simulateRivalCareerWeek(rival, player, bestGross, week, year, res);
     if (rival.resolved) continue;
-    ensureRivalPower(rival, player, bestGross);
+    ensureRivalry14(rival, player, bestGross);
+    resolveShowdownWeek(rival, player, bestGross, week, year, res);
+    rivalStealAttemptWeek(rival, player, bestGross, week, year, res);
+    // Quiet respect growth: classy rivals thaw when nothing is burning
+    if ((rival.rivalryScore || 0) < 30 && (rival.personality?.respectfulness || 0) >= 70 && absWeekOf(week, year) % 4 === 0) {
+      rival.respect = Math.min(100, (rival.respect || 0) + 1);
+      rival.respectArc = respectArcFor(rival.respect);
+    }
 
     // 1. RIVAL STRIKES BACK (only at Feud+ heat, on their scheduled real week)
     const strikeWeek = rival.nextStrikeWeek ?? (rival.weekStarted + 4);
@@ -814,6 +1456,7 @@ export function processRivalriesWeek(
       if (rival.rivalryScore <= 5) {
         rival.resolved = true;
         rival.resolution = 'Faded out \u2014 the press moved on.';
+        finalizeLegacy(player, rival, bestGross);
         rival.heatLevel = 'Calm';
         rival.relationshipLevel = 'Calm';
         res.fameXpDelta += 40;
@@ -826,6 +1469,7 @@ export function processRivalriesWeek(
     if (!rival.resolved && lead >= 3 && (rival.rivalryScore || 0) < 30) {
       rival.resolved = true;
       rival.resolution = `You won the war ${rival.playerWins}-${rival.rivalWins}.`;
+      finalizeLegacy(player, rival, bestGross);
       rival.heatLevel = 'Calm';
       rival.relationshipLevel = 'Calm';
       rival.socialMediaActivity = { ...rival.socialMediaActivity, sentiment: 'Respectful' };
