@@ -9,7 +9,7 @@ import { Tv, Mic, SkipForward, Play, CheckCircle2, AlertTriangle, Sparkles } fro
 import { ParticleOverlay } from '../common/ParticleOverlay';
 import { soundService } from '../../services/soundService';
 import { TvQuestion, TvAnswerChoice, TvInterviewResult, TvStation } from '../../types/world';
-import { computeInterviewResult } from '../../services/tvInterviewEngine';
+import { computeInterviewResult, getAnchor } from '../../services/tvInterviewEngine';
 
 interface TvInterviewModalProps {
   station: TvStation;
@@ -46,6 +46,7 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
   const [result, setResult] = useState<TvInterviewResult | null>(null);
   const timerRef = useRef<number | null>(null);
 
+  const anchor = getAnchor(station, medium);
   const currentQ = questions[qIdx];
   const isLast = qIdx >= questions.length - 1;
 
@@ -75,7 +76,7 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
   const pick = (ans: TvAnswerChoice) => {
     const newChosen = [...chosen, ans];
     setChosen(newChosen);
-    setLastReaction(ans.crowdReaction);
+    setLastReaction(ans.crowdReaction + (ans.followUp ? `  ↪ ${anchor.name}: "${ans.followUp}"` : ''));
     soundService.playApplause();
     setPhase('REACTION');
   };
@@ -87,14 +88,8 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
     soundService.playAwardWon();
   };
 
-  const computeResult = (): TvInterviewResult => {
-    return computeInterviewResult(
-      playerCtx,
-      station,
-      questions,
-      chosen,
-      medium
-    ) as TvInterviewResult;
+  const computeResult = (withChosen: TvAnswerChoice[] = chosen): TvInterviewResult => {
+    return computeInterviewResult(playerCtx, station, questions, withChosen, medium) as TvInterviewResult;
   };
 
   const skipToResults = () => {
@@ -104,7 +99,7 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
     const rest = questions.slice(chosen.length).map((q) => q.answers[0]);
     const fullChosen = [...chosen, ...rest];
     setChosen(fullChosen);
-    const res = computeResult();
+    const res = computeResult(fullChosen);
     setResult(res);
     setPhase('RESULTS');
     soundService.playFanfare();
@@ -146,7 +141,7 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
           <Tv className="w-4 h-4 text-sky-300" />
           <span className="text-xs font-black tracking-widest text-sky-200 uppercase">{station.showName || station.name}</span>
         </div>
-        <p className="text-[10px] text-sky-300/80 font-semibold mb-4">Hosted by {station.host} · {station.viewerReach}</p>
+        <p className="text-[10px] text-sky-300/80 font-semibold mb-4">{anchor.name} · {anchor.label} · {station.viewerReach || (station as any).listeners}</p>
 
         {/* INTRO */}
         {phase === 'INTRO' && (
@@ -157,7 +152,7 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
             <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-sky-200 via-blue-300 to-sky-400">
               {station.name} Interview
             </h1>
-            <p className="text-xs text-gray-300">"Welcome back to the show — tonight's guest is making waves in Hollywood!"</p>
+            <p className="text-xs text-gray-300">{anchor.styleLine}</p>
             <p className="text-[10px] text-gray-500">Up to {questions.length} questions · 3 answers each · autoplay on</p>
           </div>
         )}
@@ -165,7 +160,8 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
         {/* QUESTION */}
         {phase === 'QUESTION' && currentQ && (
           <div className="w-full space-y-5">
-            <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Question {qIdx + 1} of {questions.length}</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Question {qIdx + 1} of {questions.length}{currentQ.isTrap ? ' · ⚠️ AMBUSH' : ''}{currentQ.isFollowUp ? ' · ↪ FOLLOW-UP' : ''}</p>
+            {currentQ.cause && <p className="text-[9px] text-amber-300/80 font-mono">{currentQ.cause}</p>}
             <h2 className="text-lg sm:text-xl font-black text-sky-100 leading-snug">{currentQ.question}</h2>
             <div className="space-y-2.5">
               {currentQ.answers.map((ans, i) => (
@@ -219,6 +215,18 @@ export const TvInterviewModal: React.FC<TvInterviewModalProps> = ({ station, que
                 </span>
               </div>
             </div>
+            {result.headline && <p className="text-[11px] font-black text-sky-200">📰 {result.headline}</p>}
+            {result.viralClip && (
+              <div className="p-3 rounded-2xl bg-orange-500/10 border border-orange-500/40 text-orange-200 text-[11px] font-bold">
+                🔥 Viral clip on {result.viralClip.platform}: {result.viralClip.views.toLocaleString()} views — "{result.viralClip.title}"
+              </div>
+            )}
+            {(result.pressChange || result.industryChange || result.partnerChange) ? (
+              <p className="text-[10px] text-gray-300 font-mono">
+                Press {result.pressChange! >= 0 ? '+' : ''}{result.pressChange || 0} · Industry {result.industryChange! >= 0 ? '+' : ''}{result.industryChange || 0}{result.partnerChange ? ` · Partner ${result.partnerChange >= 0 ? '+' : ''}${result.partnerChange}` : ''}
+              </p>
+            ) : null}
+            {result.memoryNote && <p className="text-[9px] text-gray-500 italic">{result.memoryNote}</p>}
             {result.scandalTriggered && (
               <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 text-rose-300 text-[11px] font-bold flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4" /> One of your answers sparked tabloid attention — check PR Crisis Control.

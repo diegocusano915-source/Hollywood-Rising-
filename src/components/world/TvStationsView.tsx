@@ -9,15 +9,17 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { TvStation } from '../../types/world';
 import { INITIAL_TV_STATIONS } from '../../database/worldDatabase';
-import { buildTvQuestions, mergeOffersIntoStations, completeTvOffer } from '../../services/tvInterviewEngine';
+import { buildInterviewQuestions, getAnchor, mergeOffersIntoStations, completeTvOffer } from '../../services/tvInterviewEngine';
 import { RepresentationService } from '../../services/representationService';
+import { EmpireService } from '../../services/empireService';
+import { SocialsService } from '../../services/socialsService';
 import { TvInterviewModal } from '../modals/TvInterviewModal';
 import { ArrowLeft } from 'lucide-react';
 
 interface TvStationsViewProps { onBack: () => void; }
 
 const TYPE_COLOR: Record<string, string> = {
-  Morning: '#f5b942', Entertainment: '#cf9df0', 'Late Night': '#7ab3ec',
+  Morning: '#f5b942', Entertainment: '#cf9df0', 'Late Night': '#7ab3ec', Podcast: '#3ddc97', 'Red Carpet': '#e0455e',
   News: '#5fd6a4', Sports: '#ff8fa3', International: '#a5b4fc', Talk: '#f0abfc',
 };
 
@@ -36,6 +38,13 @@ export const TvStationsView: React.FC<TvStationsViewProps> = ({ onBack }) => {
   const movies = player.moviesCompleted || 0;
   const hasScandal = (saveData as any).representation?.pr?.scandals?.some((s: any) => !s.resolved) || false;
 
+  const partnerNpc = (saveData.relationships || []).find((r: any) => r.id === player.activeRelationshipId)
+    || (saveData.relationships || []).find((r: any) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+  let rival: any = null; let scandalTitle: string | undefined; let socialFollowers = 0;
+  try { rival = (EmpireService.getState(player).rivalries || []).filter((r: any) => !r.resolved).sort((a: any, b: any) => (b.rivalryScore || 0) - (a.rivalryScore || 0))[0]; } catch {}
+  try { scandalTitle = RepresentationService.getActiveScandals()[0]?.title; } catch {}
+  try { socialFollowers = Object.values(SocialsService.getState()?.followers || {}).reduce((a: number, n: any) => a + (Number(n) || 0), 0); } catch {}
+  const booked = (saveData.bookedProjects || [])[0] as any;
   const playerCtx = {
     player,
     latestMovie: releasedMovies[0],
@@ -44,6 +53,12 @@ export const TvStationsView: React.FC<TvStationsViewProps> = ({ onBack }) => {
     hasScandal,
     fans: player.fans || 0,
     isUnionMember: !!player.isUnionMember,
+    rivalName: rival?.name, rivalHeat: rival?.heatLevel,
+    partnerName: partnerNpc?.name, partnerStage: partnerNpc?.stage,
+    scandalTitle,
+    bookedTitle: booked?.movieTitle, coStarName: booked?.coStars?.[0] || booked?.cast?.[0],
+    socialFollowers,
+    childrenCount: player.childrenCount || 0,
   };
 
   const persistAsked = (ids: string[]) => {
@@ -56,7 +71,7 @@ export const TvStationsView: React.FC<TvStationsViewProps> = ({ onBack }) => {
 
   const launchInterview = (st: TvStation) => {
     if (!stationReady(st)) return;
-    const qs = buildTvQuestions(playerCtx, st.stationType, askedIds);
+    const qs = buildInterviewQuestions(playerCtx, st, 'TV', askedIds);
     if (qs.length === 0) { setFeedback('No questions available right now — try again next week.'); return; }
     setInterviewQuestions(qs);
     setActiveInterview(st);
@@ -68,6 +83,8 @@ export const TvStationsView: React.FC<TvStationsViewProps> = ({ onBack }) => {
     p.money = (p.money || 0) + result.cashEarned;
     p.fans = (p.fans || 0) + result.fansGained;
     p.fameXp = (p.fameXp || 0) + result.fameXpGained;
+    if (result.pressChange) p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + result.pressChange));
+    if (result.industryChange) p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + result.industryChange));
     if (result.reputationChange) {
       try {
         const rep = (saveData as any).representation?.reputation;
@@ -80,15 +97,20 @@ export const TvStationsView: React.FC<TvStationsViewProps> = ({ onBack }) => {
         ? { ...s, activeInterviewOffer: s.activeInterviewOffer ? { ...s.activeInterviewOffer, status: 'DONE' } : undefined }
         : s)
     );
-    const newAsked = [...askedIds, ...interviewQuestions.map((q: any) => q.id)].slice(-20);
+    const newAsked = [...askedIds, ...interviewQuestions.map((q: any) => q.id)].slice(-60);
     persistAsked(newAsked);
     if (result.scandalTriggered) {
       try { RepresentationService.addInterviewScandal(player, result.stationName); } catch {}
     }
-    updateSave({ ...saveData, player: p });
+    let relationships = saveData.relationships;
+    if (result.partnerChange && partnerNpc) {
+      relationships = relationships.map((r: any) => r.id === partnerNpc.id
+        ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + result.partnerChange)) } : r);
+    }
+    updateSave({ ...saveData, player: p, relationships });
     setFeedback(
       `🔴 Aired on ${result.stationName}: +$${result.cashEarned.toLocaleString()} · +${result.fansGained.toLocaleString()} fans · +${result.fameXpGained} XP` +
-      (result.scandalTriggered ? ' · 📰 Soundbite scandal! Check Representation → PR' : '')
+      (result.scandalTriggered ? ' · 📰 Soundbite scandal! Check Representation → PR' : '') + (result.viralClip ? ` · 🔥 Clip viral: ${result.viralClip.views.toLocaleString()} views` : '') + (result.walkedOut ? ' · 🚪 Walkout!' : '')
     );
     setActiveInterview(null);
     setTimeout(() => setFeedback(null), 6000);
@@ -159,7 +181,7 @@ export const TvStationsView: React.FC<TvStationsViewProps> = ({ onBack }) => {
                     <span className="text-[6.5px] font-black px-1.5 py-0.5 rounded shrink-0" style={{ background: `${col}18`, color: col }}>{st.stationType.toUpperCase()}</span>
                   </div>
                   <span className="text-[7.5px] text-[#6b7484] block truncate font-mono">
-                    {st.showName} · {st.viewerReach} · {st.minFame.toLocaleString()} FAME REQ
+                    {st.host} ({getAnchor(st,'TV').label}) · {st.showName} · {st.viewerReach}
                   </span>
                   {/* held invitation on a locked channel — VISIBLE, never hidden */}
                   {locked && offer && offer.status !== 'DONE' && (

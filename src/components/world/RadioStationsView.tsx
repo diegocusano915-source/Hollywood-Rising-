@@ -9,8 +9,10 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { RadioStation } from '../../types/world';
 import { INITIAL_RADIO_STATIONS } from '../../database/worldDatabase';
-import { buildRadioQuestions, mergeRadioOffersIntoStations, completeRadioOffer } from '../../services/tvInterviewEngine';
+import { buildInterviewQuestions, getAnchor, mergeRadioOffersIntoStations, completeRadioOffer } from '../../services/tvInterviewEngine';
 import { RepresentationService } from '../../services/representationService';
+import { EmpireService } from '../../services/empireService';
+import { SocialsService } from '../../services/socialsService';
 import { TvInterviewModal } from '../modals/TvInterviewModal';
 import { ArrowLeft } from 'lucide-react';
 
@@ -18,7 +20,7 @@ interface RadioStationsViewProps { onBack: () => void; }
 
 const TYPE_COLOR: Record<string, string> = {
   HipHop: '#ff8fa3', Top40: '#cf9df0', Talk: '#f5b942', News: '#5fd6a4',
-  International: '#a5b4fc', Morning: '#7ab3ec', Rock: '#f0abfc', Sports: '#5fd6a4',
+  International: '#a5b4fc', Morning: '#7ab3ec', Rock: '#f0abfc', Sports: '#5fd6a4', Podcast: '#3ddc97',
 };
 
 export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) => {
@@ -36,6 +38,13 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
   const movies = player.moviesCompleted || 0;
   const hasScandal = (saveData as any).representation?.pr?.scandals?.some((s: any) => !s.resolved) || false;
 
+  const partnerNpc = (saveData.relationships || []).find((r: any) => r.id === player.activeRelationshipId)
+    || (saveData.relationships || []).find((r: any) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+  let rival: any = null; let scandalTitle: string | undefined; let socialFollowers = 0;
+  try { rival = (EmpireService.getState(player).rivalries || []).filter((r: any) => !r.resolved).sort((a: any, b: any) => (b.rivalryScore || 0) - (a.rivalryScore || 0))[0]; } catch {}
+  try { scandalTitle = RepresentationService.getActiveScandals()[0]?.title; } catch {}
+  try { socialFollowers = Object.values(SocialsService.getState()?.followers || {}).reduce((a: number, n: any) => a + (Number(n) || 0), 0); } catch {}
+  const booked = (saveData.bookedProjects || [])[0] as any;
   const playerCtx = {
     player,
     latestMovie: releasedMovies[0],
@@ -44,6 +53,12 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
     hasScandal,
     fans: player.fans || 0,
     isUnionMember: !!player.isUnionMember,
+    rivalName: rival?.name, rivalHeat: rival?.heatLevel,
+    partnerName: partnerNpc?.name, partnerStage: partnerNpc?.stage,
+    scandalTitle,
+    bookedTitle: booked?.movieTitle, coStarName: booked?.coStars?.[0] || booked?.cast?.[0],
+    socialFollowers,
+    childrenCount: player.childrenCount || 0,
   };
 
   const persistAsked = (ids: string[]) => {
@@ -56,7 +71,7 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
 
   const launchInterview = (st: RadioStation) => {
     if (!stationReady(st)) return;
-    const qs = buildRadioQuestions(playerCtx, st.stationType, askedIds);
+    const qs = buildInterviewQuestions(playerCtx, st, 'RADIO', askedIds);
     if (qs.length === 0) { setFeedback('No questions available right now — try again next week.'); return; }
     setInterviewQuestions(qs);
     setActiveInterview(st);
@@ -68,6 +83,8 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
     p.money = (p.money || 0) + result.cashEarned;
     p.fans = (p.fans || 0) + result.fansGained;
     p.fameXp = (p.fameXp || 0) + result.fameXpGained;
+    if (result.pressChange) p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + result.pressChange));
+    if (result.industryChange) p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + result.industryChange));
     if (result.reputationChange) {
       try {
         const rep = (saveData as any).representation?.reputation;
@@ -80,15 +97,20 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
         ? { ...s, activeInterviewOffer: s.activeInterviewOffer ? { ...s.activeInterviewOffer, status: 'DONE' } : undefined }
         : s)
     );
-    const newAsked = [...askedIds, ...interviewQuestions.map((q: any) => q.id)].slice(-20);
+    const newAsked = [...askedIds, ...interviewQuestions.map((q: any) => q.id)].slice(-60);
     persistAsked(newAsked);
     if (result.scandalTriggered) {
       try { RepresentationService.addInterviewScandal(player, result.stationName); } catch {}
     }
-    updateSave({ ...saveData, player: p });
+    let relationships = saveData.relationships;
+    if (result.partnerChange && partnerNpc) {
+      relationships = relationships.map((r: any) => r.id === partnerNpc.id
+        ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + result.partnerChange)) } : r);
+    }
+    updateSave({ ...saveData, player: p, relationships });
     setFeedback(
       `🎙️ Aired on ${result.stationName}: +$${result.cashEarned.toLocaleString()} · +${result.fansGained.toLocaleString()} fans · +${result.fameXpGained} XP` +
-      (result.scandalTriggered ? ' · 📰 Soundbite scandal! Check Representation → PR' : '')
+      (result.scandalTriggered ? ' · 📰 Soundbite scandal! Check Representation → PR' : '') + (result.viralClip ? ` · 🔥 Clip viral: ${result.viralClip.views.toLocaleString()} views` : '') + (result.walkedOut ? ' · 🚪 Walkout!' : '')
     );
     setActiveInterview(null);
     setTimeout(() => setFeedback(null), 6000);
@@ -155,7 +177,7 @@ export const RadioStationsView: React.FC<RadioStationsViewProps> = ({ onBack }) 
                   <span className="text-[6.5px] font-black px-1.5 py-0.5 rounded shrink-0" style={{ background: `${col}18`, color: col }}>{(st.stationType as string).toUpperCase()}</span>
                 </div>
                 <span className="text-[7.5px] text-[#6a7a89] block truncate font-mono">
-                  {st.host} · {st.listeners} · {st.minFame.toLocaleString()} FAME REQ
+                  {st.host} ({getAnchor(st,'RADIO').label}) · {st.listeners}
                 </span>
                 {locked && offer && offer.status !== 'DONE' && (
                   <span className="text-[6.5px] text-[#7ab3ec] block mt-0.5">
