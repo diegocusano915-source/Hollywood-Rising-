@@ -253,7 +253,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const getSocialFollowers = (): number => {
     try {
       const followers = SocialsService.getState()?.followers || {};
-      return Object.values(followers).reduce((sum: number, n: any) => sum + (Number(n) || 0), 0);
+      return Object.values(followers).reduce<number>((sum, n) => sum + (Number(n) || 0), 0);
     } catch {
       return 0;
     }
