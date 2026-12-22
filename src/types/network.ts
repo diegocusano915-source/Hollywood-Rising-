@@ -468,6 +468,12 @@ export interface RoyaltySource {
   totalRoyaltiesEarned: number;
   syndicationTier: 'Local TV' | 'Cable Network' | 'Global Streaming' | 'Worldwide Broadcast';
   isHit: boolean;
+  // Roadmap 10 syndication engine
+  movieId?: string; gross?: number; audienceRating?: number; criticRating?: number; awardsWon?: number;
+  status?: 'AVAILABLE'|'ACTIVE'|'EXPIRED'|'SOLD'; buyer?: string; window?: string;
+  offerUpfront?: number; offerWeekly?: number; offerTermWeeks?: number; offerExpiresAbsWeek?: number;
+  dealStartAbsWeek?: number; dealEndAbsWeek?: number; demandPct?: number; exclusivity?: boolean;
+  backendPct?: number; libraryValue?: number; lastPaidAbsWeek?: number;
 }
 
 // 10. BANKABLE 100
@@ -514,6 +520,7 @@ export interface ForbesNpc {
 export type AdvisorTier = 'Small' | 'Medium' | 'High' | 'Elite';
 
 export interface FinancialAdvisor {
+  skill?: number; integrity?: number; specialty?: string; minNetWorth?: number;
   id: string;
   name: string;
   firm: string;
@@ -530,6 +537,7 @@ export interface AdvisorWeeklyReport {
   summary: string;
   recommendations: string[];
   taxSaved: number;
+  feeCharged?: number; portfolioGain?: number; fraudLoss?: number; riskScore?: number;
 }
 
 // 13. ESTATE PLANNING
@@ -564,6 +572,9 @@ export interface EstatePlan {
   contestedByFamily?: boolean;
   legalChallengeDetails?: string;
   heirAllocations?: HeirItem[];
+  trustWeeklyContribution?: number; foundationWeeklyContribution?: number;
+  estateTaxEstimate?: number; probateRiskPct?: number; legacyScore?: number;
+  disputeRiskPct?: number; lastEstateWeek?: number; totalContributed?: number;
   selectedLawyerId?: string;
   lastUpdatedWeek?: number;
   willHistory?: { week: number; event: string }[];
@@ -586,6 +597,10 @@ export interface NetworkFullState {
   securityLogs: SecurityReport[];
   syndicationSources: RoyaltySource[];
   hiredAdvisorId: string | null;
+  advisorPaused?: boolean; advisorSinceWeek?: number;
+  financialReputation?: { score:number; rating:FinancialReputationRating; factors:{label:string;points:number}[]; updatedAbsWeek:number; loanRateAdjustmentPct:number; dealTrustPct:number };
+  securityThreat?: { level:number; protection:number; coverage:Record<string,number>; updatedAbsWeek:number; incidents:number; breaches:number; insuranceWeekly?:number; insured?:boolean };
+  lastWealthWeek?: number;
   advisorReports: AdvisorWeeklyReport[];
   estatePlan: EstatePlan;
   watchlist: string[];

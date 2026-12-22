@@ -21,6 +21,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
+import { estateAssessment, contributeEstate } from '../../services/wealthProtectionEngine';
 
 interface EstatePlanningViewProps {
   onBack: () => void;
@@ -67,7 +68,7 @@ export const EstatePlanningView: React.FC<EstatePlanningViewProps> = ({
   networkState,
   onUpdateState,
 }) => {
-  const { player, settings, persistNow } = useGame();
+  const { player, settings, persistNow, saveData, updateSave } = useGame();
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
   const [activeTab, setActiveTab] = useState<
@@ -92,6 +93,17 @@ export const EstatePlanningView: React.FC<EstatePlanningViewProps> = ({
   };
 
   const heirsList: HeirItem[] = estatePlan.heirAllocations || [];
+  const assess = estateAssessment(networkState, finSummary.netWorth);
+  const contribute = (kind: 'trust' | 'foundation', amount: number) => {
+    const next: NetworkFullState = JSON.parse(JSON.stringify(networkState));
+    const r = contributeEstate(next, kind, amount, player.money);
+    if (r.success) {
+      next.bankAccount.transactionHistory = [{ id: `tx_estate_${Date.now()}`, description: r.message, amount, type: 'EXPENSE' as const, category: 'Estate', week: player.dateWeek || 1 }, ...(next.bankAccount.transactionHistory || [])].slice(0, 200);
+      NetworkService.saveState(next); onUpdateState(next);
+      updateSave({ ...saveData, player: { ...saveData.player, money: Math.max(0, player.money + r.cashDelta) } });
+    }
+    setFeedback(r.message);
+  };
   const historyList = estatePlan.willHistory || [];
 
   // Generate real potential heirs from player's actual context
@@ -352,7 +364,15 @@ export const EstatePlanningView: React.FC<EstatePlanningViewProps> = ({
       </div>
 
       {/* TAB 1: OVERVIEW */}
-      {activeTab === 'OVERVIEW' && (
+            <div className="p-4 rounded-3xl border border-violet-500/30 bg-violet-500/10 space-y-2 text-xs">
+        <div className="flex flex-wrap justify-between gap-2 font-black text-white"><span>LEGACY SCORE {assess.legacyScore}/100</span><span>ESTATE TAX EST. ${assess.estateTaxEstimate.toLocaleString()}</span><span>DISPUTE RISK {assess.disputeRiskPct}%</span><span>PROBATE RISK {assess.probateRiskPct}%</span></div>
+        <div className="text-gray-300">Heirs allocated {assess.allocated}% (aim 100%). Trust ${(estatePlan.trustFundBalance || 0).toLocaleString()} · Foundation ${(estatePlan.foundationBalance || 0).toLocaleString()} · impact {Math.round(estatePlan.foundationImpactScore || 0)}</div>
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={() => contribute('trust', Math.min(100000, player.money))} className="py-2 rounded-xl bg-violet-500/20 text-violet-200 border border-violet-400/40 font-black">FUND TRUST $100K</button>
+          <button onClick={() => contribute('foundation', Math.min(100000, player.money))} className="py-2 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 font-black">FUND FOUNDATION $100K</button>
+        </div>
+      </div>
+{activeTab === 'OVERVIEW' && (
         <div className="space-y-4">
           <div className="p-5 rounded-3xl border border-white/10 bg-black/50 space-y-4 shadow-xl">
             <h2 className="text-xs font-black text-amber-400 uppercase">Estate Summary Overview</h2>

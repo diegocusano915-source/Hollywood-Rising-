@@ -39,6 +39,10 @@ export const FinancialAdvisorView: React.FC<FinancialAdvisorViewProps> = ({
   const reports = networkState.advisorReports || [];
 
   const handleHireAdvisor = (advisor: FinancialAdvisor) => {
+    if ((advisor.minNetWorth || 0) > player.money && (networkState.bankAccount?.savingsBalance || 0) + player.money < (advisor.minNetWorth || 0)) {
+      setFeedback(`${advisor.firm} requires $${(advisor.minNetWorth || 0).toLocaleString()} in liquid wealth.`);
+      setTimeout(() => setFeedback(null), 3500); return;
+    }
     const nextState: NetworkFullState = {
       ...networkState,
       hiredAdvisorId: advisor.id,
@@ -122,6 +126,13 @@ export const FinancialAdvisorView: React.FC<FinancialAdvisorViewProps> = ({
         </div>
       )}
 
+      {networkState.financialReputation && (
+        <div className="p-4 rounded-3xl border border-amber-500/30 bg-amber-500/10 text-xs space-y-1">
+          <div className="font-black text-white">FINANCIAL REPUTATION {networkState.financialReputation.score}/100 · {networkState.financialReputation.rating}</div>
+          <div className="text-gray-300">Loan rate adjustment {networkState.financialReputation.loanRateAdjustmentPct}% · deal trust {Math.round(networkState.financialReputation.dealTrustPct)}%</div>
+          <div className="flex flex-wrap gap-1">{networkState.financialReputation.factors.map((f) => <span key={f.label} className="bg-black/50 rounded-lg px-2 py-1">{f.label} {f.points >= 0 ? '+' : ''}{f.points}</span>)}</div>
+        </div>
+      )}
       {/* ACTIVE ADVISOR CARD */}
       {currentAdvisor && (
         <div className="p-5 rounded-3xl border border-emerald-500/40 bg-gradient-to-r from-emerald-500/20 via-black to-black space-y-3 shadow-xl">

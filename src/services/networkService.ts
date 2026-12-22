@@ -35,6 +35,8 @@ import { EmpireService } from './empireService';
 import { MarketEngineService } from './marketEngineService';
 import { netWorthBreakdown, personalPropertyWeek } from './empireRealisticService';
 import * as Bank from './bankService';
+import { processWealthWeek } from './wealthProtectionEngine';
+import { RepresentationService } from './representationService';
 
 const STORAGE_KEY = 'HOLLYWOOD_NETWORK_STATE_V1';
 
@@ -888,7 +890,7 @@ export const INITIAL_SECURITY_PACKAGES: SecurityPackage[] = [
 // Initial Financial Advisors
 export const FINANCIAL_ADVISORS: FinancialAdvisor[] = [
   {
-    id: 'adv_tier1',
+    id: 'adv_tier1', skill: 52, integrity: 62, specialty: 'bookkeeping & receipts', minNetWorth: 0,
     name: 'Arthur Pendelton, CPA',
     firm: 'Wilshire Accounting',
     tier: 'Small',
@@ -899,7 +901,7 @@ export const FINANCIAL_ADVISORS: FinancialAdvisor[] = [
     avatar: '👨‍💼',
   },
   {
-    id: 'adv_tier2',
+    id: 'adv_tier2', skill: 68, integrity: 82, specialty: 'talent wealth & tax', minNetWorth: 250000,
     name: 'Victoria Vance',
     firm: 'Century City Wealth Partners',
     tier: 'Medium',
@@ -910,7 +912,7 @@ export const FINANCIAL_ADVISORS: FinancialAdvisor[] = [
     avatar: '👩‍💼',
   },
   {
-    id: 'adv_tier3',
+    id: 'adv_tier3', skill: 82, integrity: 90, specialty: 'studio finance & lending', minNetWorth: 2000000,
     name: 'Harrison Sterling',
     firm: 'Rodeo Drive Private Bank',
     tier: 'High',
@@ -921,7 +923,7 @@ export const FINANCIAL_ADVISORS: FinancialAdvisor[] = [
     avatar: '🤵',
   },
   {
-    id: 'adv_tier4',
+    id: 'adv_tier4', skill: 94, integrity: 96, specialty: 'family office, trusts & estate', minNetWorth: 10000000,
     name: 'Baroness Elena von Steinberg',
     firm: 'Geneva & Bel-Air Family Office',
     tier: 'Elite',
@@ -2013,87 +2015,24 @@ export const NetworkService = {
       }
     });
 
-    // Random Security Check
-    if (Math.random() < 0.25) {
-      if (totalProtectionRating >= 50) {
-        nextState.securityLogs.unshift({
-          week: (player.dateWeek || 1) + 1,
-          incidentName: 'Paparazzi / Intruder Infiltration',
-          status: 'THWARTED',
-          details: `Security team thwarted trespasser at primary residence. Protection score: ${totalProtectionRating}%.`,
-        });
-        logs.push('🛡️ Security team successfully intercepted a paparazzi trespasser.');
-      } else {
-        nextState.securityLogs.unshift({
-          week: (player.dateWeek || 1) + 1,
-          incidentName: 'Minor Security Incident',
-          status: 'WARNING',
-          details: 'Privacy breach reported. Consider upgrading personal security team.',
-        });
-      }
+    // Roadmap 10: syndication deals, security incidents, advisor,
+    // estate contributions, financial reputation — one real-state engine.
+    {
+      const scandals = RepresentationService.getActiveScandals();
+      const sev = scandals.some((sc:any)=>sc.severity==='CRITICAL')?'CRITICAL':scandals.some((sc:any)=>sc.severity==='MODERATE')?'MODERATE':scandals.length?'MINOR':'NONE';
+      const summary = NetworkService.calculateFinancialSummary(nextState, player.money + cashDelta);
+      const w = processWealthWeek(nextState, {
+        week: (player.dateWeek || 1) + 1, year: player.dateYear || 2026,
+        cash: Math.max(0, player.money + cashDelta), fans: player.fans || 0,
+        scandal: sev as any, netWorth: summary.netWorth, weeklyIncome: summary.weeklyIncome,
+        releasedMovies,
+      }, FINANCIAL_ADVISORS);
+      cashDelta += w.cashDelta; logs.push(...w.logs);
+      nextState.bankAccount.transactionHistory = [
+        ...w.txs.map((t,i)=>({ id:`tx_wealth_${Date.now()}_${i}`, description:t.description, amount:Math.abs(t.amount), type:(t.amount>=0?'INCOME':'EXPENSE') as 'INCOME'|'EXPENSE', category:t.category, week:(player.dateWeek||1)+1 })),
+        ...(nextState.bankAccount.transactionHistory || []),
+      ].slice(0,200);
     }
-
-    // 5. Process Syndication Royalties from Released Movies
-    releasedMovies.forEach((movie) => {
-      const existing = nextState.syndicationSources.find((s) => s.title === movie.movieTitle);
-      let weeklyAmt = Math.round((movie.worldwideGross || 5000000) * 0.0005);
-      if (movie.worldwideGross > 100000000) {
-        weeklyAmt = Math.round(movie.worldwideGross * 0.002);
-      }
-
-      if (!existing) {
-        nextState.syndicationSources.push({
-          id: `syn_${movie.id}`,
-          title: movie.movieTitle,
-          type: 'Movie',
-          releaseYear: player.dateYear || 2026,
-          weeklyRoyaltyAmount: weeklyAmt,
-          totalRoyaltiesEarned: weeklyAmt,
-          syndicationTier: movie.worldwideGross > 100000000 ? 'Worldwide Broadcast' : 'Cable Network',
-          isHit: movie.worldwideGross > 50000000,
-        });
-      } else {
-        existing.totalRoyaltiesEarned += existing.weeklyRoyaltyAmount;
-        cashDelta += existing.weeklyRoyaltyAmount;
-        logs.push(`📺 Collected $${existing.weeklyRoyaltyAmount.toLocaleString()} royalties for ${movie.movieTitle}.`);
-      }
-    });
-
-    // 6. Savings Interest
-    const savingsInterest = Math.round(nextState.bankAccount.savingsBalance * (nextState.bankAccount.savingsApy / 52));
-    if (savingsInterest > 0) {
-      nextState.bankAccount.savingsBalance += savingsInterest;
-      logs.push(`🏦 Earned $${savingsInterest.toLocaleString()} interest on savings account.`);
-    }
-
-    // 7. Financial Advisor Retainer & Tax Savings
-    if (nextState.hiredAdvisorId) {
-      const adv = FINANCIAL_ADVISORS.find((a) => a.id === nextState.hiredAdvisorId);
-      if (adv) {
-        cashDelta -= adv.weeklyRetainer;
-        const taxSaved = 0;
-        nextState.advisorReports.unshift({
-          week: (player.dateWeek || 1) + 1,
-          summary: `Weekly Wealth Analysis by ${adv.name} (${adv.firm})`,
-          recommendations: [
-            `Wealth strategy review complete (tax handled by your Empire Tax system).`,
-            'Recommend allocating excess liquidity into high-yield real estate or blue-chip entertainment equities.',
-          ],
-          taxSaved: 0,
-        });
-        logs.push(`📈 Financial Advisor ${adv.name} completed weekly wealth strategy review.`);
-      }
-    }
-
-    // 8. Financial Reputation Rating Update
-    const currentCredit = nextState.bankAccount.creditScore;
-    if (currentCredit >= 800) nextState.bankAccount.reputationRating = 'AAA';
-    else if (currentCredit >= 760) nextState.bankAccount.reputationRating = 'AA';
-    else if (currentCredit >= 700) nextState.bankAccount.reputationRating = 'A';
-    else if (currentCredit >= 650) nextState.bankAccount.reputationRating = 'BBB';
-    else if (currentCredit >= 600) nextState.bankAccount.reputationRating = 'BB';
-    else if (currentCredit >= 550) nextState.bankAccount.reputationRating = 'B';
-    else nextState.bankAccount.reputationRating = 'CCC';
 
     nextState.lastProcessedWeek = (player.dateWeek || 1) + 1;
     nextState.lastProcessedYear = player.dateYear || 2026;

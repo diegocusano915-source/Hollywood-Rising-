@@ -139,7 +139,7 @@ export const NetworkScreen: React.FC = () => {
     );
   }
   if (activeView === 'SYNDICATION') {
-    return <SyndicationView onBack={() => setActiveView(null)} networkState={networkState} />;
+    return <SyndicationView onBack={() => setActiveView(null)} networkState={networkState} onUpdateState={setNetworkState} />;
   }
   if (activeView === 'BANKABLE_100') {
     return <Bankable100View onBack={() => setActiveView(null)} />;

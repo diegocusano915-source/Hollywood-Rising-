@@ -3,7 +3,7 @@
  * Movies & TV Series Syndication, Cable & Streaming Royalties, Passive Film Revenues.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { NetworkFullState } from '../../types/network';
 import {
@@ -18,14 +18,29 @@ import {
   Radio,
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
+import { NetworkService } from '../../services/networkService';
+import { syncSyndication, acceptSyndicationOffer, sellLibraryRights } from '../../services/wealthProtectionEngine';
 
 interface SyndicationViewProps {
   onBack: () => void;
   networkState: NetworkFullState;
+  onUpdateState?: (next: NetworkFullState) => void;
 }
 
-export const SyndicationView: React.FC<SyndicationViewProps> = ({ onBack, networkState }) => {
-  const { player, releasedMovies, settings } = useGame();
+export const SyndicationView: React.FC<SyndicationViewProps> = ({ onBack, networkState, onUpdateState }) => {
+  const { player, releasedMovies, settings, saveData, updateSave } = useGame();
+  const [feedback, setFeedback] = useState<string | null>(null);
+  syncSyndication(networkState, releasedMovies || [], player.dateWeek || 1, player.dateYear || 2026);
+  const act = (id: string, kind: 'sign' | 'sell') => {
+    const next: NetworkFullState = JSON.parse(JSON.stringify(networkState));
+    const r = kind === 'sign' ? acceptSyndicationOffer(next, id, player.dateWeek || 1, player.dateYear || 2026) : sellLibraryRights(next, id);
+    if (r.success) {
+      next.bankAccount.transactionHistory = [{ id: `tx_syn_${Date.now()}`, description: r.message, amount: Math.abs(r.cashDelta), type: 'INCOME' as const, category: 'Syndication', week: player.dateWeek || 1 }, ...(next.bankAccount.transactionHistory || [])].slice(0, 200);
+      NetworkService.saveState(next); onUpdateState?.(next);
+      updateSave({ ...saveData, player: { ...saveData.player, money: Math.max(0, player.money + r.cashDelta) } });
+    }
+    setFeedback(r.message);
+  };
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
   const sources = networkState.syndicationSources || [];
@@ -83,6 +98,7 @@ export const SyndicationView: React.FC<SyndicationViewProps> = ({ onBack, networ
         </div>
       </div>
 
+      {feedback && <div className="p-3 rounded-2xl bg-sky-500/15 border border-sky-400/40 text-sky-200 text-xs font-bold">{feedback}</div>}
       {/* SUMMARY STATS */}
       <div className="grid grid-cols-2 gap-3">
         <div className="p-4 rounded-3xl border border-sky-500/30 bg-sky-500/10 space-y-1">
@@ -128,10 +144,19 @@ export const SyndicationView: React.FC<SyndicationViewProps> = ({ onBack, networ
                   </span>
                 </div>
 
-                <div className="p-3 rounded-2xl bg-black/60 border border-white/5 flex justify-between text-xs">
-                  <span className="text-gray-400">Total Lifetime Earned:</span>
-                  <span className="text-white font-black">${src.totalRoyaltiesEarned.toLocaleString()}</span>
+                <div className="p-3 rounded-2xl bg-black/60 border border-white/5 space-y-1 text-xs">
+                  <div className="flex justify-between"><span className="text-gray-400">Status / Buyer</span><span className="text-white font-black">{src.status || 'AVAILABLE'} · {src.buyer || '—'} ({src.window || src.syndicationTier})</span></div>
+                  <div className="flex justify-between"><span className="text-gray-400">Library value (real gross/ratings)</span><span className="text-white font-black">${(src.libraryValue || 0).toLocaleString()}</span></div>
+                  <div className="flex justify-between"><span className="text-gray-400">Total Lifetime Earned</span><span className="text-white font-black">${src.totalRoyaltiesEarned.toLocaleString()}</span></div>
+                  {src.status === 'AVAILABLE' && <div className="text-sky-300 font-bold">Offer: ${(src.offerUpfront || 0).toLocaleString()} upfront + ${(src.offerWeekly || 0).toLocaleString()}/wk × {src.offerTermWeeks} wks{src.exclusivity ? ' · exclusive' : ''} · {src.backendPct}% backend</div>}
+                  {src.status === 'ACTIVE' && <div className="text-emerald-300 font-bold">Demand {Math.round(src.demandPct ?? 100)}% — royalties decay as the window ages.</div>}
                 </div>
+                {src.status !== 'SOLD' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {src.status === 'AVAILABLE' && <button onClick={() => act(src.id, 'sign')} className="py-2 rounded-xl bg-sky-500/20 text-sky-200 border border-sky-400/40 text-xs font-black">SIGN LICENCE</button>}
+                    <button onClick={() => act(src.id, 'sell')} className="py-2 rounded-xl bg-amber-500/20 text-amber-200 border border-amber-400/40 text-xs font-black">SELL RIGHTS OUTRIGHT</button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
