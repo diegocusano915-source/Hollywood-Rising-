@@ -10,6 +10,7 @@ import { useGame } from '../../context/GameContext';
 import { EmpireFullState, GlobalHubOption } from '../../types/empire';
 import { EmpireService, GLOBAL_HUB_CATALOG } from '../../services/empireService';
 import { Globe, MapPin, DollarSign, CheckCircle, Users } from 'lucide-react';
+import { STAFF_TIERS, setHubStaffTier, appointHubManager, closeHub } from '../../services/roadmap13Engine';
 
 interface Props {
   empireState: EmpireFullState;
@@ -69,11 +70,12 @@ export const GlobalExpansionView: React.FC<Props> = ({ empireState, onUpdateStat
       regionalBonus: hub.regionalBonus,
       establishmentCost: hub.cost,
       weeklyOperatingExpense: hub.weeklyExpense,
-      weeklyRegionalRevenue: Math.floor(hub.weeklyExpense * 2.5),
+      weeklyRegionalRevenue: 0, // earned from next weekly tick, not invented
       localStaffCount: 12,
       establishedWeek: player.dateWeek,
       establishedYear: player.dateYear,
-      regionDemandPct: 85 + Math.floor(Math.random() * 25),
+      regionDemandPct: 100,
+      staffTier: 1, managerLevel: 0, officeLevel: 1, morale: 70,
       revenueHistory: [],
     };
 
@@ -81,6 +83,17 @@ export const GlobalExpansionView: React.FC<Props> = ({ empireState, onUpdateStat
     EmpireService.saveState(updated);
     onUpdateState(updated);
     alert(`🌐 GLOBAL EXPANSION: Opened international headquarters in ${hub.cityName}, ${hub.country}!\n\nRevenue follows that region's live demand - it drifts every week.`);
+  };
+
+  const act = (fn: (next: EmpireFullState) => { ok: boolean; reason?: string; cost: number; net?: number }, label: string) => {
+    const next: EmpireFullState = JSON.parse(JSON.stringify(empireState));
+    const res = fn(next);
+    if (!res.ok) { alert(res.reason); return; }
+    const delta = res.net !== undefined ? res.net : -res.cost;
+    if (player.money + delta < 0) { alert(`Needs $${Math.abs(delta).toLocaleString()} cash.`); return; }
+    player.money += delta; persistNow();
+    EmpireService.saveState(next); onUpdateState(next);
+    alert(`${label} (${delta >= 0 ? '+' : '−'}$${Math.abs(delta).toLocaleString()})`);
   };
 
   return (
@@ -160,6 +173,29 @@ export const GlobalExpansionView: React.FC<Props> = ({ empireState, onUpdateStat
                     <span className="text-gray-500 text-[8px] uppercase font-black block">Net / Week</span>
                     <span className={net >= 0 ? 'text-emerald-300 font-bold' : 'text-red-300 font-bold'}>{net >= 0 ? '+' : '−'}{fmtK(Math.abs(net))}</span>
                   </div>
+                </div>
+                <div className="space-y-2 pt-1 border-t border-white/5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[9px] text-gray-500 uppercase font-black w-full">Global team · {STAFF_TIERS[hub.staffTier ?? 1].label} · morale {Math.round(hub.morale ?? 70)} · manager Lv{hub.managerLevel || 0}</span>
+                    {STAFF_TIERS.map(t => (
+                      <button key={t.tier} disabled={(hub.staffTier ?? 1) === t.tier}
+                        onClick={() => act(n => setHubStaffTier(n, hub.id, t.tier), `${hub.cityName}: ${t.label} (${t.staff} staff)`)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${(hub.staffTier ?? 1) === t.tier ? 'bg-sky-500 text-white' : 'bg-black/60 text-gray-400 border border-white/10 hover:text-white'}`}>
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button onClick={() => act(n => appointHubManager(n, hub.id), `${hub.cityName} regional manager promoted`)}
+                      className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px] font-black cursor-pointer">
+                      {(hub.managerLevel || 0) >= 3 ? 'DIRECTOR MAXED' : `APPOINT MANAGER Lv${(hub.managerLevel || 0) + 1} (+$4K/wk salary)`}
+                    </button>
+                    <button onClick={() => { if (confirm(`Close ${hub.cityName} office? Severance 4 weeks expense, salvage 25% of setup cost.`)) act(n => closeHub(n, hub.id), `${hub.cityName} office closed`); }}
+                      className="px-2.5 py-1.5 rounded-lg bg-red-500/15 text-red-300 border border-red-500/40 text-[10px] font-black cursor-pointer">
+                      CLOSE OFFICE
+                    </button>
+                  </div>
+                  <p className="text-[9px] text-gray-500">Staff tier sets revenue capacity & weekly expense; managers lift regional demand; skeleton crews in hot markets lose morale.</p>
                 </div>
               </div>
             );

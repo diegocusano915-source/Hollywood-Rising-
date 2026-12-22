@@ -675,6 +675,12 @@ export interface GlobalOffice {
   regionDemandPct?: number;
   /** Weekly net snapshots (newest last, 26 weeks) */
   revenueHistory?: number[];
+  /** Roadmap 13 global team: 0 skeleton, 1 standard, 2 expanded, 3 flagship */
+  staffTier?: number;
+  /** Roadmap 13: regional manager level 0-3 (salary in weekly expense) */
+  managerLevel?: number;
+  officeLevel?: number;
+  morale?: number;
 }
 
 export interface FoundationCauseOption {
@@ -707,6 +713,12 @@ export interface FoundationState {
   causes: FoundationCause[];
   /** Weekly endowment snapshots (newest last, 26 weeks) — real compounding */
   endowmentHistory?: number[];
+  /** Roadmap 13: annual grant payout rate % of endowment (0/3/5/8) */
+  payoutRatePct?: number;
+  grantsDisbursedTotal?: number;
+  galaCount?: number;
+  lastGalaAbsWeek?: number;
+  hoardingRisk?: number;
 }
 
 export interface EmpireFullState {
@@ -731,7 +743,30 @@ export interface EmpireFullState {
   security?: SecurityState;
   investments?: InvestmentState;
   reports?: ReportsState;
+  roadmap13?: Roadmap13State;
   acquisitionsCatalog?: AcquisitionTargetCompany[];
   empireLogs: { id: string; title: string; description: string; week: number; year: number }[];
   achievementPayoutVersion?: number;
+}
+
+// ROADMAP 13 — financial reports filings, corporate board confidence,
+// career analytics snapshots, foundation/global-team bookkeeping.
+export interface QuarterlyFiling {
+  id: string; week: number; year: number; weeksCovered: number;
+  revenue: number; expenses: number; net: number; marginPct: number;
+  netWorth: number; netWorthDelta: number;
+  mix: { business: number; realEstate: number; hubs: number; academy: number };
+  headline: string;
+}
+export interface CareerSnapshot { absWeek: number; week: number; year: number; fameXp: number; fans: number; netWorth: number; legacyScore: number }
+export interface Roadmap13State {
+  lastAbsWeek: number;
+  filings: QuarterlyFiling[];
+  boardConfidence: number; // 0-100, from trailing real P&L
+  activistPressure: number; // 0-100
+  boardMeetingsHeld: number;
+  dividendsPaidTotal: number;
+  careerHistory: CareerSnapshot[];
+  legacyBreakdown: Array<{ label: string; points: number }>;
+  milestonesUnlocked: string[];
 }

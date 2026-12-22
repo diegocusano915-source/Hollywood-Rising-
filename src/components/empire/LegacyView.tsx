@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
+import { Roadmap13Panel } from './Roadmap13Panel';
 
 interface Props {
   empireState: EmpireFullState;
@@ -297,6 +298,7 @@ export const LegacyView: React.FC<Props> = ({ empireState, onUpdateState, onBack
         </div>
       </div>
 
+      <Roadmap13Panel variant="legacy" empireState={empireState} onUpdateState={onUpdateState} />
       {/* Search & Category Navigation Bar */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 bg-black/50 p-2.5 rounded-2xl border border-white/10">

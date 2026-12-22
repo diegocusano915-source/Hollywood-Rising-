@@ -8,6 +8,8 @@ import { useGame } from '../../context/GameContext';
 import { EmpireFullState, BoardSeatOption, AcquisitionTargetCompany, BusinessVenture } from '../../types/empire';
 import { EmpireService, BOARD_SEAT_CATALOG } from '../../services/empireService';
 import { acquiredVenture } from '../../services/empireRealisticService';
+import { boardVoteForAcquisition } from '../../services/roadmap13Engine';
+import { Roadmap13Panel } from './Roadmap13Panel';
 import { Users, Building, ShieldCheck, DollarSign, Vote, CheckCircle2, AlertTriangle, Sparkles, Trophy } from 'lucide-react';
 
 interface Props {
@@ -110,9 +112,15 @@ Still needed: ${missing}`);
       return;
     }
 
-    // Perform Board Voting Simulation
-    const votesFor = 7 + Math.floor(Math.random() * 4);
-    const votesAgainst = Math.floor(Math.random() * 2);
+    // Real board vote: director loyalty + confidence from trailing books
+    // minus price premium / cash drain. A failed vote spends nothing.
+    const vote = boardVoteForAcquisition(empireState, target, { money: player.money, scandal: 'NONE' });
+    if (!vote.passed) {
+      alert(`⚖️ BOARD VOTE FAILED (${vote.votesFor} FOR / ${vote.votesAgainst} AGAINST):\n${vote.reasons.join('\n')}\n\nNo cash spent. Improve the books or the price.`);
+      return;
+    }
+    const votesFor = vote.votesFor;
+    const votesAgainst = vote.votesAgainst;
 
     // Deduct cash
     player.money -= target.askingPrice;
@@ -141,7 +149,7 @@ Still needed: ${missing}`);
 
     EmpireService.saveState(updated);
     onUpdateState(updated);
-    alert(`🎉 BOARD VOTE UNANIMOUSLY PASSED (${votesFor} FOR / ${votesAgainst} AGAINST):\nAcquired ${target.companyName} for $${target.askingPrice.toLocaleString()}!`);
+    alert(`🎉 BOARD VOTE PASSED (${votesFor} FOR / ${votesAgainst} AGAINST):\nAcquired ${target.companyName} for $${target.askingPrice.toLocaleString()}!`);
   };
 
   return (
@@ -183,6 +191,7 @@ Still needed: ${missing}`);
         </div>
       )}
 
+      <Roadmap13Panel variant="board" empireState={empireState} onUpdateState={onUpdateState} />
       {/* M&A READINESS — hard establishment gates, real stats */}
       <div className={`p-4 rounded-3xl border space-y-3 ${gatesPassed ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-amber-500/40 bg-black/60'}`}>
         <div className="flex items-center justify-between flex-wrap gap-2">

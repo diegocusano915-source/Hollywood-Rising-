@@ -6,6 +6,7 @@
 import { Player } from '../types/game';
 import { FAME_XP_MULTIPLIER } from './fameService';
 import { processRivalriesWeek } from './rivalryService';
+import { processRoadmap13Week, hubStaffFactor } from './roadmap13Engine';
 import {
   businessWeek, commercialPropertyWeek, hubWeek, foundationWeek,
   boardSeatQuarterPay, propertySaleQuote, type ScandalSeverity,
@@ -973,7 +974,9 @@ export class EmpireService {
     let hubsRevenue = 0;
     let hubsExpense = 0;
     for (const hub of state.globalHubs) {
-      const r = hubWeek(hub, empireCtx.scandal);
+      const r0 = hubWeek(hub, empireCtx.scandal);
+      const r = { ...r0, revenue: Math.floor(r0.revenue * hubStaffFactor(hub)) };
+      r.net = r.revenue - hub.weeklyOperatingExpense;
       hub.regionDemandPct = r.demandPct;
       hub.weeklyRegionalRevenue = r.revenue;
       hub.revenueHistory = [...(hub.revenueHistory || []), r.net].slice(-26);
@@ -1053,7 +1056,7 @@ export class EmpireService {
           segments: { business: bizRev - bizExp, realEstate: reRev - reExp, hubs: hubsRevenue - hubsExpense, academy: academyNet, dividends: 0 },
         },
         ...(state.reports.reportsHistory || []),
-      ].slice(-78); // 78 weekly snapshots \u2248 18 months of books
+      ].slice(0, 78); // 78 weekly snapshots \u2248 18 months of books
       void foundationNet;
     }
 
@@ -1163,7 +1166,7 @@ export class EmpireService {
     const lifetimeBoxOffice = state.legacy.lifetimeBoxOffice || 0;
     const totalAwards = (player as any).awardsWon || 0;
     const activeBizCount = (state.businesses || []).filter((b) => b?.status === 'Active').length;
-    const totalDonated = (state.foundation.endowmentPool || 0) + (state.foundation.totalDonated || 0);
+    const totalDonated = state.foundation.totalDonated || 0; // granted only; endowment not yet donated
     const socialFollowers = (player as any).fans || 0;
     const liquidCash = player.money || 0;
     const totalValuation = state.holdingCompany.isFormed ? state.holdingCompany.totalValuation : 0;
@@ -1322,7 +1325,7 @@ export class EmpireService {
       .reduce((a, b) => a + b.totalValuation, 0);
     state.legacy.realEstateValuation = state.realEstate.reduce((a, r) => a + r.currentValuation, 0);
     state.legacy.totalGlobalHubsBuilt = state.globalHubs.length;
-    state.legacy.philanthropyDonatedTotal = (state.foundation.totalDonated || 0) + (state.foundation.endowmentPool || 0);
+    state.legacy.philanthropyDonatedTotal = state.foundation.totalDonated || 0;
 
     if (totalEmpireValue > state.legacy.peakNetWorth) {
       state.legacy.peakNetWorth = totalEmpireValue;
@@ -1362,6 +1365,23 @@ export class EmpireService {
       if (rivalTick.repDelta !== 0) player.publicReputation = Math.min(100, Math.max(0, (player.publicReputation ?? 50) + rivalTick.repDelta));
     } catch (e) {
       console.warn('Rivalry weekly tick error:', e);
+    }
+
+    // 9. ROADMAP 13 — quarterly filings, board meeting/dividend/revolt,
+    //    foundation grant disbursement, global-team morale, legacy analytics.
+    try {
+      const r13 = processRoadmap13Week(state, {
+        absWeek: year * 52 + week, week, year, money: player.money || 0,
+        fameXp: player.fameXp || 0, fans: player.fans || 0,
+        awardsWon: player.awardsWon || 0, moviesCompleted: player.moviesCompleted || 0,
+        lifetimeGross: opts?.lifetimeBoxOfficeGross || state.legacy.lifetimeBoxOffice || 0,
+        scandal: empireCtx.scandal === 'MINOR' ? 'MODERATE' : empireCtx.scandal, publicReputation: player.publicReputation ?? 50,
+      });
+      netWeeklyCashYield += r13.cashDelta;
+      if (r13.repDelta !== 0) player.publicReputation = Math.min(100, Math.max(0, (player.publicReputation ?? 50) + r13.repDelta));
+      for (const m of r13.logMessages) logMessages.push(m);
+    } catch (e) {
+      console.warn('Roadmap13 weekly tick error:', e);
     }
 
     EmpireService.saveState(state);
