@@ -172,6 +172,11 @@ export interface PropertyItem {
   mortgageRemaining?: number;
   isPrimaryResidence?: boolean;
   isRentedOut?: boolean;
+  /** Empire realistic engine */
+  mortgageRatePct?: number;
+  occupancyRate?: number;
+  renovationsDone?: number;
+  purchasePrice?: number;
 }
 
 // 4. VEHICLES
@@ -210,6 +215,16 @@ export interface FinancialSummary {
   weeklyIncome: number;
   weeklyExpenses: number;
   weeklyNetChange: number;
+  /** Empire realistic engine: honest balance sheet */
+  stockHoldings?: number;
+  cryptoHoldings?: number;
+  businessEquity?: number;
+  businessDebt?: number;
+  commercialRealEstateValue?: number;
+  commercialMortgageDebt?: number;
+  liquidAssets?: number;
+  illiquidAssets?: number;
+  liquidityRatio?: number;
   careerHighNetWorth: number;
   history: { week: number; netWorth: number }[];
 }

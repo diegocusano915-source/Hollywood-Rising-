@@ -10,6 +10,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { EmpireFullState, CommercialRealEstate, RealEstateType, RealEstatePhase } from '../../types/empire';
 import { EmpireService } from '../../services/empireService';
+import { propertySaleQuote } from '../../services/empireRealisticService';
 import {
   Building,
   Plus,
@@ -176,6 +177,22 @@ export const RealEstateEmpireView: React.FC<Props> = ({ empireState, onUpdateSta
     alert(res.message);
   };
 
+  const handleSellProperty = (id: string) => {
+    const estate = empireState.realEstate.find((r) => r.id === id);
+    if (!estate) return;
+    const quote = propertySaleQuote(estate.currentValuation, estate.mortgageBalance || 0, market.phase);
+    if (player.money + quote.net < 0) {
+      alert(`Underwater sale nets $${quote.net.toLocaleString()} after mortgage payoff — you cannot cover the shortfall. Sale cancelled.`);
+      return;
+    }
+    const res = EmpireService.sellRealEstate(empireState, id);
+    if (!res.ok) { alert(res.message); return; }
+    player.money += res.netProceeds;
+    persistNow();
+    onUpdateState(res.state);
+    alert(`🏢 ${res.message}`);
+  };
+
   const handleUpgradeProperty = (id: string) => {
     const res = EmpireService.upgradeRealEstate(empireState, id, player.money);
     if (!res.ok) {
@@ -236,7 +253,7 @@ export const RealEstateEmpireView: React.FC<Props> = ({ empireState, onUpdateSta
             PHASE SHIFT IN {market.weeksUntilShift} WEEK{market.weeksUntilShift === 1 ? '' : 'S'} · DRIFT {phaseMeta.drift}
           </span>
         </div>
-        <p className="text-[11px] text-gray-400">{phaseMeta.blurb} Valuations re-price every weekly tick — buy the Slump, sell never, rent everything.</p>
+        <p className="text-[11px] text-gray-400">{phaseMeta.blurb} Valuations re-price every weekly tick — buy the Slump, rent everything, sell net of mortgage + closing.</p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1">
           <div className="p-2.5 rounded-2xl bg-black/50 border border-white/5">
             <span className="text-[8px] text-gray-500 uppercase font-black block">Portfolio Value</span>
@@ -365,6 +382,12 @@ export const RealEstateEmpireView: React.FC<Props> = ({ empireState, onUpdateSta
                           {maxTier ? 'MAX TIER' : `UPGRADE ${fmtM(upgradeCost)}`}
                         </button>
                       </div>
+                      <button
+                        onClick={() => handleSellProperty(estate.id)}
+                        className="w-full py-2 rounded-2xl text-[11px] font-black bg-white/5 text-rose-300 border border-rose-500/30 hover:bg-rose-500/10 transition-all cursor-pointer"
+                      >
+                        SELL (net of mortgage + closing)
+                      </button>
                     </div>
                   </div>
                 );

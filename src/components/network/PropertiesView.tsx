@@ -7,6 +7,8 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { NetworkFullState, PropertyItem, PropertyTier } from '../../types/network';
 import { NetworkService } from '../../services/networkService';
+import { EmpireService } from '../../services/empireService';
+import { propertySaleQuote, renovationOutcome, mortgagePayment } from '../../services/empireRealisticService';
 import {
   Home,
   ArrowLeft,
@@ -57,6 +59,9 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
           isOwned: true,
           isMortgaged: false,
           mortgageRemaining: 0,
+          purchasePrice: property.price,
+          occupancyRate: 0,
+          renovationsDone: 0,
         };
       }
       return p;
@@ -90,6 +95,10 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
           isOwned: true,
           isMortgaged: true,
           mortgageRemaining: Math.round(property.price * 0.8),
+          mortgageRatePct: 6.25,
+          purchasePrice: property.price,
+          occupancyRate: 0,
+          renovationsDone: 0,
         };
       }
       return p;
@@ -164,7 +173,14 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
   const [selectedDetailsProp, setSelectedDetailsProp] = useState<PropertyItem | null>(null);
 
   const handleSellProperty = (property: PropertyItem) => {
-    const sellPrice = Math.round(property.price * 0.95);
+    const phase = EmpireService.getState(player).realEstateMarket?.phase || 'Stable';
+    const quote = propertySaleQuote(property.price, property.isMortgaged ? (property.mortgageRemaining || 0) : 0, phase);
+    const sellPrice = quote.net;
+    if (player.money + sellPrice < 0) {
+      setFeedback(`Underwater: selling ${property.name} nets $${sellPrice.toLocaleString()} after mortgage payoff — you cannot cover the shortfall.`);
+      setTimeout(() => setFeedback(null), 4000);
+      return;
+    }
 
     const updatedProperties = properties.map((p) => {
       if (p.id === property.id) {
@@ -190,7 +206,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     player.money += sellPrice;
     persistNow();
 
-    setFeedback(`SOLD ${property.name} for $${sellPrice.toLocaleString()}!`);
+    setFeedback(`SOLD ${property.name}: $${quote.gross.toLocaleString()} gross − $${quote.closing.toLocaleString()} closing − $${quote.mortgagePayoff.toLocaleString()} mortgage = $${sellPrice.toLocaleString()} net.`);
     setTimeout(() => setFeedback(null), 3500);
   };
 
@@ -206,8 +222,9 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
       if (p.id === property.id) {
         return {
           ...p,
-          price: p.price + 35000,
-          weeklyRentIncome: p.weeklyRentIncome + 300,
+          price: p.price + renovationOutcome(p.price, p.renovationsDone || 0, 25000).valueAdd,
+          weeklyRentIncome: p.weeklyRentIncome + renovationOutcome(p.price, p.renovationsDone || 0, 25000).rentAdd,
+          renovationsDone: (p.renovationsDone || 0) + 1,
         };
       }
       return p;
@@ -223,7 +240,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     player.money -= cost;
     persistNow();
 
-    setFeedback(`RENOVATED ${property.name}! Value +$35,000, Rent +$300/wk.`);
+    setFeedback(`RENOVATED ${property.name}! Value and rent up — returns diminish with each renovation.`);
     setTimeout(() => setFeedback(null), 3500);
   };
 
@@ -239,8 +256,9 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
       if (p.id === property.id) {
         return {
           ...p,
-          price: p.price + 70000,
-          weeklyRentIncome: p.weeklyRentIncome + 600,
+          price: p.price + renovationOutcome(p.price, p.renovationsDone || 0, 50000).valueAdd,
+          weeklyRentIncome: p.weeklyRentIncome + renovationOutcome(p.price, p.renovationsDone || 0, 50000).rentAdd * 2,
+          renovationsDone: (p.renovationsDone || 0) + 1,
         };
       }
       return p;
@@ -256,7 +274,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     player.money -= cost;
     persistNow();
 
-    setFeedback(`UPGRADED ${property.name}! Value +$70,000, Rent +$600/wk.`);
+    setFeedback(`UPGRADED ${property.name}! Value and rent up — returns diminish with each upgrade.`);
     setTimeout(() => setFeedback(null), 3500);
   };
 
@@ -270,7 +288,8 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
             ...p,
             isMortgaged: true,
             mortgageRemaining: cashOut,
-            weeklyMortgagePayment: Math.round(cashOut / 100),
+            mortgageRatePct: 6.5,
+            weeklyMortgage: mortgagePayment(cashOut, 6.5, 52 * 15),
           };
         }
         return p;
@@ -283,8 +302,10 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
 
       NetworkService.saveState(nextState);
       onUpdateState(nextState);
+      player.money += cashOut;
+      persistNow();
 
-      setFeedback(`MORTGAGED ${property.name}! Received $${cashOut.toLocaleString()} cash.`);
+      setFeedback(`MORTGAGED ${property.name}! Received $${cashOut.toLocaleString()} cash — weekly payments with interest start now.`);
       setTimeout(() => setFeedback(null), 3500);
     } else {
       // Payoff mortgage
@@ -300,7 +321,6 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
             ...p,
             isMortgaged: false,
             mortgageRemaining: 0,
-            weeklyMortgagePayment: 0,
           };
         }
         return p;
@@ -313,8 +333,10 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
 
       NetworkService.saveState(nextState);
       onUpdateState(nextState);
+      player.money -= property.mortgageRemaining || 0;
+      persistNow();
 
-      setFeedback(`MORTGAGE PAID OFF for ${property.name}!`);
+      setFeedback(`MORTGAGE PAID OFF for ${property.name} — $${(property.mortgageRemaining || 0).toLocaleString()} paid.`);
       setTimeout(() => setFeedback(null), 3500);
     }
   };

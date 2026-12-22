@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { EmpireFullState, BoardSeatOption, AcquisitionTargetCompany, BusinessVenture } from '../../types/empire';
 import { EmpireService, BOARD_SEAT_CATALOG } from '../../services/empireService';
+import { acquiredVenture } from '../../services/empireRealisticService';
 import { Users, Building, ShieldCheck, DollarSign, Vote, CheckCircle2, AlertTriangle, Sparkles, Trophy } from 'lucide-react';
 
 interface Props {
@@ -118,30 +119,7 @@ Still needed: ${missing}`);
     persistNow();
 
     // Convert to Active Business Venture
-    const newAcquiredVenture: BusinessVenture = {
-      id: `biz_acq_${Date.now()}`,
-      name: target.companyName,
-      industry: target.industry,
-      logo: 'Building2',
-      cashPool: Math.floor(target.askingPrice * 0.15),
-      weeklyRevenue: target.weeklyRevenue,
-      weeklyExpenses: target.weeklyExpenses,
-      netProfit: target.weeklyRevenue - target.weeklyExpenses,
-      totalValuation: target.valuation,
-      marketShare: 15,
-      customerRating: 4.8,
-      isPublic: false,
-      totalShares: 1000000,
-      sharePrice: Math.floor(target.valuation / 1000000),
-      products: [],
-      staff: [{ role: 'Support', count: 50, weeklyCostPerPerson: 1000 }],
-      executives: [],
-      competitors: [],
-      status: 'Active',
-      fundingRaised: target.askingPrice,
-      foundedWeek: player.dateWeek,
-      foundedYear: player.dateYear,
-    };
+    const newAcquiredVenture: BusinessVenture = acquiredVenture(target, player.dateWeek, player.dateYear);
 
     const updatedCatalog = acqCatalog.map((c) => (c.id === target.id ? { ...c, isAcquired: true } : c));
 

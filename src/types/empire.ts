@@ -156,6 +156,12 @@ export interface BusinessVenture {
   foundedYear: number;
   /** Weekly revenue snapshots (newest last, 26 weeks) for trend charts */
   revenueHistory?: number[];
+  /** Empire realistic engine: business debt, distress clock, real customers */
+  debt?: number;
+  distressedWeeks?: number;
+  customersLastWeek?: number;
+  profitHistory?: number[];
+  ownerDrawTotal?: number;
 }
 
 export type RealEstateType =
@@ -193,6 +199,10 @@ export interface CommercialRealEstate {
   valuationHistory?: number[];
   /** Renovations applied over the property's life */
   upgradesDone?: number;
+  /** Empire realistic engine: commercial mortgage */
+  mortgageBalance?: number;
+  mortgageRatePct?: number;
+  weeklyMortgagePayment?: number;
 }
 
 export type RealEstatePhase = 'Hot' | 'Stable' | 'Cooling' | 'Slump';
