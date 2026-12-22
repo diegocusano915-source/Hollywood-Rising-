@@ -291,8 +291,9 @@ export const CreditsModal: React.FC = () => {
           <div className="p-3 bg-black/40 rounded-xl border border-white/5 space-y-1">
             <span className="text-amber-400 font-bold block text-[10px] uppercase">Music</span>
             <p className="text-gray-200 font-medium text-[11px] leading-relaxed">
-              Original soundtrack: "Guts and Bourbon", "Bama Country", "Carefree", "Dreamer" and more —
-              Music by Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 3.0.
+              Vocal soundtrack: "This Is Everything", "Little Tomcat", "Invisible Light", "Crazy Glue",
+              "I Will Not Let You Let Me Down", "Swansong", "Let It In" — Music by Josh Woodward
+              (joshwoodward.com). Licensed under Creative Commons Attribution 4.0.
             </p>
           </div>
 
