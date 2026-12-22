@@ -47,6 +47,8 @@ export const GameHomeScreen: React.FC = () => {
     relationships,
     settings,
     saveData,
+    dramaState,
+    chooseDrama,
   } = useGame();
 
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
@@ -194,6 +196,39 @@ export const GameHomeScreen: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* NPC DRAMA — live arc from real game state, or nothing */}
+            {dramaState.arcs.some((a) => !a.resolved) && (() => {
+              const arc = dramaState.arcs.find((a) => !a.resolved)!;
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-red-500/40 bg-red-950/30">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <h3 className="text-xs font-extrabold text-red-300 uppercase tracking-widest">🎭 {arc.title}</h3>
+                    <span className="text-[10px] font-bold text-red-200 bg-red-500/20 px-2 py-0.5 rounded shrink-0">Week {arc.stage}/{arc.totalWeeks} · Heat {arc.heat}</span>
+                  </div>
+                  <p className="text-[11px] text-gray-300">{arc.cause}.</p>
+                  <p className="text-[11px] text-amber-200 mt-1">⏳ {arc.cliffhanger}</p>
+                  <div className="grid grid-cols-3 gap-2 mt-3">
+                    {(['fans', 'industry', 'press'] as const).map((m) => (
+                      <div key={m}>
+                        <span className="text-[9px] uppercase font-bold text-gray-400">{m} {dramaState.meters[m]}</span>
+                        <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden"><div className="bg-red-400 h-full" style={{ width: `${dramaState.meters[m]}%` }} /></div>
+                      </div>
+                    ))}
+                  </div>
+                  {arc.pendingChoice && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
+                      {arc.pendingChoice.options.map((o) => (
+                        <button key={o.id} onClick={() => chooseDrama(arc.id, o.id)} className="p-2.5 rounded-xl border border-red-400/40 bg-black/50 hover:bg-red-500/20 text-left cursor-pointer">
+                          <span className="text-[11px] font-bold text-white block">{o.label}</span>
+                          <span className="text-[10px] text-gray-400">{o.hint}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Core Navigation Grid */}
             <div className="space-y-3 mb-6">
