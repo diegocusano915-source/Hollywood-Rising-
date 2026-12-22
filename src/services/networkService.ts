@@ -34,6 +34,7 @@ import { Player, ReleasedMovie } from '../types/game';
 import { EmpireService } from './empireService';
 import { MarketEngineService } from './marketEngineService';
 import { netWorthBreakdown, personalPropertyWeek } from './empireRealisticService';
+import * as Bank from './bankService';
 
 const STORAGE_KEY = 'HOLLYWOOD_NETWORK_STATE_V1';
 
@@ -1203,7 +1204,7 @@ export const getWealthBreakdown = (state: NetworkFullState, playerMoney: number)
     empire = Math.floor(empire);
   } catch { /* safe */ }
   const propertyDebt = (state.properties || []).filter((p) => p.isOwned && p.isMortgaged).reduce((s, p) => s + (p.mortgageRemaining ?? (p.price || 0) * 0.8), 0);
-  const bankLoans = (state.bankAccount?.activeLoans || []).reduce((s, l) => s + (l.balanceRemaining || 0), 0);
+  const bankLoans = (state.bankAccount?.activeLoans || []).reduce((s, l) => s + (l.balanceRemaining || 0), 0) + Object.values(state.bankAccount?.cardBalances || {}).reduce((a,b)=>a+b,0);
   const debt = propertyDebt + bankLoans + empireDebt;
   return { cash, properties, vehicles, vault, bank, empire, debt, total: cash + properties + vehicles + vault + bank + empire - debt };
 };
@@ -1584,7 +1585,7 @@ export const NetworkService = {
       // safe fallback
     }
 
-    const bankLoans = (state.bankAccount?.activeLoans || []).reduce((sum, l) => sum + (l.balanceRemaining || 0), 0);
+    const bankLoans = (state.bankAccount?.activeLoans || []).reduce((sum, l) => sum + (l.balanceRemaining || 0), 0) + Object.values(state.bankAccount?.cardBalances || {}).reduce((a,b)=>a+b,0);
     const nw = netWorthBreakdown({
       cash,
       savings: savingsBalance + investmentBalance + businessBalance,
@@ -1674,6 +1675,7 @@ export const NetworkService = {
       weeklyExpenses += state.healthState.weeklyDietCost;
     }
 
+    weeklyExpenses += state.bankAccount ? Bank.weeklyDebtPayments(state.bankAccount) : 0;
     const weeklyNetChange = weeklyIncome - weeklyExpenses;
 
     return {
@@ -1772,338 +1774,103 @@ export const NetworkService = {
     };
   },
 
-  // Process weekly loan repayments & gradual credit score adjustments
+  // Process weekly bank tick (roadmap 3 engine): amortization, cards,
+  // savings goals, missed/default, collateral seizure, alerts.
   processWeeklyLoansAndCredit: (
     currentState: NetworkFullState,
-    playerMoney: number
-  ): {
-    nextState: NetworkFullState;
-    cashDeducted: number;
-    creditScoreDelta: number;
-    logMessages: string[];
-  } => {
+    playerMoney: number,
+    week: number = 1
+  ): { nextState: NetworkFullState; cashDeducted: number; creditScoreDelta: number; logMessages: string[] } => {
     const nextState: NetworkFullState = JSON.parse(JSON.stringify(currentState));
-    const logs: string[] = [];
-    let cashDeducted = 0;
-    let creditScoreDelta = 0;
-
-    if (!nextState.bankAccount) {
-      return { nextState: currentState, cashDeducted: 0, creditScoreDelta: 0, logMessages: [] };
-    }
-
+    if (!nextState.bankAccount) return { nextState: currentState, cashDeducted: 0, creditScoreDelta: 0, logMessages: [] };
     const startScore = nextState.bankAccount.creditScore || 320;
-    const activeLoans = nextState.bankAccount.activeLoans || [];
-    const remainingLoans: BankLoan[] = [];
-
-    activeLoans.forEach((loan) => {
-      if (loan.weeklyPayment && loan.balanceRemaining > 0) {
-        nextState.bankAccount.creditAgeWeeks = (nextState.bankAccount.creditAgeWeeks || 0) + 1;
-
-        if (playerMoney - cashDeducted >= loan.weeklyPayment) {
-          // On-time payment
-          cashDeducted += loan.weeklyPayment;
-          loan.balanceRemaining = Math.max(0, loan.balanceRemaining - loan.weeklyPayment);
-          loan.weeksRemaining = Math.max(0, (loan.weeksRemaining || 1) - 1);
-          nextState.bankAccount.onTimePaymentsCount = (nextState.bankAccount.onTimePaymentsCount || 0) + 1;
-
-          // On-time loan payments boost credit faster: +1 every 4 on-time repayments (was 8)
-          if (nextState.bankAccount.onTimePaymentsCount % 4 === 0) {
-            nextState.bankAccount.creditScore = Math.min(850, nextState.bankAccount.creditScore + 1);
-          }
-
-          if (loan.balanceRemaining === 0 || loan.weeksRemaining === 0) {
-            // Loan fully repaid via weekly payments
-            loan.status = 'PAID_OFF';
-            if (!nextState.bankAccount.loanHistory) nextState.bankAccount.loanHistory = [];
-            nextState.bankAccount.loanHistory.unshift(loan);
-
-            const boostResult = NetworkService.calculateLoanPayoffCreditBoost(nextState.bankAccount, loan);
-            nextState.bankAccount.loansRepaidCount = (nextState.bankAccount.loansRepaidCount || 0) + 1;
-            nextState.bankAccount.creditScore = Math.min(850, nextState.bankAccount.creditScore + boostResult.boost);
-
-            logs.push(`🎉 Loan "${loan.title || loan.type}" fully repaid! Credit score increased by +${boostResult.boost} to ${nextState.bankAccount.creditScore} (${boostResult.reasonText}).`);
-          } else {
-            remainingLoans.push(loan);
-            logs.push(`Loan Repayment: -$${loan.weeklyPayment.toLocaleString()} (${loan.title || loan.type})`);
-          }
-        } else {
-          // MISSED REPAYMENT — penalty applied immediately
-          nextState.bankAccount.missedPaymentsCount = (nextState.bankAccount.missedPaymentsCount || 0) + 1;
-          const dropAmount = 20;
-          nextState.bankAccount.creditScore = Math.max(300, (nextState.bankAccount.creditScore || 320) - dropAmount);
-          remainingLoans.push(loan);
-
-          logs.push(`⚠️ MISSED LOAN REPAYMENT on "${loan.title || loan.type}" due to insufficient liquid funds! Credit score dropped by ${dropAmount} points.`);
-        }
-      } else {
-        remainingLoans.push(loan);
-      }
-    });
-
-    nextState.bankAccount.activeLoans = remainingLoans;
-
-    // ============================================================
-    // MULTI-FACTOR CREDIT ENGINE — credit rises from more than loans
-    // ============================================================
-    const breakdown: { factor: string; points: number }[] = [];
-    let gained = 0;
-
-    // 1) INCOME STABILITY: record weekly income (first 8 weeks of history), slow climb weekly
-    const incomeHistory = nextState.bankAccount.weeklyIncomeHistory || [];
-    const weeklyIncome = playerMoney > 0 ? Math.floor(playerMoney / 4) : 0; // proxy of weekly flow
-    incomeHistory.push(weeklyIncome);
-    if (incomeHistory.length > 8) incomeHistory.shift();
-    nextState.bankAccount.weeklyIncomeHistory = incomeHistory;
-    if (incomeHistory.length >= 4) {
-      const avgIncome = incomeHistory.reduce((a, b) => a + b, 0) / incomeHistory.length;
-      if (avgIncome > 5000) { gained += 1; breakdown.push({ factor: 'Income stability', points: 1 }); }
-      if (avgIncome > 50000) { gained += 1; breakdown.push({ factor: 'High income', points: 1 }); }
+    const res = Bank.processBankWeek(nextState.bankAccount, playerMoney, week);
+    // Collateral seizure on default: property leaves ownership, mortgage cleared
+    for (const pid of res.defaultedCollateralIds) {
+      const prop = (nextState.properties || []).find((x: any) => x.id === pid);
+      if (prop) { prop.isOwned = false; prop.isMortgaged = false; prop.mortgageRemaining = 0; prop.isRentedOut = false; }
     }
-
-    // 2) PASSIVE SLOW CLIMB: +1 every 4 weeks of responsible banking (not loan-dependent)
-    const creditAge = nextState.bankAccount.creditAgeWeeks || 0;
-    if (creditAge > 0 && creditAge % 4 === 0 && nextState.bankAccount.missedPaymentsCount === 0) {
-      gained += 1;
-      breakdown.push({ factor: 'Account age (4 wks clean)', points: 1 });
-    }
-
-    // 3) WEALTH MULTIPLIER: big savings/net worth unlock bigger boosts (one-time milestones)
-    const savingsBal = nextState.bankAccount?.savingsBalance || 0;
-    const checkingBal = nextState.bankAccount?.checkingBalance || 0;
-    const totalWealth = savingsBal + checkingBal;
-    if (totalWealth >= 100000000 && !nextState.bankAccount.wealthFactorEarned) {
-      gained += 40; breakdown.push({ factor: '$100M+ wealth', points: 40 });
-    } else if (totalWealth >= 10000000 && !nextState.bankAccount.wealthFactorEarned) {
-      gained += 25; breakdown.push({ factor: '$10M+ wealth', points: 25 });
-    } else if (totalWealth >= 1000000 && !nextState.bankAccount.wealthFactorEarned) {
-      gained += 10; breakdown.push({ factor: '$1M+ wealth', points: 10 });
-    }
-    if (gained > 0 && !nextState.bankAccount.wealthFactorEarned && totalWealth >= 1000000) {
-      nextState.bankAccount.wealthFactorEarned = true;
-    }
-
-    // 4) CREDIT CARD USAGE: using cards builds credit (usage tracked), maxing penalizes
-    const cardUsage = nextState.bankAccount.cardUsageCount || 0;
-    if (cardUsage > 0) {
-      const onTime = nextState.bankAccount.cardOnTimeCount || 0;
-      if (onTime >= 4) { gained += 1; breakdown.push({ factor: 'Card on-time usage', points: 1 }); }
-    }
-
-    // 5) TAX COMPLIANCE: filing taxes cleanly boosts score
-    if ((nextState.bankAccount.taxComplianceScore || 0) >= 80) {
-      gained += 2; breakdown.push({ factor: 'Tax compliance', points: 2 });
-    }
-
-    // Apply gains (slow: never more than +6 in one week)
-    const finalGain = Math.min(6, gained);
-    if (finalGain > 0) {
-      nextState.bankAccount.creditScore = Math.min(850, (nextState.bankAccount.creditScore || 320) + finalGain);
-      breakdown.push({ factor: 'Weekly total', points: finalGain });
-    }
-    nextState.bankAccount.creditBreakdown = breakdown;
-
-    // Update FICO reputation rating
-    const finalScore = nextState.bankAccount.creditScore;
-    if (finalScore >= 800) nextState.bankAccount.reputationRating = 'AAA';
-    else if (finalScore >= 760) nextState.bankAccount.reputationRating = 'AA';
-    else if (finalScore >= 700) nextState.bankAccount.reputationRating = 'A';
-    else if (finalScore >= 650) nextState.bankAccount.reputationRating = 'BBB';
-    else if (finalScore >= 600) nextState.bankAccount.reputationRating = 'BB';
-    else if (finalScore >= 550) nextState.bankAccount.reputationRating = 'B';
-    else nextState.bankAccount.reputationRating = 'CCC';
-
-    creditScoreDelta = finalScore - startScore;
-
-    return {
-      nextState,
-      cashDeducted,
-      creditScoreDelta,
-      logMessages: logs,
-    };
+    nextState.bankAccount.transactionHistory = [...res.txs, ...(nextState.bankAccount.transactionHistory || [])].slice(0, 200);
+    nextState.bankAccount.checkingBalance = Math.max(0, playerMoney - res.cashDeducted);
+    return { nextState, cashDeducted: res.cashDeducted, creditScoreDelta: (nextState.bankAccount.creditScore || 320) - startScore, logMessages: res.logs };
   },
 
-  // Helper to generate dynamic loan offers based on player financial standing
+  // Competing NPC-bank offers (personal/mortgage/business/production/card/acquisition)
   generateLoanOffers: (state: NetworkFullState, player: Player): GeneratedLoanOffer[] => {
-    const credit = state.bankAccount?.creditScore || 320;
     const summary = NetworkService.calculateFinancialSummary(state, player.money);
-    const netWorth = Math.max(0, summary.netWorth);
-    const weeklyIncome = Math.max(0, summary.weeklyIncome);
-
-    // Interest rate tier based on credit score
-    const baseRatePct = credit >= 800 ? 3.5 : credit >= 720 ? 5.0 : credit >= 650 ? 7.5 : credit >= 550 ? 10.5 : 14.0;
-
-    return [
-      {
-        id: 'offer_starter',
-        title: 'Starter Credit Line',
-        type: 'Personal Loan',
-        principal: 50000,
-        interestRatePct: Number(baseRatePct.toFixed(1)),
-        weeklyPayment: Math.round((50000 * (1 + baseRatePct / 100)) / 26),
-        weeksLength: 26,
-        totalRepayment: Math.round(50000 * (1 + baseRatePct / 100)),
-        riskRating: 'Low',
-        requirements: { minCreditScore: 300, minNetWorth: 0, minWeeklyIncome: 0 },
-        description: 'Quick unsecured cash buffer for emerging Hollywood talent and rising creators.',
-      },
-      {
-        id: 'offer_expansion',
-        title: 'Business Expansion Loan',
-        type: 'Business Line',
-        principal: 250000,
-        interestRatePct: Number((baseRatePct * 0.9).toFixed(1)),
-        weeklyPayment: Math.round((250000 * (1 + (baseRatePct * 0.9) / 100)) / 52),
-        weeksLength: 52,
-        totalRepayment: Math.round(250000 * (1 + (baseRatePct * 0.9) / 100)),
-        riskRating: 'Low',
-        requirements: { minCreditScore: 500, minNetWorth: 50000, minWeeklyIncome: 1000 },
-        description: 'Capital for hiring staff, launching production ventures, and expanding business operations.',
-      },
-      {
-        id: 'offer_studio_growth',
-        title: 'Studio Growth Credit Facility',
-        type: 'Studio Growth',
-        principal: 2000000,
-        interestRatePct: Number((baseRatePct * 0.8).toFixed(1)),
-        weeklyPayment: Math.round((2000000 * (1 + (baseRatePct * 0.8) / 100)) / 104),
-        weeksLength: 104,
-        totalRepayment: Math.round(2000000 * (1 + (baseRatePct * 0.8) / 100)),
-        riskRating: 'Moderate',
-        requirements: { minCreditScore: 640, minNetWorth: 300000, minWeeklyIncome: 5000 },
-        description: 'Institutional backing designed to fund major independent feature films and slate developments.',
-      },
-      {
-        id: 'offer_luxury_invest',
-        title: 'Luxury Portfolio & Estate Loan',
-        type: 'Mortgage',
-        principal: 15000000,
-        interestRatePct: Number((baseRatePct * 0.75).toFixed(1)),
-        weeklyPayment: Math.round((15000000 * (1 + (baseRatePct * 0.75) / 100)) / 156),
-        weeksLength: 156,
-        totalRepayment: Math.round(15000000 * (1 + (baseRatePct * 0.75) / 100)),
-        riskRating: 'High',
-        requirements: { minCreditScore: 710, minNetWorth: 2000000, minWeeklyIncome: 20000 },
-        description: 'High-value financing for Bel-Air estates, luxury mega-yachts, and private art vaults.',
-      },
-      {
-        id: 'offer_corp_acq',
-        title: 'Mega Corporate Acquisition Loan',
-        type: 'Acquisition',
-        principal: 100000000,
-        interestRatePct: Number((baseRatePct * 0.7).toFixed(1)),
-        weeklyPayment: Math.round((100000000 * (1 + (baseRatePct * 0.7) / 100)) / 208),
-        weeksLength: 208,
-        totalRepayment: Math.round(100000000 * (1 + (baseRatePct * 0.7) / 100)),
-        riskRating: 'Extreme',
-        requirements: { minCreditScore: 760, minNetWorth: 15000000, minWeeklyIncome: 75000 },
-        description: 'Syndicated Wall Street loan for taking major Hollywood production studios public or executing hostile takeovers.',
-      },
-    ];
+    const collateralValue = (state.properties || []).filter((x: any) => x.isOwned).reduce((a: number, x: any) => a + (x.price || 0), 0);
+    return Bank.generateBankOffers({
+      creditScore: state.bankAccount?.creditScore || 320, netWorth: Math.max(0, summary.netWorth),
+      weeklyIncome: Math.max(0, summary.weeklyIncome), collateralValue,
+      bankruptUntilWeek: state.bankAccount?.bankruptcy?.untilWeek, week: player.dateWeek || 1,
+    }, state.bankAccount ? Bank.weeklyDebtPayments(state.bankAccount) : 0);
   },
 
-  // Claim/Accept Loan Offer and IMMEDIATELY deposit cash to player balance
+  loanBlockReason: (state: NetworkFullState, offer: GeneratedLoanOffer, player: Player): string | null => {
+    const summary = NetworkService.calculateFinancialSummary(state, player.money);
+    const collateralValue = (state.properties || []).filter((x: any) => x.isOwned).reduce((a: number, x: any) => a + (x.price || 0), 0);
+    return Bank.offerBlockReason(offer, {
+      creditScore: state.bankAccount?.creditScore || 320, netWorth: Math.max(0, summary.netWorth),
+      weeklyIncome: Math.max(0, summary.weeklyIncome), collateralValue,
+      bankruptUntilWeek: state.bankAccount?.bankruptcy?.untilWeek, week: player.dateWeek || 1,
+    }, state.bankAccount ? Bank.weeklyDebtPayments(state.bankAccount) : 0);
+  },
+
   acceptLoanOffer: (
-    currentState: NetworkFullState,
-    offerId: string,
-    player: Player
+    currentState: NetworkFullState, offerId: string, player: Player
   ): { nextState: NetworkFullState; cashAdded: number; message: string; success: boolean } => {
     const nextState: NetworkFullState = JSON.parse(JSON.stringify(currentState));
-    if (!nextState.bankAccount) {
-      nextState.bankAccount = {
-        checkingBalance: player.money,
-        savingsBalance: 0,
-        savingsApy: 0.025,
-        businessBalance: 0,
-        investmentBalance: 0,
-        offshoreBalance: 0,
-        offshoreApy: 0.04,
-        creditScore: 320,
-        bankReputation: 50,
-        reputationRating: 'CCC',
-        activeLoans: [],
-        loanHistory: [],
-        preGeneratedOffers: [],
-        transactionHistory: [],
-      };
+    if (!nextState.bankAccount) return { nextState: currentState, cashAdded: 0, message: 'No bank account.', success: false };
+    const offer = NetworkService.generateLoanOffers(nextState, player).find((o) => o.id === offerId);
+    if (!offer) return { nextState: currentState, cashAdded: 0, message: 'Loan offer not found.', success: false };
+    const block = NetworkService.loanBlockReason(nextState, offer, player);
+    if (block) return { nextState: currentState, cashAdded: 0, message: `Declined: ${block}`, success: false };
+    let collateral: { id: string; name: string; value: number } | undefined;
+    if (offer.collateralRequired) {
+      const prop = (nextState.properties || []).filter((x: any) => x.isOwned && (x.price || 0) >= offer.principal * 0.5)
+        .sort((a: any, b: any) => (a.price || 0) - (b.price || 0))[0];
+      if (prop) collateral = { id: prop.id, name: prop.name, value: prop.price };
     }
-
-    const offers = NetworkService.generateLoanOffers(nextState, player);
-    const offer = offers.find((o) => o.id === offerId);
-    if (!offer) {
-      return { nextState: currentState, cashAdded: 0, message: 'Loan offer not found.', success: false };
-    }
-
-    const currentActiveLoans = nextState.bankAccount.activeLoans || [];
-    if (currentActiveLoans.length > 0) {
-      return {
-        nextState: currentState,
-        cashAdded: 0,
-        message: 'You must fully repay your current loan before applying for another.',
-        success: false,
-      };
-    }
-
-    const credit = nextState.bankAccount.creditScore || 320;
-    const summary = NetworkService.calculateFinancialSummary(nextState, player.money);
-
-    if (credit < offer.requirements.minCreditScore) {
-      return {
-        nextState: currentState,
-        cashAdded: 0,
-        message: `Declined: Required Credit Score is ${offer.requirements.minCreditScore} (Your score: ${credit}).`,
-        success: false,
-      };
-    }
-
-    if (summary.netWorth < offer.requirements.minNetWorth) {
-      return {
-        nextState: currentState,
-        cashAdded: 0,
-        message: `Declined: Required Net Worth is $${offer.requirements.minNetWorth.toLocaleString()} (Your Net Worth: $${summary.netWorth.toLocaleString()}).`,
-        success: false,
-      };
-    }
-
-    const newLoan: BankLoan = {
-      id: `loan_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      type: offer.type,
-      title: offer.title,
-      principal: offer.principal,
-      balanceRemaining: offer.totalRepayment,
-      weeklyPayment: offer.weeklyPayment,
-      interestRatePct: offer.interestRatePct,
-      weeksRemaining: offer.weeksLength,
-      weeksLength: offer.weeksLength,
-      approvalWeek: player.dateWeek || 1,
-      status: 'ACTIVE',
-    };
-
-    // Add active loan
-    if (!nextState.bankAccount.activeLoans) nextState.bankAccount.activeLoans = [];
-    nextState.bankAccount.activeLoans.push(newLoan);
-
-    // CRITICAL BUG FIX: Add loan principal directly to checking balance
-    nextState.bankAccount.checkingBalance += offer.principal;
-
-    // Record transaction
-    if (!nextState.bankAccount.transactionHistory) nextState.bankAccount.transactionHistory = [];
-    nextState.bankAccount.transactionHistory.unshift({
-      id: `tx_${Date.now()}`,
-      description: `Loan Disbursement: ${offer.title}`,
-      amount: offer.principal,
-      type: 'INCOME',
-      category: 'Loan',
-      week: player.dateWeek || 1,
-    });
-
+    const loan = Bank.makeLoan(offer, player.dateWeek || 1, collateral);
+    nextState.bankAccount.activeLoans = [...(nextState.bankAccount.activeLoans || []), loan];
+    const cashAdded = offer.principal - (offer.originationFee || 0);
+    nextState.bankAccount.checkingBalance = player.money + cashAdded;
+    nextState.bankAccount.transactionHistory = [
+      Bank.tx(`Loan disbursement: ${offer.title} (fee $${(offer.originationFee || 0).toLocaleString()})`, cashAdded, 'INCOME', 'LOAN', player.dateWeek || 1),
+      ...(nextState.bankAccount.transactionHistory || []),
+    ].slice(0, 200);
+    nextState.bankAccount.bankAlerts = [Bank.alert(player.dateWeek || 1, 'INFO', 'Loan approved', `${offer.title}: $${cashAdded.toLocaleString()} deposited, $${offer.weeklyPayment.toLocaleString()}/wk for ${offer.weeksLength} weeks.`), ...(nextState.bankAccount.bankAlerts || [])].slice(0, 40);
     NetworkService.saveState(nextState);
+    return { nextState, cashAdded, message: `APPROVED by ${offer.lender}: $${cashAdded.toLocaleString()} deposited (after $${(offer.originationFee || 0).toLocaleString()} fee). $${offer.weeklyPayment.toLocaleString()}/wk × ${offer.weeksLength}.`, success: true };
+  },
 
-    return {
-      nextState,
-      cashAdded: offer.principal,
-      message: `LOAN APPROVED & DISBURSED! $${offer.principal.toLocaleString()} deposited into checking account immediately.`,
-      success: true,
-    };
+  refinanceLoan: (currentState: NetworkFullState, loanId: string, player: Player): { nextState: NetworkFullState; cashDeducted: number; message: string; success: boolean } => {
+    const nextState: NetworkFullState = JSON.parse(JSON.stringify(currentState));
+    const idx = (nextState.bankAccount?.activeLoans || []).findIndex((l) => l.id === loanId);
+    if (idx < 0) return { nextState: currentState, cashDeducted: 0, message: 'Loan not found.', success: false };
+    const loan = nextState.bankAccount.activeLoans[idx];
+    const q = Bank.refinanceQuote(loan, nextState.bankAccount.creditScore || 320);
+    if (!q.worthwhile) return { nextState: currentState, cashDeducted: 0, message: `Refinance APR ${q.apr}% isn't better than your ${loan.interestRatePct}% — rebuild credit first.`, success: false };
+    if (player.money < q.fee) return { nextState: currentState, cashDeducted: 0, message: `Refinance fee $${q.fee.toLocaleString()} exceeds cash.`, success: false };
+    const old = { ...loan, status: 'REFINANCED' as const };
+    nextState.bankAccount.loanHistory = [old, ...(nextState.bankAccount.loanHistory || [])];
+    nextState.bankAccount.activeLoans[idx] = { ...loan, id: `loan_refi_${Date.now()}`, interestRatePct: q.apr, weeklyPayment: q.weeklyPayment, weeksRemaining: q.weeks, weeksLength: q.weeks, approvalWeek: player.dateWeek || 1, refinancedFromId: loan.id, status: 'ACTIVE', missedStreak: 0 };
+    nextState.bankAccount.transactionHistory = [Bank.tx(`Refinance fee — ${loan.title}`, -q.fee, 'EXPENSE', 'LOAN_FEES', player.dateWeek || 1), ...(nextState.bankAccount.transactionHistory || [])].slice(0, 200);
+    NetworkService.saveState(nextState);
+    return { nextState, cashDeducted: q.fee, message: `Refinanced to ${q.apr}% APR — saves $${q.savesWeekly.toLocaleString()}/wk (fee $${q.fee.toLocaleString()}).`, success: true };
+  },
+
+  fileBankruptcy: (currentState: NetworkFullState, player: Player): { nextState: NetworkFullState; message: string; success: boolean } => {
+    const nextState: NetworkFullState = JSON.parse(JSON.stringify(currentState));
+    if (!nextState.bankAccount || nextState.bankAccount.bankruptcy) return { nextState: currentState, message: 'Bankruptcy already on file.', success: false };
+    const unsecured = (nextState.bankAccount.activeLoans || []).filter((l) => !l.collateralId).reduce((s, l) => s + l.balanceRemaining, 0)
+      + Object.values(nextState.bankAccount.cardBalances || {}).reduce((a, b) => a + b, 0);
+    if (unsecured <= 0) return { nextState: currentState, message: 'No unsecured debt to discharge.', success: false };
+    const r = Bank.fileBankruptcy(nextState.bankAccount, player.dateWeek || 1);
+    nextState.bankAccount.transactionHistory = [Bank.tx(`Bankruptcy discharge`, r.discharged, 'INCOME', 'BANKRUPTCY', player.dateWeek || 1), ...(nextState.bankAccount.transactionHistory || [])].slice(0, 200);
+    nextState.bankAccount.bankAlerts = [Bank.alert(player.dateWeek || 1, 'BANKRUPTCY', 'Bankruptcy filed', `$${r.discharged.toLocaleString()} unsecured debt discharged. Secured $${r.securedRemaining.toLocaleString()} remains. No new credit for 52 weeks.`), ...(nextState.bankAccount.bankAlerts || [])].slice(0, 40);
+    NetworkService.saveState(nextState);
+    return { nextState, message: `Bankruptcy filed: $${r.discharged.toLocaleString()} discharged, credit ${nextState.bankAccount.creditScore}, no new credit 52 weeks.`, success: true };
   },
 
   // Repay loan early
@@ -2132,7 +1899,7 @@ export const NetworkService = {
       };
     }
 
-    const payAmount = loan.balanceRemaining;
+    const payAmount = Bank.payoffQuote(loan, loan.approvalWeek || 1).amount;
     nextState.bankAccount.checkingBalance = Math.max(0, nextState.bankAccount.checkingBalance - payAmount);
 
     // Realistic credit score increase (+5 to +15 depending on repayment performance)
@@ -2232,7 +1999,7 @@ export const NetworkService = {
     });
 
     // 4. Process Bank Loans and Credit Score Standings
-    const loanProcessResult = NetworkService.processWeeklyLoansAndCredit(nextState, player.money + cashDelta);
+    const loanProcessResult = NetworkService.processWeeklyLoansAndCredit(nextState, player.money + cashDelta, (player.dateWeek || 1) + 1);
     Object.assign(nextState.bankAccount, loanProcessResult.nextState.bankAccount);
     cashDelta -= loanProcessResult.cashDeducted;
     logs.push(...loanProcessResult.logMessages);

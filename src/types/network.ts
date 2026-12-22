@@ -232,8 +232,15 @@ export interface FinancialSummary {
 // 6. BANK & FINANCIAL REPUTATION
 export type FinancialReputationRating = 'AAA' | 'AA' | 'A' | 'BBB' | 'BB' | 'B' | 'CCC';
 
+export type LoanKind = 'PERSONAL' | 'MORTGAGE' | 'BUSINESS' | 'PRODUCTION' | 'CREDIT_CARD' | 'ACQUISITION';
 export interface GeneratedLoanOffer {
   id: string;
+  kind?: LoanKind;
+  lender?: string;
+  lenderTagline?: string;
+  originationFee?: number;
+  collateralRequired?: boolean;
+  maxDtiPct?: number;
   title: string; // 'Starter Loan', 'Business Expansion Loan', 'Studio Growth Loan', 'Luxury Investment Loan', 'Corporate Acquisition Loan'
   type: 'Personal Loan' | 'Business Line' | 'Mortgage' | 'Emergency Credit' | 'Studio Growth' | 'Acquisition';
   principal: number;
@@ -253,6 +260,18 @@ export interface GeneratedLoanOffer {
 
 export interface BankLoan {
   id: string;
+  kind?: LoanKind;
+  lender?: string;
+  principalOriginal?: number;
+  originationFee?: number;
+  collateralId?: string;
+  collateralName?: string;
+  collateralValue?: number;
+  missedStreak?: number;
+  lateFeesAccrued?: number;
+  totalPaid?: number;
+  totalInterestPaid?: number;
+  refinancedFromId?: string;
   type: 'Personal Loan' | 'Business Line' | 'Mortgage' | 'Emergency Credit' | 'Studio Growth' | 'Acquisition';
   title?: string;
   principal: number;
@@ -262,12 +281,13 @@ export interface BankLoan {
   weeksRemaining: number;
   weeksLength?: number;
   approvalWeek?: number;
-  status: 'ACTIVE' | 'PAID_OFF' | 'REFINANCED' | 'DEFAULTED';
+  status: 'ACTIVE' | 'PAID_OFF' | 'REFINANCED' | 'DEFAULTED' | 'DELINQUENT' | 'DISCHARGED';
 }
 
 export interface TransactionRecord {
   id: string;
   description: string;
+  title?: string;
   amount: number;
   type: 'INCOME' | 'EXPENSE' | 'TRANSFER';
   category: string;
@@ -341,6 +361,23 @@ export interface BankAccount {
   weeklyIncomeHistory?: number[]; // last 8 weeks income for stability
   lastCreditBoostWeek?: number;
   creditBreakdown?: { factor: string; points: number }[];
+  // BANK REBUILD (roadmap 3)
+  accountNumber?: string;
+  cardBalances?: Record<string, number>;
+  cardLimits?: Record<string, number>;
+  savingsGoals?: SavingsGoal[];
+  bankAlerts?: BankAlert[];
+  bankruptcy?: { filedWeek: number; dischargedDebt: number; untilWeek: number } | null;
+  lastBankWeek?: number;
+  weeklyCashflowHistory?: { week: number; income: number; expenses: number; net: number }[];
+}
+
+export interface SavingsGoal {
+  id: string; name: string; target: number; saved: number; weeklyContribution: number; createdWeek: number; completedWeek?: number;
+}
+export interface BankAlert {
+  id: string; week: number; kind: 'PAYMENT_DUE' | 'MISSED' | 'DEFAULT' | 'LOW_BALANCE' | 'BIG_PAYMENT' | 'GOAL' | 'CREDIT' | 'BANKRUPTCY' | 'INFO';
+  title: string; detail: string; read?: boolean;
 }
 
 // 7. VAULT & AUCTIONS

@@ -1431,7 +1431,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           networkSavings.push(`Earned $${savingsInterestThisWeek.toLocaleString()} interest on savings balance`);
         }
       }
-      const loanProcResult = NetworkService.processWeeklyLoansAndCredit(networkState, p.money);
+      const loanProcResult = NetworkService.processWeeklyLoansAndCredit(networkState, p.money, newWeek);
       Object.assign(networkState.bankAccount, loanProcResult.nextState.bankAccount);
       loanRepaymentExpensesThisWeek += loanProcResult.cashDeducted;
       networkBank.push(...loanProcResult.logMessages);
