@@ -311,13 +311,13 @@ export const YouTubeView: React.FC<{ onBack: () => void }> = () => {
           <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5 space-y-2">
             <div className="flex justify-between items-center">
               <b className="text-[10px] text-gray-200">This Month (all platforms)</b>
-              <span className="text-[8px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-full">CAP $25,000</span>
+              <span className="text-[8px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-full">NO CAP · NO FLOOR</span>
             </div>
             <div className="flex justify-between text-[9px]"><span className="text-gray-400">Accrued so far</span><b className="font-mono text-gray-100">${(state.socialMonthlyEarnings?.accrued || 0).toLocaleString()}</b></div>
             <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
               <i className="block h-full bg-emerald-500" style={{ width: `${Math.min(100, ((state.socialMonthlyEarnings?.accrued || 0) / 25000) * 100)}%` }} />
             </div>
-            <p className="text-[8px] text-gray-500 leading-relaxed">PAYOUTS ARE AUTOMATIC — banks pay out on the last week of every month. Active creators earn between the $5,000 floor and the $25,000 cap depending on views. <b className="text-rose-300">YouTube is the only platform taxed (20%)</b> — Instagram & X pay tax-free with Premium.</p>
+            <p className="text-[8px] text-gray-500 leading-relaxed">Honest math: revenue = real views x RPM. No invented floor, no cap. <b className="text-amber-300">All platforms withhold 20% creator tax</b> at payout; clears in 1-2 weeks as a bank transaction line.</p>
           </div>
 
           {/* monetization status */}

@@ -53,6 +53,10 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     })
   );
   const npcPosts = npcFeed;
+  const xr = SocialsService.getXRealistic();
+  const [drafts, setDrafts] = useState<any[]>([]);
+  const refresh = () => setState({ ...SocialsService.getState() });
+  const act = (msg: string) => { setFb(msg); setTimeout(() => setFb(null), 4500); refresh(); };
   const boost = PremiumService.boostFor(state);
 
   const publish = () => {
@@ -128,7 +132,7 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               )}
               {post.generatedByWriter && <span className="text-[8px] px-1 py-0.5 rounded bg-purple-500/20 text-purple-300 font-black">✍️ WRITER</span>}
             </div>
-            <p className="text-[10px] text-gray-500">{post.authorHandle} · {post.timestamp}</p>
+            <p className="text-[10px] text-gray-500">{post.authorHandle} · {post.timestamp}{(post as any).authorFollowers ? ` · ${(post as any).authorFollowers.toLocaleString()} followers` : ''}</p>
           </div>
           <MoreHorizontal className="w-4 h-4 text-gray-500" />
         </div>
@@ -205,6 +209,37 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             {tab === 'FOR_YOU' ? 'For You = your posts + writer posts' : 'The Scene = all NPC posts (actors, studios, bloggers, fans)'}
           </p>
 
+          {/* Real notifications: big accounts, ratios, fan wars, milestones */}
+          {xr.notifications.length > 0 && (
+            <div className="p-3 rounded-2xl bg-sky-500/10 border border-sky-400/30 space-y-1">
+              <p className="text-[9px] font-black text-sky-300 tracking-wider">🔔 NOTIFICATIONS</p>
+              {xr.notifications.slice(0, 4).map((n) => <p key={n.id} className="text-[10px] text-gray-200">{n.text}</p>)}
+            </div>
+          )}
+          {xr.fanWar && (
+            <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-400/40">
+              <p className="text-[10px] font-black text-rose-300">⚔️ FAN WAR vs {xr.fanWar.rivalName} ({xr.fanWar.rivalFollowers.toLocaleString()} followers) — {xr.fanWar.winner === 'PLAYER' ? 'your stans won' : xr.fanWar.winner === 'RIVAL' ? 'ratio’d' : 'draw'}</p>
+              <p className="text-[9px] text-gray-400">Fan wars unlock at 500K X followers and scale with both sides.</p>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            <button onClick={() => act(SocialsService.xFollowBackStan())} className="px-2.5 py-1.5 rounded-full bg-white/10 text-[9px] font-black cursor-pointer">Follow back stan</button>
+            <button onClick={() => act(SocialsService.xHostSpaces(player))} className="px-2.5 py-1.5 rounded-full bg-white/10 text-[9px] font-black cursor-pointer">Host Spaces Q&A</button>
+            <button onClick={() => act(SocialsService.xSetReplyLimit(xr.replyLimit === 'OPEN' ? 'FOLLOWERS' : 'OPEN'))} className="px-2.5 py-1.5 rounded-full bg-white/10 text-[9px] font-black cursor-pointer">Replies: {xr.replyLimit}</button>
+            <button onClick={() => { const r = SocialsService.xWriterDrafts(player, releasedMovies?.[0]?.movieTitle, releasedMovies?.[0]?.worldwideGross); setDrafts(r.drafts); if (!r.writer) act('Hire an X writer first (Writers tab).'); }} className="px-2.5 py-1.5 rounded-full bg-purple-500/30 text-[9px] font-black cursor-pointer">✍️ Writer drafts</button>
+          </div>
+          {drafts.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[9px] font-black text-purple-300 tracking-wider">PICK A DRAFT — SAFE / FUNNY / SPICY</p>
+              {drafts.map((d) => (
+                <button key={d.id} onClick={() => { act(SocialsService.xPublishWriterDraft(player, d.id)); setDrafts([]); }} className="w-full text-left p-3 rounded-2xl bg-black/50 border border-purple-400/30 cursor-pointer">
+                  <span className="text-[8px] font-black text-purple-300">{d.tone} · {d.format} · quality {d.quality} · risk {d.risk}{d.trendJack ? ` · trend-jacking ${d.trendJack}` : ''}{d.clapback ? ' · clapback' : ''}</span>
+                  <p className="text-[11px] text-gray-100 whitespace-pre-line">{d.text}</p>
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Composer */}
           <div className="p-3 rounded-2xl bg-black/50 border border-white/10 space-y-2">
             <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} placeholder="What's happening?" className="w-full bg-transparent text-xs text-white outline-none placeholder-gray-500 resize-none" />
@@ -219,7 +254,7 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
           {/* Feed */}
           <div className="space-y-3">
-            {feedPosts.length === 0 && <p className="text-center text-xs text-gray-500 py-6">Nothing here yet. {tab === 'FOR_YOU' ? 'Post something!' : 'NPCs are quiet this week.'}</p>}
+            {feedPosts.length === 0 && <p className="text-center text-xs text-gray-500 py-6">{tab === 'FOR_YOU' ? 'Nothing here yet. Post something!' : 'Quiet. Nothing real happened this week, so nobody posted. Release a movie, win something, or cause a scandal.'}</p>}
             {feedPosts.slice(0, 30).map((p) => <PostCard key={p.id} post={p} />)}
           </div>
         </>
@@ -231,7 +266,12 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           <div className="p-3 rounded-2xl bg-black/40 border border-white/10 space-y-2">
             <h4 className="text-xs font-black text-gray-200 flex items-center gap-1.5"><TrendingUp className="w-3.5 h-3.5 text-amber-400" /> Trends (real events only)</h4>
             {trends.map((t, i) => <p key={i} className="text-[11px] text-gray-300 font-bold">{t}</p>)}
-            {trends.length === 0 && <p className="text-[10px] text-gray-500">No trends yet — release a movie, win an award, or get famous!</p>}
+            {trends.length === 0 && <p className="text-[10px] text-gray-500">No trends — trends need real engagement from real events. Nothing fake here.</p>}
+            <h4 className="text-xs font-black text-gray-200 pt-2">Most-followed actors</h4>
+            {SocialsService.xLeaderboard(player).map((r) => (
+              <p key={r.rank} className={`text-[11px] font-bold ${r.isPlayer ? 'text-amber-300' : 'text-gray-300'}`}>#{r.rank} {r.name} — {r.followers.toLocaleString()} X followers{r.isPlayer ? ' (you)' : ''}</p>
+            ))}
+            <p className="text-[9px] text-gray-500">X followers ≠ homepage fans ({(player.fans || 0).toLocaleString()}). Separate numbers, separate growth.</p>
           </div>
         </div>
       )}
@@ -312,13 +352,13 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             <div className="p-3 rounded-2xl bg-black/40 border border-white/10 space-y-2">
               <div className="flex justify-between items-center">
                 <b className="text-[10px] text-gray-200">This Month (all platforms)</b>
-                <span className="text-[8px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-full">CAP $25,000</span>
+                <span className="text-[8px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 rounded-full">NO CAP · NO FLOOR</span>
               </div>
               <div className="flex justify-between text-[9px]"><span className="text-gray-400">Accrued so far</span><b className="font-mono text-gray-100">${(state.socialMonthlyEarnings?.accrued || 0).toLocaleString()}</b></div>
               <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                 <i className="block h-full bg-emerald-500" style={{ width: `${Math.min(100, ((state.socialMonthlyEarnings?.accrued || 0) / 25000) * 100)}%` }} />
               </div>
-              <p className="text-[8px] text-gray-500 leading-relaxed">PAYOUTS ARE AUTOMATIC — the bank pays out on the last week of every month (no withdrawals before then). Active creators earn between the $5,000 floor and the $25,000 cap depending on impressions. X payouts are <b className="text-emerald-300">TAX-FREE</b> — only YouTube is taxed.</p>
+              <p className="text-[8px] text-gray-500 leading-relaxed">Honest math: revenue = real impressions x RPM, Premium + 5,000 followers required. No invented floor, no cap. Month-end payout (or manual transfer $20+) with <b className="text-amber-300">20% creator tax withheld</b>, clears in 1-2 weeks as a bank transaction line.</p>
             </div>
 
             {/* premium gate — the revenue requirement */}
@@ -340,7 +380,7 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                 {pending.map((p) => (
                   <div key={p.id}>
                     <div className="flex justify-between text-[9px] font-mono mb-1">
-                      <span className="text-gray-300">${p.net.toLocaleString()} clearing (no tax)</span>
+                      <span className="text-gray-300">${p.net.toLocaleString()} clearing (after 20% tax)</span>
                       <span className="text-amber-300">{p.weeksRemaining} wk{p.weeksRemaining > 1 ? 's' : ''} left</span>
                     </div>
                     <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">

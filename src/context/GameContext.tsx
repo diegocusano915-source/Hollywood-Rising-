@@ -1392,17 +1392,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // the end-of-week money reconciliation (startMoney + net change) can't
     // wipe them out — they must survive as REAL income.
     let socialBankPayoutsCredited = 0;
+    const socialPayoutLedger: Array<{ platform: string; net: number; tax: number; gross: number }> = [];
     if ((socialsResult as any).ytPayoutArrivals && (socialsResult as any).ytPayoutArrivals.length > 0) {
       for (const arrival of (socialsResult as any).ytPayoutArrivals) {
         p.money += arrival.net;
         socialBankPayoutsCredited += arrival.net;
+        socialPayoutLedger.push({ platform: 'YouTube', net: arrival.net, tax: arrival.tax, gross: arrival.gross });
         newInboxMessages.unshift({
           id: `msg_yt_payout_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
           category: 'FINANCE',
           sender: 'YouTube Creator Payments',
           senderRole: 'AdSense Payout Desk',
           subject: `💰 YouTube monthly payout cleared — $${arrival.net.toLocaleString()} added to your wallet`,
-          body: `Your month-end YouTube payout has cleared.\n\n• Payout: $${arrival.gross.toLocaleString()}\n• Tax withheld (20% — YouTube is the only taxed platform): −$${arrival.tax.toLocaleString()}\n• NET CREDITED: $${arrival.net.toLocaleString()}\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nNext month's ad revenue keeps accruing in your Creator Bank — it pays out automatically at the end of every month.`,
+          body: `Your month-end YouTube payout has cleared.\n\n• Payout: $${arrival.gross.toLocaleString()}\n• Tax withheld (20% creator tax, all platforms): −$${arrival.tax.toLocaleString()}\n• NET CREDITED: $${arrival.net.toLocaleString()}\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nNext month's ad revenue keeps accruing in your Creator Bank — it pays out automatically at the end of every month.`,
           date: dateInfo.fullDateText,
           read: false,
           dateWeek: newWeek,
@@ -1416,13 +1418,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       for (const arrival of (socialsResult as any).igPayoutArrivals) {
         p.money += arrival.net;
         socialBankPayoutsCredited += arrival.net;
+        socialPayoutLedger.push({ platform: 'Instagram', net: arrival.net, tax: arrival.tax, gross: arrival.gross });
         newInboxMessages.unshift({
           id: `msg_ig_payout_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
           category: 'FINANCE',
           sender: 'Instagram Creator Payouts',
           senderRole: 'Creator Bonus Desk',
           subject: `💰 Instagram monthly payout cleared — $${arrival.net.toLocaleString()} added to your wallet`,
-          body: `Your month-end Instagram payout has cleared.\n\n• Payout: $${arrival.net.toLocaleString()}\n• Tax withheld: $0 — Instagram payouts are TAX-FREE (Premium benefit; only YouTube is taxed)\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nNext month's Creator Bonus revenue keeps accruing in your Gram Bank — it pays out automatically at the end of every month.`,
+          body: `Your month-end Instagram payout has cleared.\n\n• Gross: $${arrival.gross.toLocaleString()}\n• Tax withheld (20% creator tax): −$${arrival.tax.toLocaleString()}\n• NET CREDITED: $${arrival.net.toLocaleString()}\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nNext month's Creator Bonus revenue keeps accruing in your Gram Bank — it pays out automatically at the end of every month.`,
           date: dateInfo.fullDateText,
           read: false,
           dateWeek: newWeek,
@@ -1436,13 +1439,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       for (const arrival of (socialsResult as any).twPayoutArrivals) {
         p.money += arrival.net;
         socialBankPayoutsCredited += arrival.net;
+        socialPayoutLedger.push({ platform: 'X (Twitter)', net: arrival.net, tax: arrival.tax, gross: arrival.gross });
         newInboxMessages.unshift({
           id: `msg_tw_payout_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
           category: 'FINANCE',
           sender: 'X Creator Payouts',
           senderRole: 'Ads Revenue Sharing Desk',
           subject: `💰 X monthly payout cleared — $${arrival.net.toLocaleString()} added to your wallet`,
-          body: `Your month-end X payout has cleared.\n\n• Payout: $${arrival.net.toLocaleString()}\n• Tax withheld: $0 — X payouts are TAX-FREE (Premium benefit; only YouTube is taxed)\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nNext month's ads revenue keeps accruing in your X Bank — it pays out automatically at the end of every month.`,
+          body: `Your month-end X payout has cleared.\n\n• Gross: $${arrival.gross.toLocaleString()}\n• Tax withheld (20% creator tax): −$${arrival.tax.toLocaleString()}\n• NET CREDITED: $${arrival.net.toLocaleString()}\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nNext month's ads revenue keeps accruing in your X Bank — it pays out automatically at the end of every month.`,
           date: dateInfo.fullDateText,
           read: false,
           dateWeek: newWeek,
@@ -3414,6 +3418,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       weeklyTxList.push({ id: `tx_secexp_${Date.now()}_11`, title: 'Personal Security Detail', amount: -securityExpensesThisWeek, type: 'EXPENSE', category: 'SECURITY', dateText: dateInfo.fullDateText, week: newWeek });
     }
 
+    // Social payouts MUST appear as bank transaction lines (they used to
+    // credit silently, which is why the money looked fake).
+    for (const [i, led] of socialPayoutLedger.entries()) {
+      weeklyTxList.push({ id: `tx_social_${Date.now()}_${i}`, title: `${led.platform} Creator Payout (gross $${led.gross.toLocaleString()}, tax -$${led.tax.toLocaleString()})`, amount: led.net, type: 'INCOME', category: 'SOCIAL_PAYOUT', dateText: dateInfo.fullDateText, week: newWeek });
+    }
     if (weeklyTxList.length > 0) {
       networkState.bankAccount.transactionHistory = [...weeklyTxList, ...(networkState.bankAccount.transactionHistory || [])].slice(0, 100);
     }
