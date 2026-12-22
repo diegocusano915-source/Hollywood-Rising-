@@ -116,6 +116,11 @@ export const LIVING_HEADLINES: Record<string, string[]> = {
     'ANNOUNCEMENT: Grants awarded to 24 local indie theater groups and youth performing arts academies.',
   ],
   DEFAULT: [
+    'Set visit diaries: {film} is the one everyone on the lot keeps whispering about. {mention} {tag}',
+    'Hot take from the {film} screening — the crowd gasped twice. Twice. {tag}',
+    'If {film} is not on your watchlist yet, fix that this weekend. {mention}',
+    'The {film} press run is elite. Every stop, a moment. {tag}',
+    'Craft appreciation post for the {film} team — sound, edit, score, all of it. {tag}',
     'Everyone is talking about {film} this week and honestly? Deserved. {tag}',
     '{film} with {mention} — instant watch. {tag}',
     'Behind the scenes: the industry-wide shift toward practical stunts is all over {film}. {tag}',
@@ -133,6 +138,10 @@ export function livingText(kind: string, mention: string, rng: () => number, his
 }
 
 export const LIVING_COMMENTS = [
+  'this era is feeding us 😭🔥','the group chat is SCREAMING','instant classic behaviour',
+  'we were here first, remember that','the replay value is insane','booking my ticket rn 🎟️',
+  'this is how you do a rollout','obsessed is an understatement','the comments section agrees for once',
+  'straight to the saved folder','goosebumps. actual goosebumps.','this deserves every award',
   'this is the post. THIS is the post. 🔥','instant save 📌','the numbers don\u2019t lie',
   'day one energy only','we need the BTS please','icon behaviour','part 2 when??',
   'the timeline is eating today','screenshot this before it blows up','deserved. all of it.',

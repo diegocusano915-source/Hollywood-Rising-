@@ -962,7 +962,7 @@ export const VIP_VERIFIED_COMMENTS = [
 /** Living Marquee: studios, casting directors, agents, law firms and
  *  trades post industry updates about their own work every week.
  *  Player connections/jobs stay earned — the feed itself is never empty. */
-export function livingMarqueePosts(week: number, year: number): SocialPost[] {
+export function livingMarqueePosts(week: number, year: number, history: string[] = []): SocialPost[] {
   const authors: Array<[string,string,string,number]> = [
     ['Warner Bros.','@warnerbros','STUDIO',184000],['Universal Pictures','@universalpics','STUDIO',162000],
     ['Silver Peak Pictures','@silverpeakpics','STUDIO',141000],['NovaStream','@novastream_app','STUDIO',208000],
@@ -976,7 +976,7 @@ export function livingMarqueePosts(week: number, year: number): SocialPost[] {
   return authors.map(([name, handle, kind, likes], i) => ({
     id: `marquee_live_${year}_${week}_${i}`, authorName: name, authorHandle: handle,
     authorAvatar: '', platform: 'Twitter' as const, tab: 'NPC_FEED' as const,
-    text: livingText(kind, handle, rng), likes: Math.floor(likes * (0.5 + rng())),
+    text: livingText(kind, handle, rng, history), likes: Math.floor(likes * (0.5 + rng())),
     comments: Math.floor(likes * 0.06 * (0.5 + rng())), retweets: Math.floor(likes * 0.2 * rng()),
     shares: Math.floor(likes * 0.12 * rng()), views: likes * 14, badge: 'GOLD' as const,
     timestamp: `Week ${week}, ${year}`, isPlayer: false, isNpc: true, sentiment: 'Positive' as const,
@@ -1933,8 +1933,8 @@ export class SocialsService {
       }
 
       const pid = hiredWriter.platform || 'twitter';
-      const feed = SocialsService.pidToFeed(pid);
-      if (!feed || !this.hasAccount(pid, player)) continue;
+      const feed = SocialsService.pidToFeed(pid) || (pid === 'marquee' ? 'Twitter' as PlatformType : null);
+      if (!feed || (pid !== 'marquee' && !this.hasAccount(pid, player))) continue;
       if (player.money < writerWeeklyCost + hiredWriter.weeklyCost) continue; // can't afford this writer this week
 
       writerWeeklyCost += hiredWriter.weeklyCost;
@@ -1981,13 +1981,20 @@ export class SocialsService {
             week: player.dateWeek || 1, year: player.dateYear || 2026,
           }, wrRng)
         : null;
-      const wrViews = wrResult?.views ?? Math.floor((state.followers[feed] || 0) * 0.25);
-      const wrLikes = wrResult?.likes ?? Math.floor(wrViews * 0.03);
-      const wrShares = wrResult?.reposts ?? Math.floor(wrViews * 0.007);
-      const wrComments = wrResult?.comments ?? Math.floor(wrViews * 0.004);
+      // Discovery reach: even a nobody's writer gets seen (For You / Explore /
+      // FYP test audience + NPC pickup), scaled by tier, fame and trend —
+      // small for unknowns, big for stars. Never a fake tier floor.
+      const discovery = Math.floor(60 + wrTier * 90 + (player.fameXp || 0) * 1.5
+        + (state.trendingTopics?.length ? 120 : 0) + Math.random() * 160);
+      const wrViews = Math.max(wrResult?.views ?? 0, Math.floor((state.followers[feed] || 0) * 0.25) + discovery);
+      const wrLikes = Math.max(wrResult?.likes ?? 0, Math.floor(wrViews * 0.03));
+      const wrShares = Math.max(wrResult?.reposts ?? 0, Math.floor(wrViews * 0.007));
+      const wrComments = Math.max(wrResult?.comments ?? 0, Math.floor(wrViews * 0.004));
       if (wrResult) socialPosts.push(`✍️ Writer post: ${wrResult.outcome} — ${wrResult.note}`);
+      let writerFollowersGained = 0;
       for (let i = 0; i < count; i++) {
         const autoPostText = drawWriterPoolPost(poolWriter?.specialty || 'Film Reviewer', writerPostData, usedWriterTexts);
+        const postViews = Math.floor(wrViews * (0.7 + Math.random() * 0.7));
 
         const newPost: SocialPost = {
           id: `post_auto_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
@@ -1997,11 +2004,11 @@ export class SocialsService {
           platform: feed,
           tab: 'PLAYER_FEED',
           text: autoPostText,
-          likes: wrLikes,
+          likes: Math.floor(wrLikes * (postViews / Math.max(1, wrViews))),
           comments: wrComments,
-          retweets: wrShares,
-          shares: wrShares,
-          views: wrViews,
+          retweets: Math.floor(wrShares * (postViews / Math.max(1, wrViews))),
+          shares: Math.floor(wrShares * (postViews / Math.max(1, wrViews))),
+          views: postViews,
           timestamp: 'Just now',
           isPlayer: true,
           isNpc: false,
@@ -2013,21 +2020,30 @@ export class SocialsService {
         const autoComments = this.generateNpcCommentsForPost(newPost.id, autoPostText, 35, player);
         newPost.comments = autoComments.length;
 
-        state.playerPosts[feed].unshift(newPost);
+        if (pid === 'marquee') {
+          state.marqueePosts = [newPost, ...(state.marqueePosts || [])].slice(0, 60);
+          state.marqueeConnections = (state.marqueeConnections || 0) + Math.max(1, Math.floor(postViews * 0.01));
+        } else {
+          state.playerPosts[feed].unshift(newPost);
+        }
         state.postComments[newPost.id] = autoComments;
 
         // Separate fans: gains land ONLY on this writer's platform —
         // real reach converts to followers at 0.4-0.9% (impressions-driven)
-        const wrFollowers = wrResult ? wrResult.followersGained : Math.floor(wrViews * 0.004);
-        state.followers[feed] = Math.min(500000000000, (state.followers[feed] || 0) + wrFollowers);
-        fanGrowth += wrFollowers;
+        const wrFollowers = Math.max(1, Math.floor(postViews * (0.008 + wrTier * 0.002 + Math.random() * 0.005)));
+        writerFollowersGained += wrFollowers;
+        if (pid !== 'marquee') {
+          state.followers[feed] = Math.min(500000000000, (state.followers[feed] || 0) + wrFollowers);
+          fanGrowth += wrFollowers;
+        }
       }
+      hiredWriter.postsThisWeek = count;
 
       // writer activity counts as platform activity for organic growth
       if (!state.postsThisWeekByPlatform) state.postsThisWeekByPlatform = {};
       state.postsThisWeekByPlatform[pid] = (state.postsThisWeekByPlatform[pid] || 0) + count;
 
-      socialPosts.push(`✍️ ${hiredWriter.name} published ${count} strategic posts on ${SocialsService.PLATFORM_LABEL[pid] || pid}.`);
+      socialPosts.push(`✍️ ${hiredWriter.name} published ${count} posts on ${SocialsService.PLATFORM_LABEL[pid] || pid} — +${writerFollowersGained.toLocaleString()} ${pid === 'marquee' ? 'connections' : 'followers'} there.`);
     }
 
     // 3. SEPARATE PER-PLATFORM ORGANIC GROWTH — each platform grows only from
@@ -2797,7 +2813,7 @@ export class SocialsService {
     }
 
 
-    state.marqueePosts = [...livingMarqueePosts(player.dateWeek || 1, player.dateYear || 2026).slice(0, 6), ...(state.marqueePosts || [])].slice(0, 60);
+    state.marqueePosts = [...livingMarqueePosts(player.dateWeek || 1, player.dateYear || 2026, (state.marqueePosts || []).map((p) => p.text)).slice(0, 6), ...(state.marqueePosts || [])].slice(0, 60);
     // ---- INSTAGRAM REALISTIC WEEK (visual, living NPCs + player events) ----
     if (this.hasAccount('instagram', player)) {
       const igr = state.instagramRealistic || (state.instagramRealistic = createIgRealisticState());

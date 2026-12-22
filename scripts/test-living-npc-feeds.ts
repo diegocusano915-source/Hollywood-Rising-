@@ -12,8 +12,12 @@ import { createFbRealisticState, migrateFbRealisticState } from '../src/services
 import { createRdRealisticState, migrateRdRealisticState } from '../src/services/redditRealisticService';
 import { createTgRealisticState, migrateTgRealisticState } from '../src/services/telegramRealisticService';
 import { createTtRealisticState, migrateTtRealisticState } from '../src/services/tiktokRealisticService';
-import { livingMarqueePosts } from '../src/services/socialsService';
+import { livingMarqueePosts, SocialsService } from '../src/services/socialsService';
+import { processIgWeek } from '../src/services/instagramRealisticService';
 
+(globalThis as any).localStorage = (globalThis as any).localStorage || {
+  _m: new Map(), getItem(k: string) { return this._m.get(k) ?? null; },
+  setItem(k: string, v: string) { this._m.set(k, v); }, removeItem(k: string) { this._m.delete(k); } };
 let pass = 0, fail = 0;
 const ok = (c: boolean, label: string) => { if (c) { pass++; console.log(`  ✅ ${label}`); } else { fail++; console.log(`  ❌ ${label}`); } };
 
@@ -87,6 +91,51 @@ const radio = readFileSync('src/components/world/RadioStationsView.tsx', 'utf8')
 ok(radio.includes('HOW INTERVIEWS WORK') && radio.includes('Needs {st.minFame'), 'radio anchors/locked reasons visible');
 const studio = readFileSync('src/components/world/PersonalStudioView.tsx', 'utf8');
 ok(studio.includes('Inside your studio (new)'), 'personal studio new preview before unlock');
+
+// Weekly tick: fresh posts/comments every End Week, no exact repeats,
+// persisted in state (not regenerated on revisit)
+{
+  const st = createXRealisticState();
+  const seen = new Set(st.feed.map(p => p.text));
+  let repeats = 0, fresh = 0;
+  for (let w = 2; w <= 6; w++) {
+    const before = st.feed.length;
+    const rr = processXWeek(st, { playerName: 'Peter Star', handle: '@peterstar', xFollowers: 0,
+      homepageFans: 0, fameXp: 0, premium: false, week: w, year: 2026, events: [], playerPosted: false } as any);
+    for (const p of rr.posts) { if (seen.has(p.text)) repeats++; else fresh++; seen.add(p.text); }
+    ok(st.feed.length >= before, `week ${w} feed persisted (${st.feed.length})`);
+  }
+  ok(fresh >= 30 && repeats === 0, `5 weeks fresh NPC posts, zero exact repeats (${fresh} fresh)`);
+  const igSt = createIgRealisticState();
+  const igSeen = new Set(igSt.feed.map(p => p.caption));
+  let igRepeats = 0;
+  for (let w = 2; w <= 5; w++) {
+    processIgWeek(igSt, { playerName: 'Peter Star', handle: '@peterstar', igFollowers: 0, homepageFans: 0,
+      fameXp: 0, premium: false, week: w, year: 2026, events: [], playerPosted: false } as any);
+    for (const p of igSt.feed.slice(0, 8)) { if (igSeen.has(p.caption) && p.week === w) igRepeats++; igSeen.add(p.caption); }
+  }
+  ok(igRepeats === 0, 'IG weekly captions non-repetitive');
+}
+
+// Hired writer posts + gains platform followers (visible result)
+{
+  const state: any = SocialsService.getState();
+  state.followers = state.followers || {}; state.followers.Twitter = 0;
+  state.createdPlatforms = { ...(state.createdPlatforms || {}), Twitter: true };
+  const w = state.writers[0];
+  Object.assign(w, { hired: true, platform: 'twitter', contractWeeksRemaining: 10, weeklyCost: 100, postsThisWeek: 0 });
+  const player: any = { firstName: 'Peter', lastName: 'Star', fameXp: 0, fans: 0, money: 100000,
+    dateWeek: 3, dateYear: 2026, avatarUrl: '', moviesCompleted: 0 };
+  const before = (state.playerPosts?.Twitter || []).length;
+  const res: any = SocialsService.processEndWeek(player, { releasedMovies: [] });
+  if (res) {
+    ok((state.playerPosts?.Twitter || []).length > before, 'writer auto-posted on X');
+    ok((state.followers.Twitter || 0) > 0, `writer gained X followers (+${state.followers.Twitter})`);
+    ok(JSON.stringify(res).includes('followers'), 'writer result visible in weekly recap');
+  } else {
+    ok(false, 'weekly socials entry point found');
+  }
+}
 
 console.log(`\n========== ${pass} passed / ${fail} failed ==========`);
 process.exit(fail ? 1 : 0);
