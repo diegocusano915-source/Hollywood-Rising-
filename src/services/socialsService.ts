@@ -27,6 +27,10 @@ import {
   FbRealisticState, FbEvent, createFbRealisticState, migrateFbRealisticState,
   processFbWeek, ensureFbWriter, fbWriterPost,
 } from './facebookRealisticService';
+import {
+  RdRealisticState, RdEvent, createRdRealisticState, migrateRdRealisticState,
+  processRdWeek, ensureRdWriter, rdWriterPost,
+} from './redditRealisticService';
 
 export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
@@ -696,6 +700,8 @@ export interface SocialsState {
   /** FACEBOOK REALISTIC v5 — older loyal audience, groups/shares/hoax. */
   facebookRealistic?: FbRealisticState;
   facebookPendingPayouts?: YouTubePendingPayout[];
+  /** REDDIT REALISTIC v5 — subreddits/karma/AMA/leaks, NO payout. */
+  redditRealistic?: RdRealisticState;
   facebookAccruedLastWeek?: number;
 }
 
@@ -1009,6 +1015,10 @@ export class SocialsService {
           this.state.instagramRealistic = migrateIgRealisticState(this.state.instagramRealistic);
           this.state.youtubeSlowBurn = migrateYtSlowBurnState(this.state.youtubeSlowBurn);
           this.state.facebookRealistic = migrateFbRealisticState(this.state.facebookRealistic);
+          this.state.redditRealistic = migrateRdRealisticState(this.state.redditRealistic);
+          this.state.redditKarma = this.state.redditRealistic.karma;
+          if (Array.isArray(this.state.redditPosts)) this.state.redditPosts = this.state.redditPosts.filter((x:any)=>x.isPlayer);
+          this.state.redditBalance = 0;
           if (typeof this.state.facebookBalance !== 'number') this.state.facebookBalance = 0;
           if (!Array.isArray(this.state.facebookPendingPayouts)) this.state.facebookPendingPayouts = [];
           // Kill seeded fake NPC latest-videos (invented views/titles, real-brand channel)
@@ -1304,6 +1314,7 @@ export class SocialsService {
       instagramRealistic: createIgRealisticState(),
       youtubeSlowBurn: createYtSlowBurnState(),
       facebookRealistic: createFbRealisticState(),
+      redditRealistic: createRdRealisticState(),
       facebookBalance: 0,
       facebookPendingPayouts: [],
       facebookAccruedLastWeek: 0,
@@ -2541,7 +2552,7 @@ export class SocialsService {
     // Extra platform banks (Facebook / Reddit / Telegram): payout ticks —
     // deposits and any future earnings clear through the same pipeline.
     const extraArrivals: Array<{ net: number; tax: number; gross: number; weeks: number; platform: string }> = [];
-    for (const pid of ['facebook', 'reddit', 'telegram'] as const) {
+    for (const pid of ['facebook', 'telegram'] as const) { // reddit excluded: no creator payout
       const qf = `${pid}PendingPayouts`;
       const queue = (state as any)[qf] || [];
       if (queue.length === 0) continue;
@@ -2618,7 +2629,7 @@ export class SocialsService {
       }
       // Extra platform banks (Facebook / Reddit / Telegram) auto-pay at
       // month-end with the same 20% creator tax.
-      for (const pid of ['facebook', 'reddit', 'telegram'] as const) {
+      for (const pid of ['facebook', 'telegram'] as const) { // reddit excluded: no creator payout
         const bal = SocialsService.getSocialBankBalance(pid);
         if (bal > 0) {
           const pTax = Math.round(bal * SOCIAL_BANK_TAX_PCT);
@@ -2798,6 +2809,61 @@ export class SocialsService {
       (state as any).__fbAccrued = fbrResult.adRevenue;
       socialPosts.push(...fbrResult.lines);
       fbrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 📘 ${n.text}`));
+    }
+
+
+    // ---- REDDIT REALISTIC WEEK (communities, karma, NO payout) ----
+    if (this.hasAccount('reddit', player)) {
+      const rdr = state.redditRealistic || (state.redditRealistic = createRdRealisticState());
+      const events: RdEvent[] = [];
+      const movie = latestRealMovie as any;
+      if (movie?.movieTitle) {
+        const key = `${movie.movieTitle}:${movie.weeksInCinemas || 0}`;
+        if (key !== rdr.lastMovieKey) {
+          rdr.lastMovieKey = key;
+          const gross = movie.worldwideGross || 0; const critic = movie.criticRating || 0;
+          const flop = critic > 0 && critic < 40;
+          events.push({ type: 'BOX_OFFICE', movieTitle: movie.movieTitle, gross: gross || undefined,
+            criticScore: critic || undefined,
+            magnitude: gross >= 300_000_000 ? 3 : gross >= 100_000_000 ? 2 : gross >= 20_000_000 ? 1 : 0.5,
+            positive: !flop });
+          if (gross >= 100_000_000 || flop) events.push({ type: flop ? 'FLOP' : 'HIT', movieTitle: movie.movieTitle,
+            gross: gross || undefined, criticScore: critic || undefined, magnitude: 2, positive: !flop });
+          if (critic) events.push({ type: 'REVIEW', movieTitle: movie.movieTitle, criticScore: critic,
+            magnitude: critic >= 80 || critic < 40 ? 2 : 1, positive: critic >= 60 });
+        }
+      }
+      if ((player.awardsWon || 0) > rdr.lastAwardsWon) {
+        events.push({ type: 'AWARD_WIN', movieTitle: realTitle || undefined, magnitude: 3, positive: true });
+        rdr.lastAwardsWon = player.awardsWon || 0;
+      }
+      const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+      if (scandal) events.push({ type: 'SCANDAL', movieTitle: realTitle || undefined,
+        detail: typeof scandal === 'string' ? scandal : scandal.headline, magnitude: 2, positive: false });
+      const filmingNow = ((saveData as any)?.bookedProjects || []).some((b:any)=>!b.isFilmingComplete);
+      if (filmingNow && events.length === 0) events.push({ type: 'SET', movieTitle: realTitle || undefined, magnitude: 1, positive: true });
+      const rdWriter = hiredWriters.find((w) => (w.platform || 'twitter') === 'reddit');
+      if (rdWriter) {
+        const poolW = SOCIAL_WRITER_POOL.find((w) => w.id === rdWriter.id);
+        ensureRdWriter(rdr, rdWriter.id, poolW?.specialty || 'Film', poolW?.tier ?? 1);
+        const wr = rdWriterPost(rdr, state.followers.Reddit || 0, realTitle || undefined, player.dateWeek || 1, player.dateYear || 2026);
+        socialPosts.push(`🟠 Reddit writer (${wr.personality}): ${wr.note}`);
+      }
+      const rdrResult = processRdWeek(rdr, {
+        playerName: `${player.firstName} ${player.lastName}`,
+        rdFollowers: state.followers.Reddit || 0,
+        homepageFans: player.fans || 0, fameXp: player.fameXp || 0,
+        week: player.dateWeek || 1, year: player.dateYear || 2026,
+        events, playerPosted: !!rdWriter,
+      });
+      if (rdrResult.followerDelta !== 0) {
+        state.followers.Reddit = Math.max(0, (state.followers.Reddit || 0) + rdrResult.followerDelta);
+        fanGrowth += rdrResult.followerDelta;
+      }
+      state.redditKarma = rdr.karma;
+      state.redditBalance = 0;
+      socialPosts.push(...rdrResult.lines);
+      rdrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 🟠 ${n.text}`));
     }
 
     const activePlatforms = (Object.keys(state.createdPlatforms) as PlatformType[]).filter((p) => state.createdPlatforms[p]);
@@ -4572,8 +4638,8 @@ export function processSocialHubWeek(
   const impressions = totalPosts * Math.floor(500 + fameXp * 3);
   state.creatorStudio.totalImpressions += impressions;
 
-  // 4. Reddit karma from real engagement
-  state.redditKarma = (state.redditKarma || 0) + Math.floor(state.redditPosts.filter((p) => p.isPlayer).length * (2 + fameXp * 0.05));
+  // 4. Reddit karma ONLY from realistic engine (real upvotes).
+  if (state.redditRealistic) state.redditKarma = state.redditRealistic.karma;
 
   // 5. Marquee connections grow with projects
   state.marqueeConnections = (state.marqueeConnections || 0) + Math.floor((movies.length - (state as any)._lastMarqueeMovies || 0) * 2);
