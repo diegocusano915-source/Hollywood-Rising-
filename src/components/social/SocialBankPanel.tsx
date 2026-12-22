@@ -12,7 +12,7 @@ import { SocialsService, SOCIAL_BANK_MIN_TRANSFER } from '../../services/socials
 import { Landmark, ArrowDownToLine, Clock, Receipt } from 'lucide-react';
 
 interface Props {
-  platform: 'youtube' | 'instagram' | 'twitter' | 'facebook' | 'reddit' | 'telegram';
+  platform: 'youtube' | 'instagram' | 'twitter' | 'facebook' | 'reddit' | 'telegram' | 'tiktok';
   accent?: string; // e.g. 'red' | 'emerald' | 'sky'
 }
 
@@ -32,6 +32,7 @@ const LABELS: Record<string, string> = {
   facebook: 'Facebook Bank',
   reddit: 'Reddit Bank',
   telegram: 'Telegram Bank',
+  tiktok: 'TikTok Bank',
 };
 
 export const SocialBankPanel: React.FC<Props> = ({ platform, accent = 'red' }) => {

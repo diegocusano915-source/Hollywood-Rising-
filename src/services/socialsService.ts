@@ -35,8 +35,12 @@ import {
   TgRealisticState, TgEvent, createTgRealisticState, migrateTgRealisticState,
   processTgWeek, ensureTgWriter, tgWriterPost,
 } from './telegramRealisticService';
+import {
+  TtRealisticState, TtEvent, createTtRealisticState, migrateTtRealisticState,
+  processTtWeek, ensureTtWriter, ttWriterPost,
+} from './tiktokRealisticService';
 
-export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
+export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram' | 'TikTok';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
 
 export interface PostComment {
@@ -688,7 +692,7 @@ export interface SocialsState {
   /** Real revenue accrued THIS week per bank — powers every social bank panel */
   socialWeeklyAccrued?: { youtube: number; instagram: number; twitter: number; week: number; year: number };
   /** Lifetime gross earnings per bank — real cumulative, never resets */
-  socialLifetimeEarned?: { youtube: number; instagram: number; twitter: number; facebook: number; reddit: number; telegram: number };
+  socialLifetimeEarned?: { youtube: number; instagram: number; twitter: number; facebook: number; reddit: number; telegram: number; tiktok: number };
   /** Balances for platforms without ad engines yet (deposits + future earnings) */
   facebookBalance?: number;
   redditBalance?: number;
@@ -710,6 +714,11 @@ export interface SocialsState {
   telegramRealistic?: TgRealisticState;
   telegramPendingPayouts?: YouTubePendingPayout[];
   telegramAccruedLastWeek?: number;
+  /** TIKTOK REALISTIC v5 — FYP waves/trends/duets/live/shop, algorithm king. */
+  tiktokRealistic?: TtRealisticState;
+  tiktokBalance?: number;
+  tiktokPendingPayouts?: YouTubePendingPayout[];
+  tiktokAccruedLastWeek?: number;
   facebookAccruedLastWeek?: number;
 }
 
@@ -975,7 +984,7 @@ export class SocialsService {
           if (!this.state.socialLifetimeEarned) {
             this.state.socialLifetimeEarned = {
               youtube: this.state.youtubeBalance || 0,
-              instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0,
+              instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0,
             };
             if (typeof this.state.instagramBalance === 'number') this.state.socialLifetimeEarned.instagram = this.state.instagramBalance;
             if (typeof this.state.twitterBalance === 'number') this.state.socialLifetimeEarned.twitter = this.state.twitterBalance;
@@ -1034,6 +1043,24 @@ export class SocialsService {
           // channel subs sync to the real separate Telegram follower count.
           if (Array.isArray(this.state.telegramStories)) this.state.telegramStories = this.state.telegramStories.filter((x:any)=>x.isPlayer);
           this.state.telegramChannelSubs = this.state.followers?.Telegram || this.state.telegramChannelSubs || 0;
+          // TikTok (new platform): old saves get fresh realistic state,
+          // separate follower count starting at their real TikTok number (0).
+          this.state.tiktokRealistic = migrateTtRealisticState(this.state.tiktokRealistic);
+          if (typeof this.state.tiktokBalance !== 'number') this.state.tiktokBalance = 0;
+          if (!Array.isArray(this.state.tiktokPendingPayouts)) this.state.tiktokPendingPayouts = [];
+          if (this.state.socialLifetimeEarned && typeof this.state.socialLifetimeEarned.tiktok !== 'number') this.state.socialLifetimeEarned.tiktok = 0;
+          this.state.followers = this.state.followers || ({} as any);
+          this.state.following = this.state.following || ({} as any);
+          this.state.createdPlatforms = this.state.createdPlatforms || ({} as any);
+          this.state.verification = this.state.verification || ({} as any);
+          this.state.verificationRequests = this.state.verificationRequests || ({} as any);
+          this.state.playerPosts = this.state.playerPosts || ({} as any);
+          if (!this.state.followers.TikTok) this.state.followers.TikTok = 0;
+          if (!this.state.following.TikTok) this.state.following.TikTok = 0;
+          if (!this.state.createdPlatforms.TikTok) this.state.createdPlatforms.TikTok = false;
+          if (!this.state.verification.TikTok) this.state.verification.TikTok = 'NONE';
+          if (!this.state.verificationRequests.TikTok) this.state.verificationRequests.TikTok = { platform: 'TikTok', status: 'NONE' };
+          if (!Array.isArray(this.state.playerPosts.TikTok)) this.state.playerPosts.TikTok = [];
           if (typeof this.state.facebookBalance !== 'number') this.state.facebookBalance = 0;
           if (!Array.isArray(this.state.facebookPendingPayouts)) this.state.facebookPendingPayouts = [];
           // Kill seeded fake NPC latest-videos (invented views/titles, real-brand channel)
@@ -1061,6 +1088,7 @@ export class SocialsService {
         Reddit: localStorage.getItem('REDDIT_ACCOUNT_CREATED') === 'true',
         YouTube: localStorage.getItem('YOUTUBE_ACCOUNT_CREATED') === 'true',
         Telegram: localStorage.getItem('TELEGRAM_ACCOUNT_CREATED') === 'true',
+        TikTok: localStorage.getItem('TIKTOK_ACCOUNT_CREATED') === 'true',
       },
       followers: {
         Twitter: parseInt(localStorage.getItem('TWITTER_FOLLOWERS') || '0', 10),
@@ -1069,6 +1097,7 @@ export class SocialsService {
         Reddit: parseInt(localStorage.getItem('REDDIT_FOLLOWERS') || '0', 10),
         YouTube: parseInt(localStorage.getItem('YOUTUBE_FOLLOWERS') || '0', 10),
         Telegram: parseInt(localStorage.getItem('TELEGRAM_FOLLOWERS') || '0', 10),
+        TikTok: parseInt(localStorage.getItem('TIKTOK_FOLLOWERS') || '0', 10),
       },
       following: {
         Twitter: parseInt(localStorage.getItem('TWITTER_FOLLOWING') || '0', 10),
@@ -1077,6 +1106,7 @@ export class SocialsService {
         Reddit: parseInt(localStorage.getItem('REDDIT_FOLLOWING') || '0', 10),
         YouTube: parseInt(localStorage.getItem('YOUTUBE_FOLLOWING') || '0', 10),
         Telegram: parseInt(localStorage.getItem('TELEGRAM_FOLLOWING') || '0', 10),
+        TikTok: parseInt(localStorage.getItem('TIKTOK_FOLLOWING') || '0', 10),
       },
       verification: {
         Twitter: 'NONE',
@@ -1085,6 +1115,7 @@ export class SocialsService {
         Reddit: 'NONE',
         YouTube: 'NONE',
         Telegram: 'NONE',
+        TikTok: 'NONE',
       },
       verificationRequests: {
         Twitter: { platform: 'Twitter', status: 'NONE' },
@@ -1093,6 +1124,7 @@ export class SocialsService {
         Reddit: { platform: 'Reddit', status: 'NONE' },
         YouTube: { platform: 'YouTube', status: 'NONE' },
         Telegram: { platform: 'Telegram', status: 'NONE' },
+        TikTok: { platform: 'TikTok', status: 'NONE' },
       },
       playerPosts: {
         Twitter: [],
@@ -1101,6 +1133,7 @@ export class SocialsService {
         Reddit: [],
         YouTube: [],
         Telegram: [],
+        TikTok: [],
       },
       postComments: {},
       bookmarkedIds: [],
@@ -1331,6 +1364,10 @@ export class SocialsService {
       facebookRealistic: createFbRealisticState(),
       redditRealistic: createRdRealisticState(),
       telegramRealistic: createTgRealisticState(),
+      tiktokRealistic: createTtRealisticState(),
+      tiktokBalance: 0,
+      tiktokPendingPayouts: [],
+      tiktokAccruedLastWeek: 0,
       telegramBalance: 0,
       telegramPendingPayouts: [],
       telegramAccruedLastWeek: 0,
@@ -1355,7 +1392,7 @@ export class SocialsService {
   // ============================================================
   // SOCIAL ACCOUNTS V3 — separate account creation per platform
   // ============================================================
-  public static readonly PLATFORM_IDS = ['twitter', 'instagram', 'youtube', 'facebook', 'marquee', 'reddit', 'telegram'] as const;
+  public static readonly PLATFORM_IDS = ['twitter', 'instagram', 'youtube', 'facebook', 'marquee', 'reddit', 'telegram', 'tiktok'] as const;
   public static readonly PLATFORM_LABEL: Record<string, string> = {
     twitter: 'Twitter / X',
     instagram: 'Instagram',
@@ -1364,14 +1401,15 @@ export class SocialsService {
     marquee: 'The Marquee',
     reddit: 'Reddit',
     telegram: 'Telegram',
+    tiktok: 'TikTok',
   };
   // Platforms with a writer-postable feed (Marquee is a professional network — no ghostwriters)
-  public static readonly WRITER_PLATFORMS = ['twitter', 'instagram', 'youtube', 'facebook', 'reddit', 'telegram'] as const;
+  public static readonly WRITER_PLATFORMS = ['twitter', 'instagram', 'youtube', 'facebook', 'reddit', 'telegram', 'tiktok'] as const;
 
   private static pidToFeed(pid: string): PlatformType | null {
     const map: Record<string, PlatformType> = {
       twitter: 'Twitter', instagram: 'Instagram', youtube: 'YouTube',
-      facebook: 'Facebook', reddit: 'Reddit', telegram: 'Telegram',
+      facebook: 'Facebook', reddit: 'Reddit', telegram: 'Telegram', tiktok: 'TikTok',
     };
     return map[pid] || null;
   }
@@ -1418,7 +1456,7 @@ export class SocialsService {
 
     let clean = String(handle || '').trim().replace(/\s+/g, '_');
     if (!clean) return { success: false, message: 'Choose a name for your account first.', handle: '' };
-    if (!clean.startsWith('@') && (pid === 'twitter' || pid === 'instagram' || pid === 'reddit' || pid === 'telegram' || pid === 'youtube' || pid === 'marquee')) clean = `@${clean}`;
+    if (!clean.startsWith('@') && (pid === 'twitter' || pid === 'instagram' || pid === 'reddit' || pid === 'telegram' || pid === 'tiktok' || pid === 'youtube' || pid === 'marquee')) clean = `@${clean}`;
     if (clean.length < 3) return { success: false, message: 'Account name must be at least 3 characters.', handle: '' };
 
     state.socialAccounts[pid] = {
@@ -1777,6 +1815,9 @@ export class SocialsService {
     fbPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
     /** Telegram payouts cleared (own label — never laundered via X) */
     tgPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
+    /** TikTok payouts cleared (own label — never laundered via X) */
+    ttPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
+    tiktokAccruedToBank?: number;
     telegramAccruedToBank?: number;
     facebookAccruedToBank?: number;
     /** YT ad revenue ACCRUED to the bank this week (display only — not wallet income) */
@@ -1810,6 +1851,7 @@ export class SocialsService {
     const twPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     const fbPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     const tgPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
+    const ttPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     let fanGrowth = 0;
     let weeklySponsorshipIncome = 0;
     let writerWeeklyCost = 0;
@@ -1869,6 +1911,13 @@ export class SocialsService {
       if (player.money < writerWeeklyCost + hiredWriter.weeklyCost) continue; // can't afford this writer this week
 
       writerWeeklyCost += hiredWriter.weeklyCost;
+      if (pid === 'tiktok') {
+        // TikTok writer posts through the FYP engine below (hook/watch-
+        // through/trend timing) — no generic follower-% reach posts.
+        if (!state.postsThisWeekByPlatform) state.postsThisWeekByPlatform = {};
+        state.postsThisWeekByPlatform[pid] = (state.postsThisWeekByPlatform[pid] || 0) + 2;
+        continue;
+      }
       // 2 posts every week; a 3rd "bonus" post can land while the movie is
       // still in theaters (fresh numbers = fresh news worth posting)
       const count = 2 + (realTitle && (latestRealMovie as any)?.inCinemas && Math.random() < 0.4 ? 1 : 0);
@@ -1961,9 +2010,9 @@ export class SocialsService {
     // engines (tier-capped impressions/reach/views → real follower
     // conversion) — the generic organic loop must NOT also grow them or
     // it would double-count followers.
-    const HQ_PLATFORMS = new Set(['twitter', 'instagram', 'youtube', 'facebook', 'telegram']); // FB/TG owned by realistic engines; no generic double-count
+    const HQ_PLATFORMS = new Set(['twitter', 'instagram', 'youtube', 'facebook', 'telegram', 'tiktok']); // FB/TG/TT owned by realistic engines; no generic double-count
     const fameFactor = Math.floor((player.fameXp || 0) * 0.7);
-    const platformWeights: Record<string, number> = { twitter: 0.35, instagram: 0.40, youtube: 0.15, facebook: 0.05, reddit: 0.03, telegram: 0.02 };
+    const platformWeights: Record<string, number> = { twitter: 0.35, instagram: 0.40, youtube: 0.15, facebook: 0.05, reddit: 0.03, telegram: 0.02, tiktok: 0.02 };
     const growthLines: string[] = [];
     const activePids: string[] = [];
     for (const pid of SocialsService.WRITER_PLATFORMS) {
@@ -2248,7 +2297,7 @@ export class SocialsService {
       // YT BANK: accrue revenue + tick pending payouts
       if (totalYtRevenueThisWeek > 0) {
         state.youtubeBalance = (state.youtubeBalance || 0) + totalYtRevenueThisWeek;
-        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
         state.socialLifetimeEarned.youtube += totalYtRevenueThisWeek;
         state.creatorStudio.totalAdRevenue += totalYtRevenueThisWeek;
         state.creatorStudio.weeklyAdRevenue = totalYtRevenueThisWeek;
@@ -2409,7 +2458,7 @@ export class SocialsService {
       }
       if (igAccruedThisWeek > 0) {
         state.instagramBalance = (state.instagramBalance || 0) + igAccruedThisWeek;
-        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
         state.socialLifetimeEarned.instagram += igAccruedThisWeek;
         socialPosts.push(`📸 IG Creator Bonus +$${igAccruedThisWeek.toLocaleString()} → Gram Bank (balance $${(state.instagramBalance || 0).toLocaleString()}).`);
       }
@@ -2553,7 +2602,7 @@ export class SocialsService {
       (state as any).__twAccrued = twAccrued;
       if (twAccrued > 0) {
         state.twitterBalance = (state.twitterBalance || 0) + twAccrued;
-        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
         state.socialLifetimeEarned.twitter += twAccrued;
         socialPosts.push(`𝕏 Ad revenue +$${twAccrued.toLocaleString()} → X Bank (balance $${(state.twitterBalance || 0).toLocaleString()}).`);
       }
@@ -2575,7 +2624,7 @@ export class SocialsService {
     // Extra platform banks (Facebook / Reddit / Telegram): payout ticks —
     // deposits and any future earnings clear through the same pipeline.
     const extraArrivals: Array<{ net: number; tax: number; gross: number; weeks: number; platform: string }> = [];
-    for (const pid of ['facebook', 'telegram'] as const) { // reddit excluded: no creator payout
+    for (const pid of ['facebook', 'telegram', 'tiktok'] as const) { // reddit excluded: no creator payout
       const qf = `${pid}PendingPayouts`;
       const queue = (state as any)[qf] || [];
       if (queue.length === 0) continue;
@@ -2593,6 +2642,7 @@ export class SocialsService {
       for (const a of extraArrivals) {
         if (a.platform === 'facebook') fbPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
         else if (a.platform === 'telegram') tgPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
+        else if (a.platform === 'tiktok') ttPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
         else twPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
         socialPosts.push(`💸 ${SocialsService.PLATFORM_LABEL[a.platform] || a.platform} bank transfer cleared: $${a.net.toLocaleString()} net.`);
       }
@@ -2653,7 +2703,7 @@ export class SocialsService {
       }
       // Extra platform banks (Facebook / Reddit / Telegram) auto-pay at
       // month-end with the same 20% creator tax.
-      for (const pid of ['facebook', 'telegram'] as const) { // reddit excluded: no creator payout
+      for (const pid of ['facebook', 'telegram', 'tiktok'] as const) { // reddit excluded: no creator payout
         const bal = SocialsService.getSocialBankBalance(pid);
         if (bal > 0) {
           const pTax = Math.round(bal * SOCIAL_BANK_TAX_PCT);
@@ -2826,7 +2876,7 @@ export class SocialsService {
       }
       if (fbrResult.adRevenue > 0) {
         state.facebookBalance = (state.facebookBalance || 0) + fbrResult.adRevenue;
-        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
         state.socialLifetimeEarned.facebook += fbrResult.adRevenue;
       }
       state.facebookAccruedLastWeek = fbrResult.adRevenue;
@@ -2944,13 +2994,81 @@ export class SocialsService {
       state.telegramChannelSubs = state.followers.Telegram || 0;
       if (tgrResult.revenueUsd > 0) {
         state.telegramBalance = (state.telegramBalance || 0) + tgrResult.revenueUsd;
-        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
         state.socialLifetimeEarned.telegram += tgrResult.revenueUsd;
       }
       state.telegramAccruedLastWeek = tgrResult.revenueUsd;
       (state as any).__tgAccrued = tgrResult.revenueUsd;
       socialPosts.push(...tgrResult.lines);
       tgrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 ✈️ ${n.text}`));
+    }
+
+    // ---- TIKTOK REALISTIC WEEK (FYP waves, trends, duets, live/shop) ----
+    // Followers independent + weak loyalty: delta lands ONLY on
+    // followers.TikTok. Algorithm decides views, not follower count.
+    if (this.hasAccount('tiktok', player)) {
+      const ttr = state.tiktokRealistic || (state.tiktokRealistic = createTtRealisticState());
+      const events: TtEvent[] = [];
+      const movie = latestRealMovie as any;
+      if (movie?.movieTitle) {
+        const key = `${movie.movieTitle}:${movie.weeksInCinemas || 0}`;
+        if (key !== ttr.lastMovieKey) {
+          ttr.lastMovieKey = key;
+          const gross = movie.worldwideGross || 0; const critic = movie.criticRating || 0;
+          const flop = critic > 0 && critic < 40;
+          events.push({ type: flop ? 'FLOP' : gross >= 100_000_000 ? 'HIT' : 'BOX_OFFICE',
+            movieTitle: movie.movieTitle, gross: gross || undefined, criticScore: critic || undefined,
+            magnitude: gross >= 300_000_000 ? 3 : gross >= 100_000_000 ? 2 : gross >= 20_000_000 ? 1 : 0.5,
+            positive: !flop });
+          if (critic) events.push({ type: 'REVIEW', movieTitle: movie.movieTitle, criticScore: critic,
+            magnitude: critic >= 80 || critic < 40 ? 2 : 1, positive: critic >= 60 });
+        }
+      }
+      if ((player.awardsWon || 0) > ttr.lastAwardsWon) {
+        events.push({ type: 'AWARD_WIN', movieTitle: realTitle || undefined, magnitude: 3, positive: true });
+        ttr.lastAwardsWon = player.awardsWon || 0;
+      }
+      const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+      if (scandal) events.push({ type: 'SCANDAL', movieTitle: realTitle || undefined,
+        detail: typeof scandal === 'string' ? scandal : scandal.headline, magnitude: 2, positive: false });
+      const filmingNow = ((saveData as any)?.bookedProjects || []).some((b:any)=>!b.isFilmingComplete);
+      if (filmingNow && events.length === 0) events.push({ type: 'SET', movieTitle: realTitle || undefined, magnitude: 1, positive: true });
+      const ttWriter = hiredWriters.find((w) => (w.platform || 'twitter') === 'tiktok');
+      let ttWriterRevenue = 0;
+      if (ttWriter) {
+        const poolW = SOCIAL_WRITER_POOL.find((w) => w.id === ttWriter.id);
+        ensureTtWriter(ttr, ttWriter.id, poolW?.specialty || 'Film', poolW?.tier ?? 1);
+        const wr = ttWriterPost(ttr, state.followers.TikTok || 0, realTitle || undefined,
+          player.dateWeek || 1, player.dateYear || 2026,
+          `${player.firstName} ${player.lastName}`, SocialsService.getHandle('tiktok', player));
+        state.followers.TikTok = Math.max(0, (state.followers.TikTok || 0) + wr.followerGain);
+        fanGrowth += wr.followerGain;
+        ttWriterRevenue = wr.revenueUsd;
+        socialPosts.push(`📱 TikTok writer (${wr.personality}): ${wr.note}`);
+      }
+      const ttrResult = processTtWeek(ttr, {
+        playerName: `${player.firstName} ${player.lastName}`,
+        handle: SocialsService.getHandle('tiktok', player),
+        ttFollowers: state.followers.TikTok || 0,
+        homepageFans: player.fans || 0, fameXp: player.fameXp || 0,
+        week: player.dateWeek || 1, year: player.dateYear || 2026,
+        events, playerPosted: !!ttWriter,
+      });
+      if (ttrResult.followerDelta !== 0) {
+        state.followers.TikTok = Math.max(0, (state.followers.TikTok || 0) + ttrResult.followerDelta);
+        fanGrowth += ttrResult.followerDelta;
+      }
+      const ttRevenue = ttrResult.revenueUsd + ttWriterRevenue;
+      if (ttRevenue > 0) {
+        state.tiktokBalance = (state.tiktokBalance || 0) + ttRevenue;
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
+        state.socialLifetimeEarned.tiktok += ttRevenue;
+        socialPosts.push(`📱 Creativity revenue +$${ttRevenue.toLocaleString()} → TikTok Bank (balance $${(state.tiktokBalance || 0).toLocaleString()}).`);
+      }
+      state.tiktokAccruedLastWeek = ttRevenue;
+      (state as any).__ttAccrued = ttRevenue;
+      socialPosts.push(...ttrResult.lines);
+      ttrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 📱 ${n.text}`));
     }
 
     const activePlatforms = (Object.keys(state.createdPlatforms) as PlatformType[]).filter((p) => state.createdPlatforms[p]);
@@ -2995,6 +3113,8 @@ export class SocialsService {
     delete (state as any).__fbAccrued;
     const tgAccrued = ((state as any).__tgAccrued) || 0;
     delete (state as any).__tgAccrued;
+    const ttAccrued = ((state as any).__ttAccrued) || 0;
+    delete (state as any).__ttAccrued;
 
     return {
       socialPosts,
@@ -3009,6 +3129,8 @@ export class SocialsService {
       twPayoutArrivals,
       fbPayoutArrivals,
       tgPayoutArrivals,
+      ttPayoutArrivals,
+      tiktokAccruedToBank: ttAccrued,
       telegramAccruedToBank: tgAccrued,
       facebookAccruedToBank: fbAccrued,
       youtubeAccruedToBank: accruedThisWeek,
@@ -3068,7 +3190,7 @@ export class SocialsService {
   private static bankField(platform: string): string {
     return ({
       youtube: 'youtubeBalance', instagram: 'instagramBalance', twitter: 'twitterBalance',
-      facebook: 'facebookBalance', reddit: 'redditBalance', telegram: 'telegramBalance',
+      facebook: 'facebookBalance', reddit: 'redditBalance', telegram: 'telegramBalance', tiktok: 'tiktokBalance',
     } as Record<string, string>)[platform] || '';
   }
 
@@ -3116,7 +3238,7 @@ export class SocialsService {
     const state = this.getState();
     (state as any)[f] = ((state as any)[f] || 0) + gross;
     if (!state.socialLifetimeEarned) {
-      state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+      state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0, tiktok: 0 };
     }
     (state.socialLifetimeEarned as any)[platform] += gross;
   }
@@ -3265,7 +3387,7 @@ export class SocialsService {
     else if (action==='CLOSE_FRIENDS') { const r = postCloseFriends(igr, followers, week, year); followerDelta=r.followerDelta; message=r.leaked?`Close Friends (${r.audience}) — screenshotted and leaked!`:`Close Friends posted to ${r.audience} people. No leak.`; }
     else { const r = acceptBrandDeal(igr, opts?.dealId||'', week, year); followerDelta=r.followerDelta; message=r.message;
       if (r.success && r.revenue>0) { state.instagramBalance=(state.instagramBalance||0)+r.revenue;
-        if (!state.socialLifetimeEarned) state.socialLifetimeEarned={youtube:0,instagram:0,twitter:0,facebook:0,reddit:0,telegram:0};
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned={youtube:0,instagram:0,twitter:0,facebook:0,reddit:0,telegram:0, tiktok:0};
         state.socialLifetimeEarned.instagram += r.revenue; } }
     if (followerDelta!==0) state.followers.Instagram = Math.max(0, followers+followerDelta);
     igr.lastPostWeek = week;
