@@ -7,6 +7,7 @@ import { Player, BookedProject, ReleasedMovie } from '../types/game';
 import { AgentInfo, ManagerInfo } from '../types/game';
 import { AGENT_POOL, MANAGER_POOL, NPC_FAN_NAMES, NPC_CELEBRITY_POOL, BLOGGER_HANDLES } from '../database/representationDatabase';
 import { FanClubTierId } from '../types/representation';
+import { publicistEffect, lawyerEffect, managerBrandBoost, normalizeManagerCommission, backendAudit } from './representationRealisticService';
 import {
   RepresentationFullState,
   PRAgencyTier,
@@ -32,9 +33,9 @@ const INITIAL_REGIONAL_AGENCIES: RegionalAgency[] = [
     headquarters: 'Los Angeles & New York',
     minFameXpRequired: 0,
     isUnlocked: true,
-    signedAgencyName: 'CAA / WME Talent Agency',
+    signedAgencyName: 'Lakeshore / Blackwood Talent Agency',
     commissionPercent: 10,
-    perks: 'Direct access to Hollywood majors, Netflix, and HBO Max.',
+    perks: 'Direct access to Hollywood majors and premium streamers.',
   },
   {
     id: 'EUROPE',
@@ -42,7 +43,7 @@ const INITIAL_REGIONAL_AGENCIES: RegionalAgency[] = [
     headquarters: 'London & Paris',
     minFameXpRequired: 150,
     isUnlocked: false,
-    commissionPercent: 12,
+    commissionPercent: 10, // agent cap
     perks: 'Unlocks BAFTA contendors, European luxury fashion galas, and BBC drama leads.',
   },
   {
@@ -51,7 +52,7 @@ const INITIAL_REGIONAL_AGENCIES: RegionalAgency[] = [
     headquarters: 'Tokyo, Beijing & Seoul',
     minFameXpRequired: 300,
     isUnlocked: false,
-    commissionPercent: 15,
+    commissionPercent: 10, // agent cap
     perks: 'Unlocks East Asian blockbuster co-productions, anime voice leads, and tech ambassadorships.',
   },
   {
@@ -60,7 +61,7 @@ const INITIAL_REGIONAL_AGENCIES: RegionalAgency[] = [
     headquarters: 'São Paulo & Buenos Aires',
     minFameXpRequired: 450,
     isUnlocked: false,
-    commissionPercent: 12,
+    commissionPercent: 10, // agent cap
     perks: 'Unlocks Latin American festival circuits, telenovela guest spots, and streaming hits.',
   },
   {
@@ -235,34 +236,46 @@ export class RepresentationService {
     player: Player,
     bookedProjects: BookedProject[] = [],
     releasedMovies: ReleasedMovie[] = []
-  ): { weeklyEarnings: number; weeklyExpenses: number; notifications: string[]; prWeeklyCost?: number; lawWeeklyCost?: number; fanClubDues?: number; merchProfit?: number; newScandal?: ScandalItem | null } {
+  ): { weeklyEarnings: number; weeklyExpenses: number; notifications: string[]; prWeeklyCost?: number; lawWeeklyCost?: number; fanClubDues?: number; merchProfit?: number; newScandal?: ScandalItem | null; commissionLines?: Array<{ role: string; name: string; percent: number; amount: number }>; fanDelta?: number; legalCosts?: number } {
     const state = this.getState();
     let weeklyEarnings = 0;
     let weeklyExpenses = 0;
     const notifications: string[] = [];
     let newScandal: ScandalItem | null = null;
+    const commissionLines: Array<{ role: string; name: string; percent: number; amount: number }> = [];
+    const fansAtStart = player.fans || 0;
+    let legalCosts = 0;
+    let prCharged = 0; let lawCharged = 0;
 
-    // 1. Deduct PR Retainer Fee
-    if (state.pr.hiredAgencyTier !== 'None' && state.pr.weeklyRetainerFee > 0) {
-      if (player.money >= state.pr.weeklyRetainerFee) {
-        weeklyExpenses += state.pr.weeklyRetainerFee;
-      } else {
-        notifications.push(
-          `⚠️ Insufficient funds for PR Retainer ($${state.pr.weeklyRetainerFee.toLocaleString()}). PR Agency service paused.`
-        );
+    // 1+2. Retainers: combined affordability. Unaffordable = NOT charged
+    // and service paused that week (old code charged anyway via return).
+    {
+      let budget = player.money || 0;
+      if (state.pr.hiredAgencyTier !== 'None' && state.pr.weeklyRetainerFee > 0) {
+        if (budget >= state.pr.weeklyRetainerFee) { prCharged = state.pr.weeklyRetainerFee; budget -= prCharged; weeklyExpenses += prCharged; }
+        else notifications.push(`⚠️ Insufficient funds for PR Retainer ($${state.pr.weeklyRetainerFee.toLocaleString()}). Not charged; PR paused this week.`);
+      }
+      if (state.lawFirm.hiredFirmTier !== 'None' && state.lawFirm.weeklyRetainerFee > 0) {
+        if (budget >= state.lawFirm.weeklyRetainerFee) { lawCharged = state.lawFirm.weeklyRetainerFee; budget -= lawCharged; weeklyExpenses += lawCharged; }
+        else notifications.push(`⚠️ Insufficient funds for Legal Retainer ($${state.lawFirm.weeklyRetainerFee.toLocaleString()}). Not charged; legal paused this week.`);
       }
     }
-
-    // 2. Deduct Law Firm Retainer Fee
-    if (state.lawFirm.hiredFirmTier !== 'None' && state.lawFirm.weeklyRetainerFee > 0) {
-      if (player.money >= state.lawFirm.weeklyRetainerFee) {
-        weeklyExpenses += state.lawFirm.weeklyRetainerFee;
-      } else {
-        notifications.push(
-          `⚠️ Insufficient funds for Legal Retainer ($${state.lawFirm.weeklyRetainerFee.toLocaleString()}). Law Firm service paused.`
-        );
+    // Lawsuits resolve: lawyer defends (win chance by tier) or settles
+    // discounted; no lawyer = full demanded amount eventually collected.
+    state.lawFirm.lawsuits = state.lawFirm.lawsuits.map((suit) => {
+      if (suit.status !== 'ACTIVE') return suit;
+      const age = ((player.dateYear || 2026) * 52 + (player.dateWeek || 1)) - ((suit.yearFiled || 2026) * 52 + (suit.weekFiled || 1));
+      if (age < 2) return suit;
+      const eff = lawyerEffect(state.lawFirm.hiredFirmTier);
+      if (Math.random() < eff.lawsuitWinChance) {
+        notifications.push(`⚖️ Lawsuit won: "${suit.title}" dismissed by your legal team.`);
+        return { ...suit, status: 'WON' as const, resolutionNote: 'Dismissed — legal team prevailed.' };
       }
-    }
+      const settle = Math.floor(suit.demandedAmount * (state.lawFirm.hiredFirmTier === 'None' ? 1 : 0.55));
+      legalCosts += settle; weeklyExpenses += settle;
+      notifications.push(`⚖️ Lawsuit settled: "${suit.title}" for $${settle.toLocaleString()}${state.lawFirm.hiredFirmTier === 'None' ? ' (full amount — no lawyer to negotiate)' : ' (lawyer negotiated it down)'}. Bank line itemised.`);
+      return { ...suit, status: 'SETTLED' as const, resolutionNote: `Settled for $${settle.toLocaleString()}.` };
+    });
 
     // 3. Update Active PR Campaigns
     state.pr.activeCampaigns = state.pr.activeCampaigns.map((camp) => {
@@ -283,7 +296,11 @@ export class RepresentationService {
     // 4. Process Active Brand Deals
     state.brandOffers = state.brandOffers.map((offer) => {
       if (offer.status === 'ACTIVE') {
-        weeklyEarnings += offer.weeklyPayment;
+        weeklyEarnings += offer.weeklyPayment; // gross; manager commission is a bank-line expense
+        if (player.representation?.manager?.signed) {
+          const pct = normalizeManagerCommission(player.representation.manager.commissionPercent, player.representation.manager.tier || 1);
+          commissionLines.push({ role: 'Manager', name: player.representation.manager.name, percent: pct, amount: Math.floor(offer.weeklyPayment * pct / 100) });
+        }
         const rem = offer.weeksRemaining - 1;
         if (rem <= 0) {
           notifications.push(`🤝 Brand Partnership with ${offer.brandName} successfully completed!`);
@@ -304,7 +321,8 @@ export class RepresentationService {
         (b) => b.status === 'OFFER_PENDING' || b.status === 'ACTIVE'
       ).length;
 
-      if (activePendingCount < 2 && Math.random() < 0.20) {
+      const brandBoost = managerBrandBoost(player.representation?.manager?.signed ? player.representation.manager : null);
+      if (activePendingCount < 2 && Math.random() < 0.20 * brandBoost.offerChanceMult) {
         const generatedOffer = this.generateBrandOfferForPlayer(player);
         if (generatedOffer) {
           state.brandOffers.unshift(generatedOffer);
@@ -341,14 +359,15 @@ export class RepresentationService {
             notifications.push(`⏸️ ${sp.sponsorName} paused payouts while your CRITICAL scandal is active.`);
             return sp;
           }
-          let pay = sp.weeklyValue || 0;
+          const pay = sp.weeklyValue || 0;
           let mgrCut = 0;
           if (player.representation?.manager?.signed) {
-            mgrCut = Math.floor(pay * ((player.representation.manager.commissionPercent || 8) / 100));
-            pay -= mgrCut;
+            const pct = normalizeManagerCommission(player.representation.manager.commissionPercent, player.representation.manager.tier || 1);
+            mgrCut = Math.floor(pay * pct / 100);
+            commissionLines.push({ role: 'Manager', name: player.representation.manager.name, percent: pct, amount: mgrCut });
           }
-          weeklyEarnings += pay;
-          notifications.push(`💰 ${sp.sponsorName} sponsorship paid $${pay.toLocaleString()} this week${mgrCut > 0 ? ` (manager cut $${mgrCut.toLocaleString()})` : ''}.`);
+          weeklyEarnings += pay; // gross; commission expensed via bank line
+          notifications.push(`💰 ${sp.sponsorName} sponsorship paid $${pay.toLocaleString()} gross this week${mgrCut > 0 ? ` (manager commission -$${mgrCut.toLocaleString()} as bank line)` : ''}.`);
           if (sp.weeksRemaining <= 0) {
             sp.status = 'EXPIRED';
             notifications.push(`✅ Sponsorship concluded: ${sp.sponsorName}.`);
@@ -452,7 +471,7 @@ export class RepresentationService {
     state.pr.scandals.forEach((sc) => {
       if (sc.resolved) return;
       const ageWeeks = nowAbs - ((sc.yearOccurred || 2026) * 52 + (sc.weekOccurred || 1));
-      const fadeAt = sc.severity === 'CRITICAL' ? 6 : sc.severity === 'MODERATE' ? 5 : 4;
+      const fadeAt = Math.max(2, (sc.severity === 'CRITICAL' ? 6 : sc.severity === 'MODERATE' ? 5 : 4) - publicistEffect(state.pr.hiredAgencyTier).fadeWeeksCut);
       if (ageWeeks >= fadeAt) {
         sc.resolved = true;
         sc.resolutionStrategy = 'FADED';
@@ -467,7 +486,7 @@ export class RepresentationService {
     const unresolvedScandals = state.pr.scandals.filter((sc) => !sc.resolved);
     if (unresolvedScandals.length > 0) {
       const hasCritical = unresolvedScandals.some((sc) => sc.severity === 'CRITICAL');
-      const bleedRate = hasCritical ? 0.015 : 0.006;
+      const bleedRate = (hasCritical ? 0.015 : 0.006) * publicistEffect(state.pr.hiredAgencyTier).scandalBleedFactor; // publicist retainer earns its keep
       const lost = Math.floor((player.fans || 0) * bleedRate);
       if (lost > 0) {
         player.fans = Math.max(0, (player.fans || 0) - lost);
@@ -559,8 +578,8 @@ export class RepresentationService {
     // 11. Sync Media Gallery with Released Movies
     this.syncMediaGallery(state, player, releasedMovies);
 
-    const prWeeklyCost = state.pr.hiredAgencyTier !== 'None' ? state.pr.weeklyRetainerFee : 0;
-    const lawWeeklyCost = state.lawFirm.hiredFirmTier !== 'None' ? state.lawFirm.weeklyRetainerFee : 0;
+    const prWeeklyCost = prCharged;
+    const lawWeeklyCost = lawCharged;
     const fanClubDues = state.fanClub.isCreated ? state.fanClub.weeklyDuesRevenue : 0;
     const merchProfit = state.merchandise.reduce((sum, item) => sum + (item.weeklySales ? item.weeklySales * (item.sellingPrice - item.unitCost) : 0), 0);
 
@@ -575,7 +594,7 @@ export class RepresentationService {
 
     this.saveState(state);
 
-    return { weeklyEarnings, weeklyExpenses, prWeeklyCost, lawWeeklyCost, fanClubDues, merchProfit, notifications, newScandal };
+    return { weeklyEarnings, weeklyExpenses, prWeeklyCost, lawWeeklyCost, fanClubDues, merchProfit, notifications, newScandal, commissionLines, fanDelta: (player.fans || 0) - fansAtStart, legalCosts };
   }
 
   // Generate realistic Brand Offers based on player stats
@@ -593,7 +612,7 @@ export class RepresentationService {
     const chosen = BRANDS[Math.floor(Math.random() * BRANDS.length)];
     const id = `brand_offer_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
 
-    const weeklyPayment = Math.floor(300 + (player.fameXp || 0) * 12 + Math.random() * 200); // Balanced: was 180+ fame*85 (too high early)
+    const weeklyPayment = Math.floor((300 + (player.fameXp || 0) * 12 + Math.random() * 200) * managerBrandBoost(player.representation?.manager?.signed ? player.representation.manager : null).valueMult);
     const lengthWeeks = [4, 8, 12, 26][Math.floor(Math.random() * 4)];
 
     return {
@@ -936,7 +955,7 @@ export class RepresentationService {
     let pressStatement = '';
 
     if (strategy === 'LAWYER') {
-      const baseWin = lawTier === 'Beverly Hills Elite Legal' ? 0.85 : lawTier === 'Entertainment Law Boutique' ? 0.68 : lawTier === 'Solo Attorney' ? 0.52 : 0.35;
+      const baseWin = lawyerEffect(lawTier).lawsuitWinChance + 0.13; // defamation defense is lawyer's home turf
       cashCost = lawTier === 'None' ? 15000 + Math.floor(15000 * severityMult) : Math.floor(2500 + 5000 * severityMult);
       if (player.money < cashCost) {
         return { success: false, message: `Insufficient funds for legal defense ($${cashCost.toLocaleString()}).`, reputationChange: 0, fansChange: 0, cashCost };
@@ -957,12 +976,13 @@ export class RepresentationService {
         note = 'The legal battle dragged on and coverage worsened before a quiet settlement.';
       }
     } else if (strategy === 'PR') {
-      cashCost = prTier === 'None' ? 25000 + Math.floor(25000 * severityMult) : 5000 + state.pr.weeklyRetainerFee;
+      cashCost = prTier === 'None' ? 25000 + Math.floor(25000 * severityMult) : 5000; // retainer covers crisis work
       if (player.money < cashCost) {
         return { success: false, message: `Insufficient funds for a PR offensive ($${cashCost.toLocaleString()}).`, reputationChange: 0, fansChange: 0, cashCost };
       }
-      reputationChange = 4 + severityMult * 3;
-      fansChange = Math.floor((player.fans || 0) * 0.005);
+      const prPower = prTier === 'A-List PR Firm' ? 1.6 : prTier === 'Boutique Agency' ? 1.25 : prTier === 'Specialist' ? 1 : 0.7;
+      reputationChange = (4 + severityMult * 3) * prPower;
+      fansChange = Math.floor((player.fans || 0) * 0.005 * prPower);
       note = 'Your PR team blanketed the trades with friendly coverage, booked sympathetic interviews and steered the narrative.';
       pressStatement = `PR statement issued by ${prTier} on behalf of ${player.firstName} ${player.lastName}: official response to "${scandal.title}".`;
       state.pr.pressReleasesIssued += 1;

@@ -307,12 +307,17 @@ export const LawFirmView: React.FC<LawFirmViewProps> = ({
       )}
 
       {activeTab === 'LAWSUITS' && (
-        <div className="p-8 rounded-3xl border border-white/10 bg-black/40 text-center space-y-2">
-          <Gavel className="w-10 h-10 text-indigo-400 mx-auto" />
-          <h3 className="text-base font-black text-white">NO PENDING LITIGATION</h3>
-          <p className="text-xs text-gray-400 max-w-md mx-auto">
-            Your legal standing is completely clear. Contract or studio copyright disputes will automatically route here for litigation.
-          </p>
+        <div className="p-6 rounded-3xl border border-white/10 bg-black/40 space-y-3">
+          <Gavel className="w-8 h-8 text-indigo-400" />
+          {(law.lawsuits || []).length === 0 ? (
+            <><h3 className="text-base font-black text-white">NO PENDING LITIGATION</h3>
+            <p className="text-xs text-gray-400">Your legal standing is clear. Disputes route here; your lawyer defends or settles them (5% deal commission + retainer).</p></>
+          ) : (law.lawsuits || []).map((suit: any) => (
+            <div key={suit.id} className="p-3 rounded-xl bg-white/5 text-left">
+              <p className="text-xs font-black text-white">{suit.title}</p>
+              <p className="text-[11px] text-gray-400">{suit.status} · demanded ${Number(suit.demandedAmount || 0).toLocaleString()}{suit.resolutionNote ? ` · ${suit.resolutionNote}` : ' · lawyer will defend/settle within weeks'}</p>
+            </div>
+          ))}
         </div>
       )}
 
