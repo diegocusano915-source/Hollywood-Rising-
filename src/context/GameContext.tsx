@@ -69,6 +69,7 @@ import { notificationService } from '../services/notificationService';
 import { processTaxWeek, charityDeltaThisWeek, studioExpenseDeltaThisWeek, ensureTaxBaselines, loadTaxState, getTaxRecord } from '../services/taxEngine';
 import { loadBankrollState, saveBankrollState, processBankrollWeek, ensureBankrollInit } from '../services/bankrollEngine';
 import { RelationshipEngine } from '../services/relationshipService';
+import { generatePerson } from '../services/personGeneratorService';
 import { ActiveJob, TransactionRecord } from '../types/network';
 import { ScandalItem } from '../types/representation';
 
@@ -3217,12 +3218,36 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // MANDATORY FAILSAFE: Guarantee Minimum 2 Principal Roles, 2 Supporting Roles, 1 Minor Role EVERY WEEK
     updatedCallboard = validateAndEnforceCallboardRoster(updatedCallboard, p.fameXp);
 
-    // 9. Relationships — weeks tick, pregnancies advance, births fire
+    // 9. Relationships realistic — neglect/arguments/jealousy/cheating,
+    // secret paparazzi, shipping, co-star chemistry, family economics,
+    // kids aging/school, spouse career, child support, pregnancies/births.
+    // Deltas feed the single-source reconciliation below (money/fans/fame).
+    let relMoneyDelta = 0;
+    let relFansDelta = 0;
+    let relFameDelta = 0;
     const birthsThisWeek: Array<{ motherName: string; child: any }> = [];
-    const updatedRelationships = saveData.relationships.map(rel => {
-      if (rel.stage === 'Stranger') return rel;
-      let next = { ...rel, weeksInCurrentStage: rel.weeksInCurrentStage + 1 };
-      // Pregnancy countdown → birth (real ChildRecord with the chosen name)
+    const filmingProjects = updatedBookedProjects.filter((b) => !b.isFilmingComplete && (b.status === 'Filming' || (b.weeksRemaining || 0) > 0));
+    const isFilming = filmingProjects.length > 0;
+    const socialFollowersNow = getSocialFollowers();
+    const hasPartnerNow = saveData.relationships.some((r) => ['Exclusive', 'Partner', 'Engaged', 'Married', 'Family'].includes(r.stage));
+    let updatedRelationships = saveData.relationships.map((rel) => {
+      const tick = RelationshipEngine.tickWeek(p, rel, { filming: isFilming, socialFollowers: socialFollowersNow, yearRolled: birthdayThisWeek });
+      relMoneyDelta += tick.moneyDelta;
+      relFansDelta += tick.fansDelta;
+      relFameDelta += tick.fameDelta;
+      if (tick.energyDelta) currentEnergy = Math.max(0, currentEnergy + tick.energyDelta);
+      for (const ev of tick.events) {
+        worldNews.push(`💔 ${ev.title}: ${ev.description}`);
+        if (['ARGUMENT', 'CHEATING', 'PAPARAZZI', 'NEGLECT', 'CHEATING_TEMPTATION', 'CHILD_BIRTHDAY'].includes(ev.kind)) {
+          newInboxMessages.unshift({
+            id: `msg_rel_${ev.kind}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            category: 'RELATIONSHIPS', sender: tick.npc.name, senderRole: tick.npc.occupation,
+            senderAvatar: tick.npc.avatar, subject: ev.title, body: ev.description,
+            date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+          });
+        }
+      }
+      let next = tick.npc;
       if (next.pregnancy) {
         const res = RelationshipEngine.advancePregnancy(p, next);
         next = res.updatedNpc;
@@ -3234,6 +3259,28 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return next;
     });
 
+    // Co-star romance: one fictional co-star per filming production,
+    // chemistry builds on set, buzz nudges the movie's hype (honest, small).
+    for (const proj of filmingProjects) {
+      let coStar = proj.coStarNpcId ? updatedRelationships.find((r) => r.id === proj.coStarNpcId) : undefined;
+      if (!coStar) {
+        coStar = { ...generatePerson({ preference: p.datingProfile?.preference, excludeNames: updatedRelationships.map((r) => r.name), occupation: 'Actor' }), stage: 'Acquaintance' as const, relationshipLevel: 20, trustLevel: 30, coStarProjectTitle: proj.movieTitle };
+        updatedRelationships = [...updatedRelationships, coStar];
+        proj.coStarNpcId = coStar.id;
+        worldNews.push(`🎬 You are filming "${proj.movieTitle}" opposite ${coStar.name}.`);
+      }
+      const cs = RelationshipEngine.coStarTick(p, coStar, proj.movieTitle, { hasPartner: hasPartnerNow, socialFollowers: socialFollowersNow });
+      updatedRelationships = updatedRelationships.map((r) => (r.id === cs.npc.id ? cs.npc : r));
+      proj.coStarChemistry = RelationshipEngine.chemistry(p, cs.npc);
+      proj.hypeScore = Math.max(0, Math.min(100, (proj.hypeScore || 40) + cs.buzzDelta));
+      proj.socialBuzz = Math.max(0, (proj.socialBuzz || 0) + cs.buzzDelta);
+      if (cs.event) {
+        worldNews.push(`🎬 ${cs.event.title}: ${cs.event.description}`);
+        relFansDelta += cs.event.fansDelta;
+        relFameDelta += cs.event.fameDelta;
+      }
+    }
+
     for (const birth of birthsThisWeek) {
       newInboxMessages.unshift({
         id: `msg_birth_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -3241,7 +3288,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sender: `${birth.motherName}`,
         senderRole: 'Family',
         subject: `👶 IT'S A ${birth.child.gender === 'Male' ? 'BOY' : birth.child.gender === 'Female' ? 'GIRL' : 'BABY'}! Welcome ${birth.child.name}`,
-        body: `${birth.motherName} gave birth this week!\n\n• Name: ${birth.child.name}\n• Gender: ${birth.child.gender}\n• Born: Week ${newWeek}, ${newYear}\n\nCongratulations — your family just grew. Visit Relationships → Family to watch ${birth.child.name} grow.`,
+        body: `${birth.motherName} gave birth this week!\n\n• Name: ${birth.child.name}\n• Gender: ${birth.child.gender}\n• Born: Week ${newWeek}, ${newYear}\n\nCongratulations — your family just grew. Visit Relationships → Family to watch ${birth.child.name} grow, choose schooling, and see family costs.`,
         date: dateInfo.fullDateText,
         read: false,
         dateWeek: newWeek,
@@ -3401,6 +3448,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hubIncomeThisWeek +
       interviewFeeIncomeThisWeek +
       bankrollIncomeThisWeek +
+      Math.max(0, relMoneyDelta) +
       socialBankPayoutsCredited;
 
     // Calculate real mid-week expenses incurred from transaction history during current week
@@ -3419,6 +3467,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       advisorExpensesThisWeek +
       healthExpensesThisWeek +
       loanRepaymentExpensesThisWeek +
+      Math.max(0, -relMoneyDelta) +
       negBusinessLoss;
 
     const totalWeeklyExpenses = midWeekExpensesThisWeek + endOfWeekExpensesThisWeek;
@@ -3560,10 +3609,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const rawWeeklyFame = fameGainedThisWeek || 0;
     fameGainedThisWeek = rawWeeklyFame > 0 ? Math.max(1, Math.floor(rawWeeklyFame * FAME_XP_MULTIPLIER)) : 0;
 
+    fansGainedThisWeek += relFansDelta;
+    if (relFameDelta > 0) fameGainedThisWeek += relFameDelta;
     // Apply exact single-source-of-truth values to Player
     p.money = Math.max(0, startMoney + netWeeklyChange);
-    p.fans = startFans + fansGainedThisWeek;
-    p.fameXp = startFame + fameGainedThisWeek;
+    p.fans = Math.max(0, startFans + fansGainedThisWeek);
+    p.fameXp = Math.max(0, startFame + fameGainedThisWeek + Math.min(0, relFameDelta));
 
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
@@ -4056,73 +4107,64 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
-  // Dating Profile Setup
+  // Dating Profile Setup — preference filters the matchmaking pool for real:
+  // stranger candidates are regenerated to match it; connections/exes stay.
   const setupDatingProfile = (gender: Gender, age: number, country: string, preference: 'Men' | 'Women' | 'Everyone') => {
     soundService.playClick();
-    const updatedPlayer: Player = {
-      ...saveData.player,
-      datingProfile: {
-        gender,
-        age,
-        country,
-        preference,
-        created: true,
-      },
-    };
+    const kept = saveData.relationships.filter((r) => r.stage !== 'Stranger' || r.isEx);
+    const fresh = generateNpcProfiles(Math.max(8, 12 - kept.length), {
+      preference, excludeNames: kept.map((r) => r.name),
+    });
     updateSave({
       ...saveData,
-      player: updatedPlayer,
+      player: { ...saveData.player, gender, datingProfile: { gender, age, country, preference, created: true } },
+      relationships: [...kept, ...fresh],
     });
   };
 
-  // Interact with NPC (Interested or Pass)
+  // Interact with NPC — Pass refreshes with a NEW person (never a clone);
+  // Interested goes through the match engine (declines are real, no
+  // guaranteed match, no corrupted 'Match' stage).
   const interactNpc = (npcId: string, action: 'Interested' | 'Pass') => {
     soundService.playClick();
-
+    const target = saveData.relationships.find((n) => n.id === npcId);
+    if (!target) return;
+    const others = saveData.relationships.filter((n) => n.id !== npcId);
     if (action === 'Pass') {
-      // Remove passed NPC and add new candidate
-      const filtered = saveData.relationships.filter(n => n.id !== npcId);
-      const newCandidate = generateNpcProfiles(1)[0];
-      updateSave({
-        ...saveData,
-        relationships: [...filtered, newCandidate],
-      });
+      const fresh = generateNpcProfiles(1, {
+        preference: saveData.player.datingProfile?.preference,
+        excludeNames: saveData.relationships.map((n) => n.name),
+      })[0];
+      updateSave({ ...saveData, relationships: [...others, fresh] });
       return;
     }
-
-    // Interested -> Match attempt!
-    const target = saveData.relationships.find(n => n.id === npcId);
-    if (!target) return;
-
-    const updatedRels = saveData.relationships.map(n => {
-      if (n.id === npcId) {
-        return {
-          ...n,
-          stage: 'Match' as const,
-          relationshipLevel: 25,
-        };
-      }
-      return n;
+    const res = RelationshipEngine.processMatchAttempt(saveData.player, target, {
+      hasSpouse: saveData.relationships.some((r) => r.stage === 'Married' || r.stage === 'Family'),
+      hasPartner: saveData.relationships.some((r) => ['Exclusive', 'Partner', 'Engaged'].includes(r.stage)),
     });
-
-    // Send match message to inbox
-    const newInboxMsg: InboxMessage = {
-      id: `msg_match_${Date.now()}`,
-      category: 'RELATIONSHIPS',
-      sender: target.name,
-      senderRole: target.occupation,
-      senderAvatar: target.avatar,
-      subject: `It's a Match with ${target.name}!`,
-      body: `Hey there! I saw your profile on Hollywood Dating and loved your passion for cinema. Let's get to know each other!`,
-      date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`,
-      read: false,
-    };
-
-    updateSave({
-      ...saveData,
-      relationships: updatedRels,
-      inbox: [newInboxMsg, ...saveData.inbox],
-    });
+    if (res.status === 'ACCEPTED') {
+      const msg: InboxMessage = {
+        id: `msg_match_${Date.now()}`, category: 'RELATIONSHIPS', sender: target.name,
+        senderRole: target.occupation, senderAvatar: target.avatar,
+        subject: `It's a Match with ${target.name}!`,
+        body: `Hey! I saw your profile and liked what I saw. ${res.message} Let's get to know each other — no rush, no guarantees.`,
+        date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`, read: false,
+      };
+      updateSave({ ...saveData, relationships: [...others, res.updatedNpc], inbox: [msg, ...saveData.inbox] });
+    } else {
+      // Declined/busy/etc: they leave the pool, a fresh candidate arrives.
+      const fresh = generateNpcProfiles(1, {
+        preference: saveData.player.datingProfile?.preference,
+        excludeNames: saveData.relationships.map((n) => n.name),
+      })[0];
+      const msg: InboxMessage = {
+        id: `msg_nomatch_${Date.now()}`, category: 'RELATIONSHIPS', sender: 'Star Match',
+        senderRole: 'Matchmaking', senderAvatar: target.avatar,
+        subject: `No match with ${target.name}`, body: res.message,
+        date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`, read: false,
+      };
+      updateSave({ ...saveData, relationships: [...others, fresh], inbox: [msg, ...saveData.inbox] });
+    }
   };
 
   // Send Gift to NPC
@@ -4138,9 +4180,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       money: saveData.player.money - gift.price,
     };
 
+    let giftBoostApplied = gift.affinityBoost;
     const updatedRels = saveData.relationships.map(rel => {
       if (rel.id === npcId) {
-        const newLevel = Math.min(100, rel.relationshipLevel + gift.affinityBoost);
+        const nowAbs = (saveData.player.dateYear || 2026) * 52 + (saveData.player.dateWeek || 1);
+        const repeatGift = rel.lastGiftId === gift.id && nowAbs - (rel.lastGiftAbsWeek ?? -99) <= 2;
+        giftBoostApplied = Math.max(1, Math.round(gift.affinityBoost * (repeatGift ? 0.35 : 1) * 0.5));
+        const newLevel = Math.min(100, rel.relationshipLevel + giftBoostApplied);
         // Gifts raise affinity ONLY — stage advancement goes exclusively
         // through RelationshipEngine.advanceStage (its gates check affinity,
         // trust, compatibility AND weeks). No more fake 'Match'/'Chatting'
@@ -4148,6 +4194,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return {
           ...rel,
           relationshipLevel: newLevel,
+          lastGiftId: gift.id,
+          lastGiftAbsWeek: (saveData.player.dateYear || 2026) * 52 + (saveData.player.dateWeek || 1),
+          lastInteractionAbsWeek: (saveData.player.dateYear || 2026) * 52 + (saveData.player.dateWeek || 1),
         };
       }
       return rel;
@@ -4174,116 +4223,61 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       relationships: updatedRels,
     });
 
-    return { success: true, message: `Sent ${gift.name}! Relationship boosted (+${gift.affinityBoost}).` };
+    return { success: true, message: `Sent ${gift.name}! Affinity +${giftBoostApplied} (gifts alone never advance a stage).` };
   };
 
-  // Propose Marriage
+  // Propose — engine gates (stage, weeks, trust, prenup decision, one
+  // spouse). Acceptance means ENGAGED; the wedding is a separate paid step.
   const proposeMarriage = (
     venue: 'Church' | 'Beach' | 'Luxury Hotel' | 'Private Estate',
     ringValue: number,
     hasPrenup: boolean
   ) => {
-    if (saveData.player.money < ringValue) {
-      return { success: false, message: 'Not enough cash to purchase this engagement ring!' };
-    }
-
-    const partner = saveData.relationships.find(r => r.id === selectedNpcId);
+    const partner = saveData.relationships.find((r) => r.id === selectedNpcId)
+      || saveData.relationships.find((r) => r.stage === 'Partner' || r.stage === 'Exclusive');
     if (!partner) return { success: false, message: 'No partner selected.' };
-
-    // Rules: Must have dated min 104 weeks (2 in-game years) or high affinity
-    if (partner.weeksInCurrentStage < 50 && partner.relationshipLevel < 85) {
-      return { success: false, message: 'You need to build a stronger relationship foundation before proposing!' };
-    }
-
+    if (saveData.player.money < ringValue) return { success: false, message: 'Not enough cash for this ring.' };
+    const withPrenup = hasPrenup && partner.prenupTerms?.status !== 'AGREED'
+      ? { ...partner, prenupTerms: { protectCash: true, protectSavings: true, protectBusinesses: true, protectRealEstate: true, protectInvestments: true, protectRoyalties: true, protectLuxuryAssets: false, protectFutureEarnings: true, protectInheritance: true, protectDebtResponsibility: true, status: 'AGREED' as const } }
+      : !hasPrenup && !partner.prenupTerms
+        ? { ...partner, prenupTerms: { protectCash: false, protectSavings: false, protectBusinesses: false, protectRealEstate: false, protectInvestments: false, protectRoyalties: false, protectLuxuryAssets: false, protectFutureEarnings: false, protectInheritance: false, protectDebtResponsibility: false, status: 'SKIPPED' as const } }
+        : partner;
+    const res = RelationshipEngine.evaluateProposal(saveData.player, withPrenup, ringValue, {
+      hasSpouse: saveData.relationships.some((r) => r.stage === 'Married' || r.stage === 'Family'),
+    });
+    if (!res.accepted) return { success: false, message: res.message };
     soundService.playFanfare();
-
-    const updatedPlayer: Player = {
-      ...saveData.player,
-      money: saveData.player.money - ringValue,
-      activeRelationshipId: partner.id,
-      weddingVenue: venue,
-      engagementRingValue: ringValue,
-      hasPrenup,
-    };
-
-    const updatedRels = saveData.relationships.map(r => {
-      if (r.id === partner.id) {
-        return {
-          ...r,
-          stage: 'Married' as const,
-          relationshipLevel: 100,
-        };
-      }
-      return r;
-    });
-
-    const newInboxMsg: InboxMessage = {
-      id: `msg_wedding_${Date.now()}`,
-      category: 'RELATIONSHIPS',
-      sender: partner.name,
-      senderRole: 'Spouse',
-      senderAvatar: partner.avatar,
-      subject: `MARRIED AT ${venue.toUpperCase()}!`,
-      body: `Today we officially tied the knot at the ${venue}! Thank you for making our wedding day unforgettable.`,
-      date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`,
-      read: false,
-    };
-
-    const netState = NetworkService.loadState(updatedPlayer);
-    if (!netState.bankAccount) {
-      netState.bankAccount = { checkingBalance: updatedPlayer.money, transactionHistory: [] } as any;
-    }
-    if (!netState.bankAccount.transactionHistory) netState.bankAccount.transactionHistory = [];
-    netState.bankAccount.transactionHistory.unshift({
-      id: `tx_ring_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      description: `Engagement Ring Purchase`,
-      amount: -ringValue,
-      type: 'EXPENSE',
-      category: 'PERSONAL',
-      week: saveData.player.dateWeek || 1,
-    });
-    NetworkService.saveState(netState);
-
     updateSave({
       ...saveData,
-      player: updatedPlayer,
-      relationships: updatedRels,
-      inbox: [newInboxMsg, ...saveData.inbox],
+      player: { ...saveData.player, money: saveData.player.money - ringValue, weddingVenue: venue, engagementRingValue: ringValue, hasPrenup: withPrenup.prenupTerms?.status === 'AGREED' },
+      relationships: saveData.relationships.map((r) => r.id === partner.id
+        ? { ...withPrenup, stage: 'Engaged' as const, weeksInCurrentStage: 0 }
+        : r),
+      inbox: [{
+        id: `msg_engaged_${Date.now()}`, category: 'RELATIONSHIPS' as const, sender: partner.name,
+        senderRole: 'Fiancé(e)', senderAvatar: partner.avatar,
+        subject: `ENGAGED to ${partner.name}!`,
+        body: `${res.message} Ring: $${ringValue.toLocaleString()}. Planned venue: ${venue} (wedding costs extra — host it after 4+ weeks engaged). Prenup: ${withPrenup.prenupTerms?.status}.`,
+        date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`, read: false,
+      }, ...saveData.inbox],
     });
-
-    return { success: true, message: `Congratulations! You are officially married to ${partner.name}!` };
+    return { success: true, message: `Engaged to ${partner.name}! Host the ${venue} wedding after 4+ weeks.` };
   };
 
-  // Have Child
+  // Have Child — no instant baby: conception roll with your spouse, then a
+  // 36-40 week pregnancy, then birth. School choice is stored as preference.
   const haveChild = (schoolType: 'Public School' | 'Private School' | 'Boarding School' | 'University') => {
+    const spouse = saveData.relationships.find((r) => r.stage === 'Married' || r.stage === 'Family');
+    if (!spouse) return { success: false, message: 'You need a spouse first — children follow marriage.' };
+    const res = RelationshipEngine.tryConceive(saveData.player, spouse, '', Math.random() < 0.5 ? 'Female' : 'Male');
+    if (!res.success || !res.updatedNpc) return { success: false, message: res.message };
     soundService.playFanfare();
-
-    const currentChildCount = saveData.player.childrenCount || 0;
-    const updatedPlayer: Player = {
-      ...saveData.player,
-      childrenCount: currentChildCount + 1,
-      childrenSchoolType: schoolType,
-    };
-
-    const newInboxMsg: InboxMessage = {
-      id: `msg_child_${Date.now()}`,
-      category: 'RELATIONSHIPS',
-      sender: 'Hollywood Family Hospital',
-      senderRole: 'Family Department',
-      senderAvatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=150',
-      subject: 'WELCOME TO THE FAMILY!',
-      body: `Congratulations on the birth of your child! Enrolled in ${schoolType}.`,
-      date: `Week ${saveData.player.dateWeek}, ${saveData.player.dateYear}`,
-      read: false,
-    };
-
     updateSave({
       ...saveData,
-      player: updatedPlayer,
-      inbox: [newInboxMsg, ...saveData.inbox],
+      player: { ...saveData.player, childrenSchoolType: schoolType },
+      relationships: saveData.relationships.map((r) => (r.id === spouse.id ? res.updatedNpc! : r)),
     });
-
-    return { success: true, message: `Congratulations! Welcomed a new child into your Hollywood family!` };
+    return { success: true, message: `${res.message} Preferred schooling: ${schoolType} (costs apply weekly once born).` };
   };
 
   // Inbox management

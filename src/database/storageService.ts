@@ -17,6 +17,7 @@ import {
 } from '../types/game';
 import { generateWeeklyCourses } from './actingSchoolDatabase';
 import { ensureAwardsState } from '../services/awardsRealisticService';
+import { generatePeople, repairRoster, portraitForName, DatingPreference, Rng } from '../services/personGeneratorService';
 
 const STORAGE_KEY_PREFIX = 'hollywood_rising_slot_';
 
@@ -470,45 +471,16 @@ export function generateInitialInbox(): InboxMessage[] {
   ];
 }
 
-export function generateNpcProfiles(count: number = 8): NpcProfile[] {
-  const names = [
-    'Aria Vance', 'Julian Hayes', 'Sienna Brooks', 'Leo Sterling',
-    'Maya Lin', 'Sebastian Cole', 'Camila Reyes', 'Dante Rossi',
-    'Gemma Heart', 'Oliver Knight', 'Chloe Bennett', 'Xavier Reed',
-  ];
-  const occupations = ['Film Director', 'Screenwriter', 'Celebrity Photographer', 'Fashion Designer', 'Cinematographer', 'Stunt Coordinator', 'Indie Producer', 'Talent Agent'];
-  const avatars = [
-    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=300',
-    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=300',
-    'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=300',
-    'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=300',
-    'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=300',
-    'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&q=80&w=300',
-  ];
-
-  const profiles: NpcProfile[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const name = names[i % names.length];
-    profiles.push({
-      id: `npc_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-      name,
-      avatar: avatars[i % avatars.length],
-      gender: i % 2 === 0 ? 'Female' : 'Male',
-      age: Math.floor(21 + Math.random() * 12),
-      country: 'United States',
-      occupation: occupations[i % occupations.length],
-      biography: `Passionate ${occupations[i % occupations.length].toLowerCase()} based in West Hollywood. Passionate about art, cinema, and fine dining.`,
-      personality: i % 2 === 0 ? 'Charming' : 'Confident',
-      lifestyle: 'Active, Hollywood Socialite, Coffee Connoisseur',
-      relationshipGoals: 'Long-term partnership with a driven creative.',
-      relationshipLevel: 0,
-      stage: 'Stranger',
-      weeksInCurrentStage: 0,
-    });
-  }
-
-  return profiles;
+/**
+ * Matchmaking pool from the ONE person generator: gender → name → portrait
+ * are generated together (never mismatched), the player's dating preference
+ * filters the pool, and excluded names never reappear (no Aria clones).
+ */
+export function generateNpcProfiles(
+  count: number = 8,
+  opts: { preference?: DatingPreference; excludeNames?: Iterable<string>; rng?: Rng } = {},
+): NpcProfile[] {
+  return generatePeople(count, opts);
 }
 
 export interface SaveSlotSummary {
@@ -603,6 +575,13 @@ export class StorageService {
           if (parsed.player.publicReputation === undefined) parsed.player.publicReputation = 50;
           if (parsed.player.criticReputation === undefined) parsed.player.criticReputation = 50;
 
+          // Relationships migration: repair mismatched portraits/stages,
+          // dedupe clone candidates, keep all progress/children/history.
+          parsed.relationships = repairRoster(parsed.relationships || [], parsed.player.datingProfile?.preference);
+          // Representation portraits are gender-matched by name too.
+          const rep: any = parsed.player.representation;
+          if (rep?.agent?.name) rep.agent = { ...rep.agent, avatarUrl: portraitForName(rep.agent.name, rep.agent.id || rep.agent.name) };
+          if (rep?.manager?.name) rep.manager = { ...rep.manager, avatarUrl: portraitForName(rep.manager.name, rep.manager.id || rep.manager.name) };
           parsed.callboard = validateAndEnforceCallboardRoster(parsed.callboard || [], parsed.player.fameXp || 0);
           return parsed;
         }
@@ -635,7 +614,7 @@ export class StorageService {
       bookedProjects: [],
       releasedMovies: [],
       inbox: generateInitialInbox(),
-      relationships: generateNpcProfiles(8),
+      relationships: generateNpcProfiles(8, { preference: newPlayer.datingProfile?.preference }),
       settings: {
         ...DEFAULT_SETTINGS,
         activeSlot: slot,

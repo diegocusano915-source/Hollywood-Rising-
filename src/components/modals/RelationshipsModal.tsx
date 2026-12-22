@@ -9,9 +9,9 @@
 import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { X, Heart, XCircle, Gift, Scale, Crown, Baby, ChevronLeft } from 'lucide-react';
-import { GIFT_ITEMS } from '../../database/storageService';
+import { GIFT_ITEMS, generateNpcProfiles } from '../../database/storageService';
 import { Gender, GiftItem, NpcProfile, PrenupTerms } from '../../types/game';
-import { RelationshipEngine, RELATIONSHIP_ACTIVITIES, CONVERSATION_TOPICS } from '../../services/relationshipService';
+import { RelationshipEngine, RELATIONSHIP_ACTIVITIES, CONVERSATION_TOPICS, SCHOOL_WEEKLY_COST, SCHOOL_EFFECT, WEDDING_VENUES } from '../../services/relationshipService';
 
 const STAGE_LADDER = ['Acquaintance', 'Friend', 'Close Friend', 'Dating', 'Exclusive', 'Partner', 'Engaged', 'Married'] as const;
 
@@ -71,8 +71,15 @@ export const RelationshipsModal: React.FC = () => {
 
   // ---------- actions ----------
   const handleMatch = (c: NpcProfile) => {
-    const res = RelationshipEngine.processMatchAttempt(player, c);
-    updateNpc(res.updatedNpc);
+    const res = RelationshipEngine.processMatchAttempt(player, c, {
+      hasSpouse: relationships.some((r) => r.stage === 'Married' || r.stage === 'Family'),
+      hasPartner: relationships.some((r) => ['Exclusive', 'Partner', 'Engaged'].includes(r.stage)),
+    });
+    if (res.status === 'ACCEPTED') { updateNpc(res.updatedNpc); setSelectedNpcId(c.id); }
+    else {
+      const fresh = generateNpcProfiles(1, { preference: player.datingProfile?.preference, excludeNames: relationships.map((r) => r.name) })[0];
+      updateSave({ ...saveData, relationships: [...relationships.filter((r) => r.id !== c.id), fresh] });
+    }
     showFb(res.message, res.status === 'ACCEPTED');
   };
 
@@ -83,7 +90,7 @@ export const RelationshipsModal: React.FC = () => {
 
   const handleActivity = (act: typeof RELATIONSHIP_ACTIVITIES[0]) => {
     if (!selectedNpc) return;
-    const res = RelationshipEngine.performActivity(player, selectedNpc, act);
+    const res = RelationshipEngine.performActivity(player, selectedNpc, act, { filming: (saveData.bookedProjects || []).some((b: any) => !b.isFilmingComplete && b.status === 'Filming'), socialFollowers: game.socialFollowers || 0 });
     if (!res.success) { showFb(res.message, false); return; }
     if (res.updatedNpc) updateNpc(res.updatedNpc, res.updatedPlayer);
     showFb(res.message);
@@ -123,10 +130,11 @@ export const RelationshipsModal: React.FC = () => {
 
   const handlePropose = () => {
     if (!selectedNpc) return;
-    if ((selectedNpc.prenupTerms?.status || 'NOT_STARTED') !== 'AGREED') {
-      showFb('Your partner must AGREE to a prenup first — visit the prenup builder below.', false);
+    if (!['AGREED', 'SKIPPED'].includes(selectedNpc.prenupTerms?.status || 'NOT_STARTED')) {
+      showFb('Decide the prenup first — agree terms or explicitly skip (skip = half your assets at risk in divorce).', false);
       return;
     }
+    if (relationships.some((r) => r.stage === 'Married' || r.stage === 'Family')) { showFb('You already have a spouse.', false); return; }
     if (player.money < ringCost) { showFb(`Ring costs $${ringCost.toLocaleString()}.`, false); return; }
     const res = RelationshipEngine.evaluateProposal(player, selectedNpc, ringCost);
     if (!res.accepted) { showFb(res.message, false); return; }
@@ -146,24 +154,35 @@ export const RelationshipsModal: React.FC = () => {
 
   const handleWedding = () => {
     if (!selectedNpc) return;
-    if (selectedNpc.stage !== 'Engaged') { showFb('Propose first — the wedding follows the engagement.', false); return; }
-    if ((selectedNpc.weeksInCurrentStage || 0) < 4) {
-      showFb(`Weddings need planning time — ${4 - (selectedNpc.weeksInCurrentStage || 0)} more week(s) engaged first.`, false);
-      return;
-    }
-    const venueCost = venue === 'Church' ? 10000 : venue === 'Beach' ? 25000 : venue === 'Luxury Hotel' ? 50000 : 100000;
-    if (player.money < venueCost) { showFb(`Venue costs $${venueCost.toLocaleString()}.`, false); return; }
-    updateNpc({
-      ...selectedNpc,
-      stage: 'Married',
-      weeksInCurrentStage: 0,
-      relationshipLevel: 100,
-      history: [...(selectedNpc.history || []), {
-        id: `wed_${Date.now()}`, type: 'WEDDING' as any, title: 'Official Hollywood Wedding',
-        description: `Married at the ${venue}.`, timestamp: `Week ${player.dateWeek}, ${player.dateYear}`,
-      }],
-    }, { money: player.money - venueCost, activeRelationshipId: selectedNpc.id, weddingVenue: venue });
-    showFb(`💒 You and ${selectedNpc.name} are officially married! Family unlocks now.`);
+    const res = RelationshipEngine.hostWedding(player, selectedNpc, venue, {
+      hasSpouse: relationships.some((r) => r.id !== selectedNpc.id && (r.stage === 'Married' || r.stage === 'Family')),
+      socialFollowers: game.socialFollowers || 0,
+    });
+    showFb(res.message, res.success);
+    if (res.success && res.updatedNpc) updateNpc(res.updatedNpc, res.updatedPlayer);
+  };
+
+  const handlePublicToggle = (status: 'secret' | 'public') => {
+    if (!selectedNpc) return;
+    const res = RelationshipEngine.setPublicStatus(player, selectedNpc, status, game.socialFollowers || 0);
+    showFb(res.message, res.success);
+    if (res.success && res.updatedNpc) updateNpc(res.updatedNpc, { fans: Math.max(0, (player.fans || 0) + res.fansDelta), fameXp: Math.max(0, (player.fameXp || 0) + res.fameDelta) });
+  };
+
+  const handleDivorce = () => {
+    if (!selectedNpc) return;
+    if (!window.confirm(`Divorce ${selectedNpc.name}? Settlement honours your prenup (${selectedNpc.prenupTerms?.status || 'none'}); custody/support apply if you have kids.`)) return;
+    const res = RelationshipEngine.processDivorce(player, selectedNpc, { socialFollowers: game.socialFollowers || 0 });
+    showFb(res.message, res.success);
+    if (res.success && res.updatedNpc) updateNpc(res.updatedNpc, res.updatedPlayer);
+  };
+
+  const handleSkipPrenup = () => {
+    if (!selectedNpc) return;
+    const skipped: PrenupTerms = { protectCash: false, protectSavings: false, protectBusinesses: false, protectRealEstate: false, protectInvestments: false, protectRoyalties: false, protectLuxuryAssets: false, protectFutureEarnings: false, protectInheritance: false, protectDebtResponsibility: false, status: 'SKIPPED', npcNotes: 'No prenup — divorce would split marital assets ~50/50.' };
+    setPrenup(skipped);
+    updateNpc({ ...selectedNpc, prenupTerms: skipped });
+    showFb('Prenup skipped. Romantic — and expensive if it ends.', false);
   };
 
   const handleConceive = () => {
@@ -266,7 +285,15 @@ export const RelationshipsModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           {/* ================= DISCOVER ================= */}
           {tab === 'DISCOVER' && (
-            candidates.length === 0 ? (
+            <>
+            <div className="flex items-center gap-1.5 rounded-xl bg-black/40 border border-white/10 px-2.5 py-2">
+              <span className="text-[7.5px] font-black text-gray-400">SEEKING</span>
+              {(['Women', 'Men', 'Everyone'] as const).map((pref) => (
+                <button key={pref} onClick={() => { setupDatingProfile(player.gender, player.age, player.country, pref); showFb(`Pool refreshed — now seeking ${pref}.`); }}
+                  className={`flex-1 py-1.5 rounded-lg text-[8px] font-black cursor-pointer ${player.datingProfile?.preference === pref ? 'bg-rose-500 text-white' : 'bg-white/5 text-gray-400 border border-white/10'}`}>{pref}</button>
+              ))}
+            </div>
+            {candidates.length === 0 ? (
               <div className="text-center py-12">
                 <Heart className="w-10 h-10 mx-auto text-gray-700 animate-pulse" />
                 <p className="text-[11px] text-gray-400 font-bold mt-3">Reviewed everyone for now.</p>
@@ -275,7 +302,8 @@ export const RelationshipsModal: React.FC = () => {
             ) : (
               (() => {
                 const prep = RelationshipEngine.ensureNpcTraits(candidates[0]);
-                const comp = RelationshipEngine.calculateCompatibility(player, prep);
+                const breakdown = RelationshipEngine.compatibilityBreakdown(player, prep);
+                const comp = breakdown.score;
                 return (
                   <div className="rounded-2xl overflow-hidden border border-white/12">
                     <div className="h-64 relative" style={{ background: 'linear-gradient(150deg,#2d1a26,#140a10)' }}>
@@ -288,7 +316,7 @@ export const RelationshipsModal: React.FC = () => {
                       </div>
                       <div className="absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-[#0d0710] to-transparent">
                         <h3 className="text-lg font-black text-white">{prep.name}, <span className="text-rose-400">{prep.age}</span></h3>
-                        <p className="text-[8.5px] text-gray-300">{prep.occupation} · {prep.country}</p>
+                        <p className="text-[8.5px] text-gray-300">{prep.occupation} · {prep.country} · {prep.gender} · {prep.fameTier} fame</p>
                       </div>
                     </div>
                     <div className="p-3 bg-black/40 space-y-2">
@@ -299,6 +327,11 @@ export const RelationshipsModal: React.FC = () => {
                         <span className="text-[7px] font-black px-2.5 py-1 rounded-full bg-white/5 text-gray-400 border border-white/10">{prep.relationshipGoals}</span>
                       </div>
                       <p className="text-[9px] text-gray-400 italic leading-relaxed">"{prep.biography}"</p>
+                      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2 space-y-0.5">
+                        <b className="text-[7px] font-black text-rose-300 tracking-wider block">WHY {comp}% FIT — REAL REASONS</b>
+                        {breakdown.reasons.map((r) => <p key={r} className="text-[7.5px] text-gray-400">• {r}</p>)}
+                        <p className="text-[7px] text-gray-600">Values: {(prep.values || []).join(' · ')} · Seeking: {prep.orientation} · Your preference: {player.datingProfile?.preference}</p>
+                      </div>
                       <div className="flex gap-4 justify-center pt-1">
                         <button onClick={() => handlePass(prep)} className="w-12 h-12 rounded-full bg-white/8 border border-white/15 flex items-center justify-center cursor-pointer hover:bg-white/15">
                           <XCircle className="w-5 h-5 text-gray-400" />
@@ -312,7 +345,8 @@ export const RelationshipsModal: React.FC = () => {
                   </div>
                 );
               })()
-            )
+            )}
+            </>
           )}
 
           {/* ================= PEOPLE ================= */}
@@ -353,6 +387,22 @@ export const RelationshipsModal: React.FC = () => {
                 </div>
               )}
 
+              {relationships.filter((r) => r.isEx).length > 0 && (
+                <div className="rounded-2xl border border-white/10 bg-black/40 p-3 space-y-1.5">
+                  <b className="text-[8px] font-black text-gray-400 tracking-wider block">EXES — THEY REMEMBER</b>
+                  {relationships.filter((r) => r.isEx).map((ex) => (
+                    <div key={ex.id} className="flex gap-2 items-center">
+                      <img src={ex.avatar} alt="" className="w-8 h-8 rounded-lg object-cover border border-white/15" />
+                      <div className="flex-1 min-w-0">
+                        <b className="text-[9px] text-white block truncate">{ex.name}</b>
+                        <span className="text-[6.5px] text-gray-500">{ex.exMemory?.wasMarried ? 'Ex-spouse' : 'Ex'} · {ex.exMemory?.reason} · hostility {ex.exMemory?.hostility}{ex.childSupportWeekly ? ` · support $${ex.childSupportWeekly.toLocaleString()}/wk` : ''}</span>
+                      </div>
+                      <button onClick={() => { const res = RelationshipEngine.rekindle(player, ex); showFb(res.message, res.success); if (res.success && res.updatedNpc) { updateNpc(res.updatedNpc); setSelectedNpcId(ex.id); } }}
+                        className="px-2 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-400/30 text-[7px] font-black cursor-pointer shrink-0">REKINDLE?</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {/* ladder + gates for the selected person */}
               {selectedNpc && (
                 <>
@@ -379,6 +429,17 @@ export const RelationshipsModal: React.FC = () => {
                     <div className="bg-black/40 rounded-lg p-2"><span className="text-[6px] text-gray-500 block">TRUST</span><b className="text-[12px] text-emerald-400">{selectedNpc.trustLevel || 0}%</b></div>
                     <div className="bg-black/40 rounded-lg p-2"><span className="text-[6px] text-gray-500 block">COMPAT</span><b className="text-[12px] text-sky-400">{selectedNpc.compatibilityScore || 50}%</b></div>
                   </div>
+                  {(selectedNpc.compatibilityReasons || []).length > 0 && <p className="text-[7.5px] text-gray-500">Fit: {selectedNpc.compatibilityReasons!.join(' · ')}</p>}
+                  <p className="text-[7.5px] text-gray-500">{selectedNpc.occupation} · {selectedNpc.fameTier} · values {(selectedNpc.values || []).join(', ')} · {selectedNpc.publicStatus === 'public' ? `📣 Public${selectedNpc.shipName ? ` — ship "${selectedNpc.shipName}"` : ''}` : selectedNpc.publicStatus === 'secret' ? '🤫 Secret (paparazzi risk)' : 'Private'}</p>
+                  {['Dating', 'Exclusive', 'Partner', 'Engaged', 'Married'].includes(selectedNpc.stage) && (
+                    <div className="flex gap-1.5">
+                      <button onClick={() => handlePublicToggle('public')} className="flex-1 py-2 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30 text-[8px] font-black cursor-pointer">📣 GO PUBLIC</button>
+                      <button onClick={() => handlePublicToggle('secret')} className="flex-1 py-2 rounded-lg bg-white/5 text-gray-300 border border-white/15 text-[8px] font-black cursor-pointer">🤫 KEEP SECRET</button>
+                    </div>
+                  )}
+                  {selectedNpc.stage === 'Married' && (
+                    <button onClick={handleDivorce} className="w-full py-2 rounded-lg bg-red-950/70 text-red-300 border border-red-500/30 text-[8.5px] font-black cursor-pointer">DIVORCE (settlement per prenup: {selectedNpc.prenupTerms?.status || 'none'})</button>
+                  )}
                   <button onClick={() => { if (window.confirm(`End things with ${selectedNpc.name}? Lasting consequences.`)) { const res = RelationshipEngine.processBreakup(player, selectedNpc, 'Personal Differences'); updateNpc(res.updatedNpc); showFb(res.message); } }}
                     className="w-full py-2 rounded-lg bg-rose-950/60 text-rose-300 border border-rose-500/25 text-[8.5px] font-black cursor-pointer">
                     END RELATIONSHIP
@@ -490,6 +551,7 @@ export const RelationshipsModal: React.FC = () => {
                     ))}
                   </div>
                   <button onClick={handlePrenup} className="w-full py-2 rounded-lg bg-amber-400 text-black text-[8.5px] font-black cursor-pointer">SUBMIT TERMS TO PARTNER</button>
+                  <button onClick={handleSkipPrenup} className="w-full py-1.5 rounded-lg bg-white/5 text-gray-400 border border-white/10 text-[7.5px] font-black cursor-pointer">SKIP PRENUP (divorce = ~50% of assets)</button>
                   {selectedNpc.prenupTerms?.npcNotes && <p className="text-[7.5px] text-gray-400 italic">{selectedNpc.prenupTerms.npcNotes}</p>}
                 </div>
 
@@ -572,17 +634,33 @@ export const RelationshipsModal: React.FC = () => {
                   </div>
                 )}
 
+                <div className="rounded-2xl border border-white/10 bg-black/40 p-3">
+                  <b className="text-[8px] font-black text-gray-400 tracking-wider block">FAMILY FINANCES / WEEK</b>
+                  <p className="text-[8px] text-gray-400">{RelationshipEngine.familyWeeklyEconomics(partner).breakdown.join(' · ') || 'No family costs yet.'}</p>
+                  <p className="text-[8px] font-black" style={{ color: RelationshipEngine.familyWeeklyEconomics(partner).moneyDelta >= 0 ? '#34d399' : '#fb7185' }}>
+                    Net {RelationshipEngine.familyWeeklyEconomics(partner).moneyDelta >= 0 ? '+' : ''}${RelationshipEngine.familyWeeklyEconomics(partner).moneyDelta.toLocaleString()}/week · {partner.name} still works as {partner.occupation}
+                  </p>
+                </div>
                 {/* children list */}
                 <div className="rounded-2xl border border-white/10 bg-black/40 p-3 space-y-1.5">
                   <b className="text-[9px] font-black text-gray-400 tracking-wider block">YOUR CHILDREN ({partner.children?.length || 0})</b>
                   {(partner.children || []).length === 0 ? <p className="text-[8px] text-gray-600">No children yet.</p> :
                     (partner.children || []).map((child) => (
                       <div key={child.id} className="flex justify-between items-center rounded-lg bg-white/[0.03] border border-white/8 px-2.5 py-2">
-                        <div>
-                          <b className="text-[9px] text-white block">{child.name}</b>
-                          <span className="text-[6.5px] text-gray-500">{child.gender} · born WK {child.birthWeek}, {child.birthYear}</span>
+                        <div className="flex-1 min-w-0">
+                          <b className="text-[9px] text-white block">{child.name}, {child.age}</b>
+                          <span className="text-[6.5px] text-gray-500">{child.gender} · born WK {child.birthWeek}, {child.birthYear} · acting interest {child.actingInterest ?? 10} · nepo head-start {child.nepoAdvantage ?? 0}</span>
+                          <select value={child.schoolType} onChange={(e) => {
+                            const res = RelationshipEngine.setChildSchool(child, e.target.value as any);
+                            showFb(res.message, res.success);
+                            if (res.success && res.child) updateNpc({ ...partner, children: (partner.children || []).map((c) => c.id === child.id ? res.child! : c) });
+                          }} className="mt-1 w-full p-1.5 rounded bg-black/60 border border-white/15 text-white text-[7.5px] font-bold">
+                            {(Object.keys(SCHOOL_WEEKLY_COST) as Array<keyof typeof SCHOOL_WEEKLY_COST>).map((st) => (
+                              <option key={st} value={st}>{st} — ${SCHOOL_WEEKLY_COST[st].toLocaleString()}/wk · {SCHOOL_EFFECT[st].label}</option>
+                            ))}
+                          </select>
                         </div>
-                        <span className="text-[7px] text-rose-300 font-bold">{child.personality}</span>
+                        <span className="text-[7px] text-rose-300 font-bold shrink-0">{child.personality}</span>
                       </div>
                     ))}
                 </div>

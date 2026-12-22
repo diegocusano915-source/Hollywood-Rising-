@@ -373,6 +373,8 @@ export interface BookedProject {
   criticRating?: number;
   awardBuzz?: 'Low' | 'Moderate' | 'High' | 'Oscar Frontrunner';
   coStars?: string[];
+  coStarNpcId?: string;
+  coStarChemistry?: number;
   testScreeningScore?: number;
   isTvSeries?: boolean;
   tvSeason?: number;
@@ -584,7 +586,7 @@ export type NpcTrait =
 
 export interface RelationshipHistoryEvent {
   id: string;
-  type: 'MEETING' | 'DATE' | 'ACTIVITY' | 'STAGE_CHANGE' | 'PRENUP' | 'PROPOSAL' | 'WEDDING' | 'CHILD' | 'ARGUMENT' | 'BREAKUP' | 'EVENT';
+  type: 'MEETING' | 'DATE' | 'ACTIVITY' | 'STAGE_CHANGE' | 'PRENUP' | 'PROPOSAL' | 'WEDDING' | 'CHILD' | 'ARGUMENT' | 'BREAKUP' | 'EVENT' | 'DIVORCE' | 'PAPARAZZI' | 'PUBLIC' | 'CHEATING' | 'COSTAR' | 'SCHOOL';
   title: string;
   description: string;
   timestamp: string;
@@ -616,6 +618,11 @@ export interface ChildRecord {
   personality: string;
   birthYear: number;
   birthWeek: number;
+  /** 0-100, grows with school type + family time; drives nepo advantage. */
+  actingInterest?: number;
+  /** Earned head-start (0-100) from schooling + famous parents, applied when grown. */
+  nepoAdvantage?: number;
+  custody?: 'shared' | 'player' | 'partner';
 }
 
 export interface NpcProfile {
@@ -651,6 +658,31 @@ export interface NpcProfile {
     conceivedYear: number;
   };
   lastInteractionWeek?: number;
+  // --- Relationships realistic (identity generated once, never mismatched) ---
+  values?: string[];
+  fameTier?: 'Unknown' | 'Rising' | 'Known' | 'Star' | 'A-List';
+  fameXp?: number;
+  /** Who this person is open to dating. */
+  orientation?: 'Men' | 'Women' | 'Everyone';
+  careerLevel?: number; // 0-100
+  weeklyIncome?: number; // spouse/partner career continues
+  publicStatus?: 'private' | 'secret' | 'public';
+  shipName?: string;
+  compatibilityReasons?: string[];
+  chemistry?: number; // seeded per pair 0-100
+  isEx?: boolean;
+  exMemory?: { hostility: number; canRekindle: boolean; reason: string; breakupWeek: number; breakupYear: number; wasMarried?: boolean };
+  jealousy?: number; // 0-100
+  lastInteractionAbsWeek?: number;
+  lastActivityId?: string;
+  lastActivityAbsWeek?: number;
+  activityStreak?: number;
+  lastTopicId?: string;
+  lastGiftId?: string;
+  lastGiftAbsWeek?: number;
+  childSupportWeekly?: number;
+  divorceSettlementPaid?: number;
+  coStarProjectTitle?: string;
 }
 
 export interface GiftItem {

@@ -6,40 +6,14 @@
  */
 
 import { AgentInfo, ManagerInfo } from '../types/game';
+import { portraitForName, FEMALE_PORTRAITS, MALE_PORTRAITS } from '../services/personGeneratorService';
 
 const AVATAR_BASE = 'https://images.unsplash.com/';
 const AV = (id: string) => `${AVATAR_BASE}${id}?w=150&auto=format&fit=crop`;
 
-const PORTRAITS = [
-  'photo-1500648767791-00dcc994a43e',
-  'photo-1472099645785-5658abf4ff4e',
-  'photo-1494790108377-be9c29b29330',
-  'photo-1507003211169-0a1dd7228f2d',
-  'photo-1534528741775-53994a69daeb',
-  'photo-1531123897727-8f129e1688ce',
-  'photo-1544005313-94ddf0286df2',
-  'photo-1519085360753-af0119f7cbe7',
-  'photo-1573496359142-b8d87734a5a2',
-  'photo-1580489944761-15a19d654956',
-  'photo-1560250097-0b93528c311a',
-  'photo-1573497019940-1c28c88b4f3e',
-  'photo-1506794778202-cad84cf45f1d',
-  'photo-1589156280159-27698a70f29e',
-  'photo-1519345182560-3f2917c472ef',
-  'photo-1535713875002-d1d0cf377fde',
-  'photo-1524504388940-b1c1722653e1',
-  'photo-1529626455594-4ff0802cfb7e',
-  'photo-1547425260-76bcadfb4f2c',
-  'photo-1519085360753-af0119f7cbe7',
-  'photo-1438761681033-6461ffad8d80',
-  'photo-1521119989659-a83eee488004',
-  'photo-1519699047748-de8e457a634e',
-  'photo-1500648767791-00dcc994a43e',
-  'photo-1492562080023-ab3db95bfbce',
-  'photo-1463453091185-61582044d556',
-  'photo-1508214751196-bcfd4ca60f91',
-  'photo-1544725176-7c40e5a71c5e',
-];
+// Portraits come from the ONE person generator's gender-matched pools
+// (public/assets/relationships/). The old index-cycled photo list assigned
+// portraits independently of name gender (Nora Blake got a male photo).
 
 interface AgentSeed {
   n: string;
@@ -154,7 +128,7 @@ export const AGENT_POOL: AgentInfo[] = AGENT_SEEDS.map((s, i) => ({
   id: `agent_${i + 1}`,
   name: s.n,
   agencyName: s.agency,
-  avatarUrl: AV(PORTRAITS[i % PORTRAITS.length]),
+  avatarUrl: portraitForName(s.n, `agent_${i + 1}`),
   commissionPercent: s.cut,
   minTalentAverage: 0,
   minLeadRoles: 0,
@@ -183,7 +157,7 @@ export const MANAGER_POOL: ManagerInfo[] = MANAGER_SEEDS.map((s, i) => ({
   company: s.company,
   commissionPercent: s.cut,
   signed: false,
-  avatarUrl: AV(PORTRAITS[(i + 3) % PORTRAITS.length]),
+  avatarUrl: portraitForName(s.n, `manager_${i + 1}`),
   tier: s.tier,
   tierName: TIER_NAMES[s.tier],
   rating: s.rating,
@@ -286,3 +260,12 @@ export const AWARD_ACTOR_POOL: { name: string; talent: number; avatarUrl: string
   { name: 'Elara Vance', talent: 85, gender: 'Female', avatarUrl: AV('photo-1438761681033-6461ffad8d80') },
   { name: 'Miles Calloway', talent: 88, gender: 'Male', avatarUrl: AV('photo-1535713875002-d1d0cf377fde') },
 ];
+
+// Gender-matched portrait remap for the celebrity/award pools — several
+// legacy photo assignments mismatched the person's gender.
+for (const c of NPC_CELEBRITY_POOL) c.avatarUrl = portraitForName(c.name, c.name);
+for (const a of AWARD_ACTOR_POOL) {
+  const pool = a.gender === 'Female' ? FEMALE_PORTRAITS : MALE_PORTRAITS;
+  let h = 0; for (let i = 0; i < a.name.length; i++) h = (h * 31 + a.name.charCodeAt(i)) | 0;
+  a.avatarUrl = pool[Math.abs(h) % pool.length];
+}
