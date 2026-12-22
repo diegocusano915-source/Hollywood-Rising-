@@ -23,6 +23,10 @@ import {
   processYtWeek, postYtShort, hostYtLive, heartComment, yppEligibility,
   rollingYpp, recordWatch, rpmFor, catalogViews, YT_THUMBS, YPP,
 } from './youtubeSlowBurnService';
+import {
+  FbRealisticState, FbEvent, createFbRealisticState, migrateFbRealisticState,
+  processFbWeek, ensureFbWriter, fbWriterPost,
+} from './facebookRealisticService';
 
 export type PlatformType = 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
 export type VerificationType = 'NONE' | 'BLUE' | 'GOLD';
@@ -689,6 +693,10 @@ export interface SocialsState {
   instagramRealistic?: IgRealisticState;
   /** YOUTUBE SLOW-BURN v5 — NPC channels/feed/comments/milestones/YPP buckets. */
   youtubeSlowBurn?: YtSlowBurnState;
+  /** FACEBOOK REALISTIC v5 — older loyal audience, groups/shares/hoax. */
+  facebookRealistic?: FbRealisticState;
+  facebookPendingPayouts?: YouTubePendingPayout[];
+  facebookAccruedLastWeek?: number;
 }
 
 /** @deprecated Fake envelope removed (Twitter Realistic v5): no invented
@@ -1000,6 +1008,9 @@ export class SocialsService {
           this.state.twitterRealistic = migrateXRealisticState(this.state.twitterRealistic);
           this.state.instagramRealistic = migrateIgRealisticState(this.state.instagramRealistic);
           this.state.youtubeSlowBurn = migrateYtSlowBurnState(this.state.youtubeSlowBurn);
+          this.state.facebookRealistic = migrateFbRealisticState(this.state.facebookRealistic);
+          if (typeof this.state.facebookBalance !== 'number') this.state.facebookBalance = 0;
+          if (!Array.isArray(this.state.facebookPendingPayouts)) this.state.facebookPendingPayouts = [];
           // Kill seeded fake NPC latest-videos (invented views/titles, real-brand channel)
           if (Array.isArray(this.state.npcYouTubeChannels)) this.state.npcYouTubeChannels.forEach((c:any)=>{ delete c.latestVideo; });
           // Kill seeded fake IG stories/reels (invented 1.25M/3.4M views)
@@ -1292,6 +1303,10 @@ export class SocialsService {
       twitterRealistic: createXRealisticState(),
       instagramRealistic: createIgRealisticState(),
       youtubeSlowBurn: createYtSlowBurnState(),
+      facebookRealistic: createFbRealisticState(),
+      facebookBalance: 0,
+      facebookPendingPayouts: [],
+      facebookAccruedLastWeek: 0,
     };
 
     this.saveState(this.state);
@@ -1728,6 +1743,9 @@ export class SocialsService {
     igPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
     /** X mini-bank payouts that cleared this week → credit + inbox */
     twPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
+    /** FB mini-bank payouts cleared (own label — never laundered via X) */
+    fbPayoutArrivals?: Array<{ net: number; tax: number; gross: number; weeks: number }>;
+    facebookAccruedToBank?: number;
     /** YT ad revenue ACCRUED to the bank this week (display only — not wallet income) */
     youtubeAccruedToBank?: number;
     /** IG Creator Bonus ACCRUED to the bank this week (display only) */
@@ -1757,6 +1775,7 @@ export class SocialsService {
     const ytPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     const igPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     const twPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
+    const fbPayoutArrivals: Array<{ net: number; tax: number; gross: number; weeks: number }> = [];
     let fanGrowth = 0;
     let weeklySponsorshipIncome = 0;
     let writerWeeklyCost = 0;
@@ -1908,7 +1927,7 @@ export class SocialsService {
     // engines (tier-capped impressions/reach/views → real follower
     // conversion) — the generic organic loop must NOT also grow them or
     // it would double-count followers.
-    const HQ_PLATFORMS = new Set(['twitter', 'instagram', 'youtube']);
+    const HQ_PLATFORMS = new Set(['twitter', 'instagram', 'youtube', 'facebook']); // FB owned by realistic engine; no generic double-count
     const fameFactor = Math.floor((player.fameXp || 0) * 0.7);
     const platformWeights: Record<string, number> = { twitter: 0.35, instagram: 0.40, youtube: 0.15, facebook: 0.05, reddit: 0.03, telegram: 0.02 };
     const growthLines: string[] = [];
@@ -2538,7 +2557,8 @@ export class SocialsService {
     if (extraArrivals.length > 0) {
       // Credit straight to the wallet via the existing transfer-arrival path
       for (const a of extraArrivals) {
-        twPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
+        if (a.platform === 'facebook') fbPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
+        else twPayoutArrivals.push({ net: a.net, tax: a.tax, gross: a.gross, weeks: a.weeks });
         socialPosts.push(`💸 ${SocialsService.PLATFORM_LABEL[a.platform] || a.platform} bank transfer cleared: $${a.net.toLocaleString()} net.`);
       }
     }
@@ -2712,6 +2732,74 @@ export class SocialsService {
       igrResult.notifications.slice(0,3).forEach((n)=>socialPosts.push(`🔔 📸 ${n.text}`));
     }
 
+    // ---- FACEBOOK REALISTIC WEEK (older loyal, shares/groups/hoax) ----
+    // FB followers independent: delta lands ONLY on followers.Facebook,
+    // homepage fans and X/IG/YT counts untouched (no double counting).
+    if (this.hasAccount('facebook', player)) {
+      const fbr = state.facebookRealistic || (state.facebookRealistic = createFbRealisticState());
+      const events: FbEvent[] = [];
+      const movie = latestRealMovie as any;
+      if (movie?.movieTitle) {
+        const key = `${movie.movieTitle}:${movie.weeksInCinemas || 0}`;
+        if (key !== fbr.lastMovieKey) {
+          fbr.lastMovieKey = key;
+          const gross = movie.worldwideGross || 0; const critic = movie.criticRating || 0;
+          const flop = critic > 0 && critic < 40;
+          events.push({ type: flop ? 'FLOP' : gross >= 100_000_000 ? 'HIT' : 'BOX_OFFICE',
+            movieTitle: movie.movieTitle, gross: gross || undefined, criticScore: critic || undefined,
+            magnitude: gross >= 300_000_000 ? 3 : gross >= 100_000_000 ? 2 : gross >= 20_000_000 ? 1 : 0.5,
+            positive: !flop, emotional: gross >= 100_000_000 });
+          if (critic) events.push({ type: 'REVIEW', movieTitle: movie.movieTitle, criticScore: critic, magnitude: critic >= 80 || critic < 40 ? 2 : 1, positive: critic >= 60 });
+          // Hometown/family angle on a real hit — aunties carry it.
+          if (gross >= 100_000_000) events.push({ type: 'HOMETOWN', movieTitle: movie.movieTitle, magnitude: 2, positive: true, emotional: true });
+        }
+      }
+      if ((player.awardsWon || 0) > fbr.lastAwardsWon) {
+        events.push({ type: 'AWARD_WIN', movieTitle: realTitle || undefined, magnitude: 3, positive: true, emotional: true });
+        events.push({ type: 'FAMILY', movieTitle: realTitle || undefined, magnitude: 2, positive: true, emotional: true });
+        fbr.lastAwardsWon = player.awardsWon || 0;
+      }
+      const scandal = (saveData as any)?.activeScandal || (player as any).activeScandal;
+      if (scandal) events.push({ type: 'SCANDAL', detail: typeof scandal === 'string' ? scandal : scandal.headline, magnitude: 2, positive: false });
+      // FB writer (community storyteller, distinct from X writer): hired
+      // writer on facebook posts in FB voice; reach = page + shares.
+      const fbWriter = hiredWriters.find((w) => (w.platform || 'twitter') === 'facebook');
+      let fbWriterDelta = 0;
+      if (fbWriter) {
+        const poolW = SOCIAL_WRITER_POOL.find((w) => w.id === fbWriter.id);
+        ensureFbWriter(fbr, fbWriter.id, poolW?.specialty || 'Lifestyle & Brand', poolW?.tier ?? 1);
+        const wr = fbWriterPost(fbr, state.followers.Facebook || 0, realTitle || undefined, player.dateWeek || 1, player.dateYear || 2026);
+        fbWriterDelta = 0; // generic writer loop already converted reach; FB post is voice/share layer, no double count
+        socialPosts.push(`📘 FB writer (${wr.personality}): ${wr.note}`);
+      }
+      const fbTracked = (state as any).facebookTrackedFeedCount ?? (state.facebookPosts || []).length;
+      const postedThisWeek = (state.facebookPosts || []).length > fbTracked || !!fbWriter;
+      (state as any).facebookTrackedFeedCount = (state.facebookPosts || []).length;
+      const fbrResult = processFbWeek(fbr, {
+        playerName: `${player.firstName} ${player.lastName}`,
+        fbFollowers: state.followers.Facebook || 0,
+        homepageFans: player.fans || 0, fameXp: player.fameXp || 0,
+        premium: PremiumService.getActive(state),
+        week: player.dateWeek || 1, year: player.dateYear || 2026,
+        events, playerPosted: postedThisWeek,
+        rival: (saveData as any)?.rival ? { name: (saveData as any).rival.name, followers: (saveData as any).rival.followers || 0 } : undefined,
+      });
+      const fbDelta = fbrResult.followerDelta + fbWriterDelta;
+      if (fbDelta !== 0) {
+        state.followers.Facebook = Math.max(0, (state.followers.Facebook || 0) + fbDelta);
+        fanGrowth += fbDelta;
+      }
+      if (fbrResult.adRevenue > 0) {
+        state.facebookBalance = (state.facebookBalance || 0) + fbrResult.adRevenue;
+        if (!state.socialLifetimeEarned) state.socialLifetimeEarned = { youtube: 0, instagram: 0, twitter: 0, facebook: 0, reddit: 0, telegram: 0 };
+        state.socialLifetimeEarned.facebook += fbrResult.adRevenue;
+      }
+      state.facebookAccruedLastWeek = fbrResult.adRevenue;
+      (state as any).__fbAccrued = fbrResult.adRevenue;
+      socialPosts.push(...fbrResult.lines);
+      fbrResult.notifications.slice(0, 3).forEach((n) => socialPosts.push(`🔔 📘 ${n.text}`));
+    }
+
     const activePlatforms = (Object.keys(state.createdPlatforms) as PlatformType[]).filter((p) => state.createdPlatforms[p]);
 
     // 8. Record Social Analytics Snapshot
@@ -2750,6 +2838,8 @@ export class SocialsService {
     delete (state as any).__ytAccrued;
     delete (state as any).__igAccrued;
     delete (state as any).__twAccrued;
+    const fbAccrued = ((state as any).__fbAccrued) || 0;
+    delete (state as any).__fbAccrued;
 
     return {
       socialPosts,
@@ -2762,6 +2852,8 @@ export class SocialsService {
       ytPayoutArrivals,
       igPayoutArrivals,
       twPayoutArrivals,
+      fbPayoutArrivals,
+      facebookAccruedToBank: fbAccrued,
       youtubeAccruedToBank: accruedThisWeek,
       instagramAccruedToBank: igAccrued,
       expiredWriters,

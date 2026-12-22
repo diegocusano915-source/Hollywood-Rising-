@@ -1,0 +1,29 @@
+{
+  "platform": "facebook",
+  "generated": true,
+  "fictional": true,
+  "files": [
+    "logo-novastream.svg",
+    "logo-silver-peak.svg",
+    "logo-hometown.svg",
+    "logo-charity.svg",
+    "logo-fakenews.svg",
+    "npc-f1.svg",
+    "npc-f2.svg",
+    "npc-f3.svg",
+    "npc-f4.svg",
+    "npc-f5.svg",
+    "npc-m1.svg",
+    "npc-m2.svg",
+    "npc-m3.svg",
+    "npc-m4.svg",
+    "post-premiere.svg",
+    "post-family.svg",
+    "post-charity.svg",
+    "post-hometown.svg",
+    "post-watch.svg",
+    "post-award.svg",
+    "group-cover.svg",
+    "post-event.svg"
+  ]
+}
