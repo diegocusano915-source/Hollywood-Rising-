@@ -48,6 +48,7 @@ import { getAgentById, getManagerById } from '../database/representationDatabase
 import { scheduleTvInterview, processTvOffersWeekly, scheduleRadioInterview, processRadioOffersWeekly } from '../services/tvInterviewEngine';
 import { ensureSocietyState, processSocietyWeek } from '../services/societyEngine';
 import { processStudioWeek, loadStudioState, saveStudioState } from '../services/personalStudioEngine';
+import { loadAcqState, saveAcqState, processAcquisitionsWeek } from '../services/acquisitionsEngine';
 import { loadStreamingState, saveStreamingState, processStreamingRoyaltiesWeek, processBidsWeekly, processNpcLicensingWeek, drainNpcSigningBonuses } from '../services/streamingEngine';
 import { RepresentationService } from '../services/representationService';
 import { backendAudit, commissionSplit, normalizeAgentCommission, normalizeManagerCommission, agentPitchPlan, weeklyTeamReview, proratedBreachPenalty, seededRng as repSeededRng } from '../services/representationRealisticService';
@@ -1183,6 +1184,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let hubIncomeThisWeek = 0;
     let interviewFeeIncomeThisWeek = 0;
     let bankrollIncomeThisWeek = 0;
+    let acquisitionsIncomeThisWeek = 0;
     let taxesPaidThisWeek = 0;
     let taxFilingAdjustment = 0;
 
@@ -3263,6 +3265,29 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Personal studio weekly processing error:', e);
     }
 
+    // 7f4. STUDIOS & ACQUISITIONS (roadmap 8): subsidiary P&L, dividends, slate, hostile bids
+    try {
+      const acqState = loadAcqState();
+      const studioForAcq = loadStudioState();
+      const acqResult = processAcquisitionsWeek(acqState, newYear * 52 + newWeek, {
+        playerCash: p.money,
+        playerStudioValue: studioForAcq.unlocked && studioForAcq.active ? studioForAcq.studioValue : 0,
+        scandal: RepresentationService.getActiveScandals().length > 0,
+      });
+      acquisitionsIncomeThisWeek = acqResult.moneyDelta;
+      acqResult.messages.forEach((m) => {
+        empireBusinesses.push(m);
+        newInboxMessages.unshift({
+          id: `msg_acq_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          category: 'BUSINESS', sender: 'Acquisitions Desk', senderRole: 'M&A',
+          senderAvatar: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=100',
+          subject: m.length > 50 ? m.slice(0, 50) + '…' : m, body: m,
+          date: dateInfo.fullDateText, read: false,
+        });
+      });
+      saveAcqState(acqState);
+    } catch (e) { console.error('Acquisitions weekly processing error:', e); }
+
     // 7f3. MANAGER BANKROLL ENGINE (real deal sourcing, production countdowns, payouts)
     try {
       const bankState = loadBankrollState();
@@ -3566,6 +3591,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hubIncomeThisWeek +
       interviewFeeIncomeThisWeek +
       bankrollIncomeThisWeek +
+      Math.max(0, acquisitionsIncomeThisWeek) +
       Math.max(0, relMoneyDelta) +
       socialBankPayoutsCredited;
 
@@ -3587,6 +3613,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       healthExpensesThisWeek +
       loanRepaymentExpensesThisWeek +
       Math.max(0, -relMoneyDelta) +
+      Math.max(0, -acquisitionsIncomeThisWeek) +
       negBusinessLoss;
 
     const totalWeeklyExpenses = midWeekExpensesThisWeek + endOfWeekExpensesThisWeek;
