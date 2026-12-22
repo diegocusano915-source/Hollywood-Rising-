@@ -43,6 +43,7 @@ import {
 import { generateWeeklyCourses, ACTING_COURSES_POOL } from '../database/actingSchoolDatabase';
 import { soundService } from '../services/soundService';
 import { EmpireService } from '../services/empireService';
+import { personalPropertyWeek, type ScandalSeverity } from '../services/empireRealisticService';
 import { getAgentById, getManagerById } from '../database/representationDatabase';
 import { scheduleTvInterview, processTvOffersWeekly, scheduleRadioInterview, processRadioOffersWeekly } from '../services/tvInterviewEngine';
 import { ensureSocietyState, processSocietyWeek } from '../services/societyEngine';
@@ -1306,25 +1307,30 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       networkState.activeJobs = remainingActiveJobs;
     }
 
-    // Itemized Property Upkeep & Rent Income
-    (networkState.properties || []).forEach((prop) => {
-      if (prop.isOwned) {
-        if (prop.weeklyUpkeep) {
-          propertyExpensesThisWeek += prop.weeklyUpkeep;
-          networkProperties.push(`Property Upkeep: -$${prop.weeklyUpkeep.toLocaleString()} (${prop.name})`);
+    // Itemized Property — realistic: market-phase appreciation (down too),
+    // vacancy/tenant default, repair spikes, mortgage interest/principal.
+    {
+      const rePhase = EmpireService.getState(p).realEstateMarket?.phase || 'Stable';
+      const scandalsNow = RepresentationService.getActiveScandals();
+      const sev: ScandalSeverity = scandalsNow.some((sc) => sc.severity === 'CRITICAL')
+        ? 'CRITICAL' : scandalsNow.some((sc) => sc.severity === 'MODERATE')
+          ? 'MODERATE' : scandalsNow.length > 0 ? 'MINOR' : 'NONE';
+      (networkState.properties || []).forEach((prop) => {
+        if (!prop.isOwned) return;
+        const r = personalPropertyWeek(prop, rePhase, sev);
+        prop.price = r.newPrice;
+        prop.occupancyRate = r.occupancy;
+        if (prop.isMortgaged) {
+          prop.mortgageRemaining = r.mortgage.newBalance;
+          if (r.mortgage.newBalance <= 0) prop.isMortgaged = false;
         }
-        if (prop.isMortgaged && prop.weeklyMortgage) {
-          propertyExpensesThisWeek += prop.weeklyMortgage;
-          prop.mortgageRemaining = Math.max(0, (prop.mortgageRemaining || prop.price * 0.8) - prop.weeklyMortgage * 0.7);
-          networkProperties.push(`Mortgage Payment: -$${prop.weeklyMortgage.toLocaleString()} (${prop.name})`);
-        }
-        if (prop.isRentedOut && prop.weeklyRentIncome) {
-          propertyIncomeThisWeek += prop.weeklyRentIncome;
-          networkProperties.push(`Collected $${prop.weeklyRentIncome.toLocaleString()} rent from ${prop.name}`);
-        }
-        prop.price = Math.round(prop.price * 1.001);
-      }
-    });
+        propertyExpensesThisWeek += r.upkeep + r.mortgage.payment;
+        propertyIncomeThisWeek += r.rentCollected;
+        if (r.rentCollected > 0) networkProperties.push(`Collected $${r.rentCollected.toLocaleString()} rent from ${prop.name} (${r.occupancy}% occupancy)`);
+        if (r.mortgage.payment > 0) networkProperties.push(`Mortgage Payment: -$${r.mortgage.payment.toLocaleString()} (${prop.name}, $${r.mortgage.interest.toLocaleString()} interest)`);
+        if (r.log) networkProperties.push(`${r.log} (${prop.name})`);
+      });
+    }
 
     // Itemized Vehicle Maintenance
     (networkState.vehicles || []).forEach((v) => {
@@ -1375,7 +1381,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // against the player's best REAL worldwide gross, never a fake number.
     const bestGrossSoFar = saveData.releasedMovies.reduce((mx, m) => Math.max(mx, m.worldwideGross || 0), 0);
     const lifetimeGrossSoFar = saveData.releasedMovies.reduce((sum, m) => sum + (m.worldwideGross || 0), 0);
-    const empireResult = EmpireService.processEndWeek(p, undefined, { bestBoxOfficeGross: bestGrossSoFar, lifetimeBoxOfficeGross: lifetimeGrossSoFar });
+    const activeScandals = RepresentationService.getActiveScandals();
+    const scandalSeverity: ScandalSeverity = activeScandals.some((sc) => sc.severity === 'CRITICAL')
+      ? 'CRITICAL'
+      : activeScandals.some((sc) => sc.severity === 'MODERATE')
+        ? 'MODERATE'
+        : activeScandals.length > 0 ? 'MINOR' : 'NONE';
+    const empireResult = EmpireService.processEndWeek(p, undefined, { bestBoxOfficeGross: bestGrossSoFar, lifetimeBoxOfficeGross: lifetimeGrossSoFar, scandal: scandalSeverity });
 
     // BLACK CARD SOCIETY weekly tick — annual dues + co-investment payouts.
     // All amounts are real and hit the wallet immediately.
@@ -3415,6 +3427,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
 
+    // Quarterly stock dividends — real income, taxed as investment income
+    if (marketResult?.dividendPayouts && marketResult.dividendPayouts > 0) {
+      bankrollIncomeThisWeek += marketResult.dividendPayouts;
+      worldNews.push(`💵 Stock dividends credited: +$${marketResult.dividendPayouts.toLocaleString()} this quarter.`);
+    }
+
     // Whale copy-trade P&L — real cash from mirrored positions
     if (marketResult?.whaleCopyPnl && marketResult.whaleCopyPnl !== 0) {
       p.money = Math.max(0, p.money + marketResult.whaleCopyPnl);
@@ -3486,7 +3504,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         streaming: streamingIncomeThisWeek,
         studio: studioIncomeThisWeek,
         media: hubIncomeThisWeek + interviewFeeIncomeThisWeek,
-        investment: bankrollIncomeThisWeek,
+        investment: bankrollIncomeThisWeek + MarketEngineService.consumePendingStockTax(),
         // Net realized crypto gains this week (losses offset) — taxable
         crypto: MarketEngineService.consumePendingCryptoTax(),
       };

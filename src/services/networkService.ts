@@ -32,6 +32,8 @@ import {
 } from '../types/network';
 import { Player, ReleasedMovie } from '../types/game';
 import { EmpireService } from './empireService';
+import { MarketEngineService } from './marketEngineService';
+import { netWorthBreakdown, personalPropertyWeek } from './empireRealisticService';
 
 const STORAGE_KEY = 'HOLLYWOOD_NETWORK_STATE_V1';
 
@@ -1186,23 +1188,23 @@ export const getWealthBreakdown = (state: NetworkFullState, playerMoney: number)
   const vault = (state.vaultItems || []).reduce((s, i) => s + (i.estimatedValue || 0), 0);
   const bank = (state.bankAccount?.savingsBalance || 0) + (state.bankAccount?.offshoreBalance || 0) + (state.bankAccount?.investmentBalance || 0) + (state.bankAccount?.businessBalance || 0);
   let empire = 0;
+  let empireDebt = 0;
   try {
     const es = EmpireService.getState();
     if (es) {
-      if (es.holdingCompany?.isFormed) {
-        empire += es.holdingCompany.totalValuation || 0;
-        empire += (es.holdingCompany as any).cashPool || 0;
-      } else if (es.businesses?.length) {
-        empire += es.businesses.reduce((a, b) => a + (b.status !== 'Bankrupt' ? b.totalValuation || 0 : 0), 0);
-      }
-      if (es.investments?.portfolio?.length) {
-        empire += es.investments.portfolio.reduce((a, i) => a + (i.currentValue || 0), 0);
-      }
+      empire += (es.businesses || []).filter((b) => b.status !== 'Bankrupt' && b.status !== 'Sold').reduce((a, b) => a + (b.totalValuation || 0), 0);
+      empire += (es.realEstate || []).reduce((a, r) => a + (r.currentValuation || 0), 0);
+      empireDebt += (es.businesses || []).reduce((a, b) => a + (b.debt || 0), 0);
+      empireDebt += (es.realEstate || []).reduce((a, r) => a + (r.mortgageBalance || 0), 0);
     }
+    const market = MarketEngineService.getMarketState();
+    empire += (market.stocks || []).reduce((a, st) => a + (st.playerSharesOwned || 0) * (st.sharePrice || 0), 0);
+    empire += (market.cryptoCoins || []).reduce((a, c) => a + (c.playerHoldings || 0) * (c.price || 0), 0);
+    empire = Math.floor(empire);
   } catch { /* safe */ }
   const propertyDebt = (state.properties || []).filter((p) => p.isOwned && p.isMortgaged).reduce((s, p) => s + (p.mortgageRemaining ?? (p.price || 0) * 0.8), 0);
   const bankLoans = (state.bankAccount?.activeLoans || []).reduce((s, l) => s + (l.balanceRemaining || 0), 0);
-  const debt = propertyDebt + bankLoans;
+  const debt = propertyDebt + bankLoans + empireDebt;
   return { cash, properties, vehicles, vault, bank, empire, debt, total: cash + properties + vehicles + vault + bank + empire - debt };
 };
 
@@ -1553,32 +1555,54 @@ export const NetworkService = {
     const investmentBalance = state.bankAccount?.investmentBalance || 0;
     const businessBalance = state.bankAccount?.businessBalance || 0;
 
-    // Empire holdings & business valuations from EmpireService
-    let empireValuation = 0;
+    // Honest balance sheet: every asset once, every debt subtracted,
+    // market holdings at live prices, liquidity split.
+    let businessEquity = 0;
+    let businessDebt = 0;
+    let commercialRealEstateValue = 0;
+    let commercialMortgageDebt = 0;
     try {
       const empireState = EmpireService.getState();
       if (empireState) {
-        if (empireState.holdingCompany?.isFormed) {
-          empireValuation += empireState.holdingCompany.totalValuation || 0;
-          if ((empireState.holdingCompany as any).cashPool) {
-            empireValuation += (empireState.holdingCompany as any).cashPool;
-          }
-        } else if (empireState.businesses && empireState.businesses.length > 0) {
-          empireValuation += empireState.businesses.reduce((acc, b) => acc + (b.status !== 'Bankrupt' ? (b.totalValuation || 0) : 0), 0);
-        }
-        if (empireState.investments?.portfolio && empireState.investments.portfolio.length > 0) {
-          empireValuation += empireState.investments.portfolio.reduce((acc, i) => acc + (i.currentValue || 0), 0);
-        }
+        businessEquity = (empireState.businesses || [])
+          .filter((b) => b.status !== 'Bankrupt' && b.status !== 'Sold')
+          .reduce((acc, b) => acc + (b.totalValuation || 0), 0);
+        businessDebt = (empireState.businesses || []).reduce((acc, b) => acc + (b.debt || 0), 0);
+        commercialRealEstateValue = (empireState.realEstate || []).reduce((acc, r) => acc + (r.currentValuation || 0), 0);
+        commercialMortgageDebt = (empireState.realEstate || []).reduce((acc, r) => acc + (r.mortgageBalance || 0), 0);
       }
+    } catch (e) {
+      // safe fallback
+    }
+    let stockHoldings = 0;
+    let cryptoHoldings = 0;
+    try {
+      const market = MarketEngineService.getMarketState();
+      stockHoldings = (market.stocks || []).reduce((acc, st) => acc + (st.playerSharesOwned || 0) * (st.sharePrice || 0), 0);
+      cryptoHoldings = (market.cryptoCoins || []).reduce((acc, c) => acc + (c.playerHoldings || 0) * (c.price || 0), 0);
     } catch (e) {
       // safe fallback
     }
 
     const bankLoans = (state.bankAccount?.activeLoans || []).reduce((sum, l) => sum + (l.balanceRemaining || 0), 0);
-
-    const totalAssets = cash + propertyValue + vehicleValue + vaultValue + savingsBalance + investmentBalance + businessBalance + empireValuation;
-    const totalLiabilities = propertyDebt + bankLoans;
-    const netWorth = totalAssets - totalLiabilities;
+    const nw = netWorthBreakdown({
+      cash,
+      savings: savingsBalance + investmentBalance + businessBalance,
+      personalPropertyValue: propertyValue,
+      personalMortgageDebt: propertyDebt,
+      vehicles: vehicleValue,
+      vault: vaultValue,
+      businessEquity,
+      businessDebt,
+      commercialRealEstateValue,
+      commercialMortgageDebt,
+      stockHoldings: Math.floor(stockHoldings),
+      cryptoHoldings: Math.floor(cryptoHoldings),
+      bankLoans,
+    });
+    const totalAssets = nw.totalAssets;
+    const totalLiabilities = nw.totalLiabilities;
+    const netWorth = nw.netWorth;
 
     // Weekly income & expenses calculation
     let weeklyIncome = 0;
@@ -1657,7 +1681,7 @@ export const NetworkService = {
       checkingBalance: cash,
       savingsBalance,
       businessBalance,
-      investmentBalance: investmentBalance + empireValuation,
+      investmentBalance: investmentBalance + nw.stockHoldings + nw.cryptoHoldings,
       propertyValue,
       propertyDebt,
       vehicleValue,
@@ -1669,6 +1693,15 @@ export const NetworkService = {
       weeklyIncome,
       weeklyExpenses,
       weeklyNetChange,
+      stockHoldings: nw.stockHoldings,
+      cryptoHoldings: nw.cryptoHoldings,
+      businessEquity: nw.businessEquity,
+      businessDebt: nw.businessDebt,
+      commercialRealEstateValue: nw.commercialRealEstateValue,
+      commercialMortgageDebt: nw.commercialMortgageDebt,
+      liquidAssets: nw.liquidAssets,
+      illiquidAssets: nw.illiquidAssets,
+      liquidityRatio: nw.liquidityRatio,
       careerHighNetWorth: Math.max(netWorth, 0),
       history: [
         { week: Math.max(1, playerMoney > 0 ? 1 : 1), netWorth: netWorth - weeklyNetChange },
@@ -2167,25 +2200,26 @@ export const NetworkService = {
       return true;
     });
 
-    // 2. Process Properties (Rent income & Mortgages/Upkeep)
-    nextState.properties.forEach((p) => {
-      if (p.isOwned) {
-        // Upkeep
-        cashDelta -= p.weeklyUpkeep;
-        // Mortgage
+    // 2. Process Properties — realistic physics (phase appreciation,
+    //    vacancy/default, repairs, mortgage interest/principal)
+    {
+      let rePhase: 'Hot' | 'Stable' | 'Cooling' | 'Slump' = 'Stable';
+      try { rePhase = EmpireService.getState(player).realEstateMarket?.phase || 'Stable'; } catch { /* keep Stable */ }
+      nextState.properties.forEach((p) => {
+        if (!p.isOwned) return;
+        const r = personalPropertyWeek(p, rePhase, 'NONE');
+        p.price = r.newPrice;
+        p.occupancyRate = r.occupancy;
         if (p.isMortgaged) {
-          cashDelta -= p.weeklyMortgage;
-          p.mortgageRemaining = Math.max(0, (p.mortgageRemaining || p.price * 0.8) - p.weeklyMortgage * 0.7);
+          p.mortgageRemaining = r.mortgage.newBalance;
+          if (r.mortgage.newBalance <= 0) p.isMortgaged = false;
         }
-        // Rent
-        if (p.isRentedOut) {
-          cashDelta += p.weeklyRentIncome;
-          logs.push(`🏡 Collected $${p.weeklyRentIncome.toLocaleString()} rental income from ${p.name}.`);
-        }
-        // Appreciation
-        p.price = Math.round(p.price * 1.001);
-      }
-    });
+        cashDelta -= r.upkeep + r.mortgage.payment;
+        cashDelta += r.rentCollected;
+        if (r.rentCollected > 0) logs.push(`🏡 Collected $${r.rentCollected.toLocaleString()} rental income from ${p.name}.`);
+        if (r.log) logs.push(r.log);
+      });
+    }
 
     // 3. Process Vehicles (Maintenance & Depreciation/Appreciation)
     nextState.vehicles.forEach((v) => {

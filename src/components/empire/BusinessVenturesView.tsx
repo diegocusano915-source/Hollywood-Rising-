@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { EmpireFullState, BusinessVenture, BusinessBranch, BusinessPerformanceTrend } from '../../types/empire';
 import { EmpireService } from '../../services/empireService';
+import { launchVenture } from '../../services/empireRealisticService';
 import { ExecutiveManagementView } from './ExecutiveManagementView';
 import {
   Briefcase,
@@ -111,53 +112,7 @@ export const BusinessVenturesView: React.FC<Props> = ({ empireState, onUpdateSta
     player.money -= selectedIndustry.cost;
     persistNow();
 
-    const newBiz: BusinessVenture = {
-      id: `biz_${Date.now()}`,
-      name: newBizName.trim(),
-      industry: selectedIndustry.name,
-      logo: selectedIndustry.logo,
-      cashPool: selectedIndustry.cost,
-      weeklyRevenue: 25000,
-      weeklyExpenses: 12000,
-      netProfit: 13000,
-      totalValuation: selectedIndustry.cost * 2,
-      marketShare: 3.5,
-      customerRating: 4.5,
-      isPublic: false,
-      totalShares: 1000000,
-      sharePrice: (selectedIndustry.cost * 2) / 1000000,
-      performanceTrend: 'Growing',
-      branchesCount: 1,
-      employeeBonusPercent: 5,
-      branches: [
-        { id: 'br_1', locationName: 'Los Angeles Flagship', staffCount: 12, weeklyRevenue: 25000, weeklyRent: 4000, status: 'Active' },
-      ],
-      products: [
-        {
-          id: `prod_${Date.now()}`,
-          name: `${newBizName} Flagship Line`,
-          price: 150,
-          productionCost: 40,
-          weeklySales: 200,
-          rating: 4.8,
-          reviewsCount: 50,
-          weeklyRevenue: 30000,
-          launchWeek: player.dateWeek,
-          launchYear: player.dateYear,
-        },
-      ],
-      staff: [
-        { role: 'Manager', count: 2, weeklyCostPerPerson: 1200 },
-        { role: 'Marketing', count: 3, weeklyCostPerPerson: 1000 },
-        { role: 'Support', count: 8, weeklyCostPerPerson: 700 },
-      ],
-      executives: [],
-      competitors: [],
-      status: 'Active',
-      fundingRaised: selectedIndustry.cost,
-      foundedWeek: player.dateWeek,
-      foundedYear: player.dateYear,
-    };
+    const newBiz: BusinessVenture = launchVenture(newBizName.trim(), selectedIndustry.name, selectedIndustry.logo, selectedIndustry.cost, player.dateWeek, player.dateYear);
 
     const updated: EmpireFullState = {
       ...empireState,
@@ -187,7 +142,7 @@ export const BusinessVenturesView: React.FC<Props> = ({ empireState, onUpdateSta
       id: `br_${Date.now()}`,
       locationName: `Branch #${(biz.branches?.length || 0) + 1} (New York / London)`,
       staffCount: 8,
-      weeklyRevenue: 15000,
+      weeklyRevenue: 0,
       weeklyRent: 3000,
       status: 'Active',
     };
@@ -199,8 +154,6 @@ export const BusinessVenturesView: React.FC<Props> = ({ empireState, onUpdateSta
           ...b,
           branches: [...branches, newBranch],
           branchesCount: branches.length + 1,
-          weeklyRevenue: b.weeklyRevenue + 15000,
-          totalValuation: b.totalValuation + 75000,
         };
       }
       return b;
@@ -213,7 +166,7 @@ export const BusinessVenturesView: React.FC<Props> = ({ empireState, onUpdateSta
 
     EmpireService.saveState(updated);
     onUpdateState(updated);
-    setNotification(`🏢 EXPANSION: Opened new retail branch for ${biz.name}! +$15,000/wk revenue.`);
+    setNotification(`🏢 EXPANSION: Opened new branch for ${biz.name} — rent is due weekly, customers must be earned.`);
   };
 
   const handleHireStaff = (biz: BusinessVenture) => {
@@ -245,8 +198,6 @@ export const BusinessVenturesView: React.FC<Props> = ({ empireState, onUpdateSta
         return {
           ...b,
           staff: updatedStaff,
-          weeklyRevenue: b.weeklyRevenue + 2500,
-          totalValuation: b.totalValuation + 15000,
         };
       }
       return b;
@@ -259,7 +210,7 @@ export const BusinessVenturesView: React.FC<Props> = ({ empireState, onUpdateSta
 
     EmpireService.saveState(updated);
     onUpdateState(updated);
-    setNotification(`👥 Hired 10 Staff Members for ${biz.name}! +$2,500/wk Revenue & +$15,000 Valuation.`);
+    setNotification(`👥 Hired 10 staff for ${biz.name} — more capacity, but payroll is due every week.`);
   };
 
   const handleAdjustBonus = (biz: BusinessVenture, bonusPercent: number) => {

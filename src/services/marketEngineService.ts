@@ -8,6 +8,8 @@
  * industry performance, and player/NPC decisions.
  */
 
+import { quarterlyDividend, tradeFriction, insiderScrutiny } from './empireRealisticService';
+
 export type EconomicCycle =
   | 'Bull Market'
   | 'Bear Market'
@@ -297,6 +299,9 @@ export interface EconomyMarketState {
   pendingCryptoGains?: number;
   /** Realized crypto losses this week, offset gains before taxing */
   pendingCryptoLosses?: number;
+  /** Realized stock gains/losses this week, fed to the tax engine */
+  pendingStockGains?: number;
+  pendingStockLosses?: number;
   /** Absolute week (year*52+week) when the next new STUDIO launches (IPO) */
   nextStudioLaunchWeek?: number;
   /** Last week's market-cap rank of the player's fan token (flippening detector) */
@@ -1580,6 +1585,8 @@ export class MarketEngineService {
     studioCastingCalls: StudioCastingCall[];
     /** Studio events (new studio listings, big releases) → inbox messages */
     studioEvents: Array<{ kind: string; subject: string; body: string; important: boolean }>;
+    /** Quarterly stock dividends credited to the player this week */
+    dividendPayouts: number;
   } {
     const s = this.getMarketState();
     s.currentWeek = playerWeek;
@@ -2311,6 +2318,16 @@ export class MarketEngineService {
       console.error('Endless market error:', e);
     }
 
+    // Quarterly dividends: only profitable companies pay their holders.
+    let dividendPayouts = 0;
+    for (const stock of s.stocks) {
+      const div = quarterlyDividend(stock.playerSharesOwned || 0, stock.sharePrice, stock.dividendYieldPct || 0, stock.profit || 0, playerWeek);
+      if (div > 0) {
+        dividendPayouts += div;
+        headlineNews.push(`💵 DIVIDEND: ${stock.name} (${stock.ticker}) pays you $${div.toLocaleString()} (${stock.dividendYieldPct}% yield, quarterly).`);
+      }
+    }
+
     this.saveMarketState(s);
     const delistPayouts = (s as any)._delistPayouts || 0;
     const whaleCopyPnl = (s as any).__whaleCopyPnl || 0;
@@ -2318,7 +2335,7 @@ export class MarketEngineService {
     delete (s as any)._delistPayouts;
     delete (s as any).__whaleCopyPnl;
     delete (s as any).cryptoEvents;
-    return { updatedState: s, headlineNews, cryptoEvents: [...whaleEvents, ...cryptoEvents], delistPayouts, whaleCopyPnl, studioCastingCalls, studioEvents };
+    return { updatedState: s, headlineNews, cryptoEvents: [...whaleEvents, ...cryptoEvents], delistPayouts, whaleCopyPnl, studioCastingCalls, studioEvents, dividendPayouts };
   }
 
   /**
@@ -2333,11 +2350,13 @@ export class MarketEngineService {
     const stock = s.stocks.find((st) => st.ticker === ticker || st.id === ticker);
     if (!stock) return { success: false, message: 'Stock not found on Wall Street Exchange.', totalCost: 0 };
 
-    const totalCost = stock.sharePrice * count;
+    const grossCost = stock.sharePrice * count;
+    const friction = tradeFriction(grossCost, stock.marketCap);
+    const totalCost = grossCost + friction.totalCost;
     if (playerMoney < totalCost) {
       return {
         success: false,
-        message: `Insufficient Cash! Buying ${count} shares of ${stock.ticker} costs $${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`,
+        message: `Insufficient Cash! Buying ${count} shares of ${stock.ticker} costs $${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} incl. fees/slippage.`,
         totalCost,
       };
     }
@@ -2345,7 +2364,7 @@ export class MarketEngineService {
     const prevOwned = stock.playerSharesOwned || 0;
     const prevAvg = stock.playerAvgBuyPrice || stock.sharePrice;
     const newTotalShares = prevOwned + count;
-    const newAvgPrice = (prevOwned * prevAvg + totalCost) / newTotalShares;
+    const newAvgPrice = (prevOwned * prevAvg + totalCost) / newTotalShares; // cost basis incl. friction
 
     stock.playerSharesOwned = newTotalShares;
     stock.playerAvgBuyPrice = newAvgPrice;
@@ -2400,7 +2419,15 @@ export class MarketEngineService {
       };
     }
 
-    const totalRevenue = stock.sharePrice * count;
+    const grossRevenue = stock.sharePrice * count;
+    const friction = tradeFriction(grossRevenue, stock.marketCap);
+    const avgBuy = stock.playerAvgBuyPrice || stock.sharePrice;
+    const profit = (stock.sharePrice - avgBuy) * count;
+    const ownershipPct = stock.sharesOutstanding > 0 ? (owned / stock.sharesOutstanding) * 100 : 0;
+    const insider = insiderScrutiny({ isBoardMember: !!stock.playerBoardMember, ownershipPct, tradeValue: grossRevenue, profit });
+    const totalRevenue = Math.max(0, grossRevenue - friction.totalCost - insider.fine);
+    if (profit > 0) s.pendingStockGains = (s.pendingStockGains || 0) + Math.floor(profit);
+    else if (profit < 0) s.pendingStockLosses = (s.pendingStockLosses || 0) + Math.floor(-profit);
     stock.playerSharesOwned = owned - count;
     if (stock.playerSharesOwned <= 0) {
       stock.playerSharesOwned = 0;
@@ -2427,7 +2454,7 @@ export class MarketEngineService {
 
     return {
       success: true,
-      message: `Successfully executed SELL order for ${count} share(s) of ${stock.name} (${stock.ticker}) receiving $${totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}!`,
+      message: `Successfully executed SELL order for ${count} share(s) of ${stock.name} (${stock.ticker}) receiving $${totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} after $${friction.totalCost.toLocaleString()} fees/slippage.${insider.message ? ' ' + insider.message : ''}${profit > 0 ? ` Taxable gain $${Math.floor(profit).toLocaleString()} recorded.` : ''}`,
       totalRevenue,
     };
   }
@@ -2501,7 +2528,7 @@ export class MarketEngineService {
       };
     }
 
-    const coinAmount = dollarAmount / coin.price;
+    const coinAmount = (dollarAmount * 0.995) / coin.price; // 0.5% exchange fee
     const prevHoldings = coin.playerHoldings || 0;
     const prevAvg = coin.playerAvgBuyPrice || coin.price;
     const newHoldings = prevHoldings + coinAmount;
@@ -2590,7 +2617,7 @@ export class MarketEngineService {
       }
     }
 
-    const totalDollarRevenue = Math.round(coinAmount * fillPrice * 100) / 100;
+    const totalDollarRevenue = Math.round(coinAmount * fillPrice * 0.995 * 100) / 100; // 0.5% exchange fee
     // ---- REALIZED PnL → CRYPTO TAX (fed weekly into the tax engine) ----
     const avgBuy = coin.playerAvgBuyPrice || 0;
     const realizedPerUnit = fillPrice - avgBuy;
@@ -2648,6 +2675,18 @@ export class MarketEngineService {
     const net = Math.max(0, gains - losses);
     s.pendingCryptoGains = 0;
     s.pendingCryptoLosses = Math.max(0, losses - gains);
+    this.saveMarketState(s);
+    return net;
+  }
+
+  /** Net realized stock gains for the tax engine (losses offset, carryforward). */
+  public static consumePendingStockTax(): number {
+    const s = this.getMarketState();
+    const gains = s.pendingStockGains || 0;
+    const losses = s.pendingStockLosses || 0;
+    const net = Math.max(0, gains - losses);
+    s.pendingStockGains = 0;
+    s.pendingStockLosses = Math.max(0, losses - gains);
     this.saveMarketState(s);
     return net;
   }

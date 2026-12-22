@@ -46,7 +46,7 @@ check('revenue re-priced off live demand', hub.weeklyRegionalRevenue !== 50000);
 check('net history recorded (26wk)', (hub.revenueHistory?.length || 0) >= 7);
 
 console.log('== 2. FOUNDATION (compounding + rep dividend) ==');
-check('endowment compounded above seed', st.foundation.endowmentPool > 1_000_000, `pool=${st.foundation.endowmentPool}`);
+check('endowment moves with market (can fall, no guaranteed compounding)', st.foundation.endowmentPool !== 1_000_000 && st.foundation.endowmentPool > 900_000, `pool=${st.foundation.endowmentPool}`);
 check('endowment history recorded', (st.foundation.endowmentHistory?.length || 0) >= 8);
 check('goodwill 70+ paid real rep dividend', p.publicReputation > repBefore, `rep ${repBefore} -> ${p.publicReputation}`);
 
@@ -56,7 +56,7 @@ check('weekly snapshots recorded (newest first)', hist.length >= 8 && hist[0].we
 check('latest snapshot has real segments', !!hist[0].segments && hist[0].segments.business > 0 && 'realEstate' in hist[0].segments && 'hubs' in hist[0].segments);
 const sum4 = hist.slice(0, 4).reduce((a, r) => a + r.netProfit, 0);
 const sum13 = hist.slice(0, 13).reduce((a, r) => a + r.netProfit, 0);
-check('monthly/quarterly aggregate from real weeks (not multipliers)', sum4 > 0 && sum13 >= sum4);
+check('monthly/quarterly aggregate from real weeks (not multipliers)', hist.every((r) => r.netProfit === r.totalRevenue - r.totalExpenses) && sum13 === hist.slice(0, 13).reduce((a, r) => a + r.netProfit, 0));
 check('snapshot cap 78 weeks', hist.length <= 78);
 
 console.log('== 4. LEGACY (career sync, no more zeros) ==');

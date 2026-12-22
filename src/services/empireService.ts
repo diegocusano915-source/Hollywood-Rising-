@@ -7,6 +7,10 @@ import { Player } from '../types/game';
 import { FAME_XP_MULTIPLIER } from './fameService';
 import { processRivalriesWeek } from './rivalryService';
 import {
+  businessWeek, commercialPropertyWeek, hubWeek, foundationWeek,
+  boardSeatQuarterPay, propertySaleQuote, type ScandalSeverity,
+} from './empireRealisticService';
+import {
   RealEstatePhase,
   RealEstateType,
   EmpireFullState,
@@ -845,8 +849,31 @@ export class EmpireService {
     return { ok: true, message: `${prop.name} vacated — rental income stopped.`, state: next };
   }
 
-  /** Renovate: cost 25% of CURRENT valuation, +30% valuation, tier +1 (max 5),
-   *  stronger rental yield. Old saves cap at tier 5 too. */
+  /** Sell a commercial property: market discount by phase, minus mortgage
+   *  payoff and 2% closing. Net can be negative (underwater sale). */
+  public static sellRealEstate(
+    state: EmpireFullState,
+    propertyId: string,
+  ): { ok: boolean; message: string; state: EmpireFullState; netProceeds: number } {
+    const prop = state.realEstate.find((r) => r.id === propertyId);
+    if (!prop) return { ok: false, message: 'Property not found.', state, netProceeds: 0 };
+    const phase = state.realEstateMarket?.phase || 'Stable';
+    const q = propertySaleQuote(prop.currentValuation, prop.mortgageBalance || 0, phase);
+    const next: EmpireFullState = {
+      ...state,
+      realEstate: state.realEstate.filter((r) => r.id !== propertyId),
+    };
+    this.saveState(next);
+    return {
+      ok: true,
+      message: `SOLD ${prop.name}: $${q.gross.toLocaleString()} gross − $${q.closing.toLocaleString()} closing − $${q.mortgagePayoff.toLocaleString()} mortgage = $${q.net.toLocaleString()} net.`,
+      state: next,
+      netProceeds: q.net,
+    };
+  }
+
+  /** Renovate: cost 25% of CURRENT valuation, value-add diminishes with each
+   *  upgrade (no +30%-for-25% money printer), tier +1 (max 5). */
   public static upgradeRealEstate(
     state: EmpireFullState,
     propertyId: string,
@@ -857,6 +884,8 @@ export class EmpireService {
     if (prop.tierLevel >= 5) return { ok: false, message: `${prop.name} is already Tier 5 — fully renovated.`, state, cost: 0 };
     const cost = Math.floor(prop.currentValuation * 0.25);
     if (playerMoney < cost) return { ok: false, message: `Renovation needs $${cost.toLocaleString()} (you have $${playerMoney.toLocaleString()}).`, state, cost };
+    const valueAddPct = Math.max(0.06, 0.2 - (prop.upgradesDone || 0) * 0.04);
+    const newValuation = Math.floor(prop.currentValuation * (1 + valueAddPct));
     const next: EmpireFullState = {
       ...state,
       realEstate: state.realEstate.map((r) =>
@@ -865,17 +894,17 @@ export class EmpireService {
               ...r,
               tierLevel: r.tierLevel + 1,
               upgradesDone: (r.upgradesDone || 0) + 1,
-              currentValuation: Math.floor(r.currentValuation * 1.3),
-              valuationHistory: [...(r.valuationHistory || []), Math.floor(r.currentValuation * 1.3)].slice(-26),
+              currentValuation: newValuation,
+              valuationHistory: [...(r.valuationHistory || []), newValuation].slice(-26),
             }
           : r
       ),
     };
     this.saveState(next);
-    return { ok: true, message: `${prop.name} renovated to Tier ${prop.tierLevel + 1} — valuation +30%.`, state: next, cost };
+    return { ok: true, message: `${prop.name} renovated to Tier ${prop.tierLevel + 1} — valuation +${Math.round(valueAddPct * 100)}%.`, state: next, cost };
   }
 
-  public static processEndWeek(player: Player, currentState?: EmpireFullState, opts?: { bestBoxOfficeGross?: number; lifetimeBoxOfficeGross?: number }): { updatedState: EmpireFullState; weeklyCashYield: number; logMessages: string[]; achievementsCash: number; achievementsXp: number } {
+  public static processEndWeek(player: Player, currentState?: EmpireFullState, opts?: { bestBoxOfficeGross?: number; lifetimeBoxOfficeGross?: number; scandal?: ScandalSeverity }): { updatedState: EmpireFullState; weeklyCashYield: number; logMessages: string[]; achievementsCash: number; achievementsXp: number } {
     const loadedState = currentState || EmpireService.loadState(player);
     let state: EmpireFullState = JSON.parse(JSON.stringify(loadedState));
     const logMessages: string[] = [];
@@ -887,111 +916,31 @@ export class EmpireService {
     state.lastProcessedWeek = week;
     state.lastProcessedYear = year;
 
-    // 1. BUSINESS VENTURES SIMULATION
+    // 1. BUSINESS VENTURES — realistic engine: customers from fame/reputation/
+    //    scandal, COGS + staff capacity + branch rent, owner draws only from
+    //    real cash above buffer, distress/bankruptcy are real.
     let totalBusinessRevenue = 0;
     let totalBusinessExpenses = 0;
-
+    const empireCtx = {
+      fameXp: player.fameXp || 0,
+      fans: player.fans || 0,
+      publicReputation: player.publicReputation ?? 50,
+      scandal: opts?.scandal || 'NONE' as const,
+    };
     state.businesses = state.businesses.map((biz) => {
-      if (biz.status === 'Bankrupt' || biz.status === 'Sold') return biz;
-
-      // Calculate Product Revenues
-      let productRevSum = 0;
-      biz.products = biz.products.map((prod) => {
-        // Sales fluctuation
-        const marketDemandMultiplier = 0.85 + Math.random() * 0.35;
-        const salesThisWeek = Math.floor(prod.weeklySales * marketDemandMultiplier);
-        const rev = Math.floor(salesThisWeek * prod.price);
-        productRevSum += rev;
-
-        return {
-          ...prod,
-          weeklyRevenue: rev,
-        };
-      });
-
-      // Calculate Staff Salaries
-      let staffExpenses = 0;
-      biz.staff.forEach((grp) => {
-        staffExpenses += grp.count * grp.weeklyCostPerPerson;
-      });
-
-      // Executive Salaries
-      let execExpenses = 0;
-      biz.executives.forEach((exec) => {
-        execExpenses += Math.floor(exec.salary / 52);
-      });
-
-      const totalWeeklyExpenses = staffExpenses + execExpenses + Math.floor(productRevSum * 0.15); // Operations/overhead
-      const totalWeeklyRev = productRevSum;
-      const profit = totalWeeklyRev - totalWeeklyExpenses;
-
-      totalBusinessRevenue += totalWeeklyRev;
-      totalBusinessExpenses += totalWeeklyExpenses;
-
-      // Update business cash pool
-      let newCashPool = biz.cashPool + profit;
-      let newStatus: BusinessVenture['status'] = biz.status;
-
-      if (newCashPool < 0) {
-        if (biz.status === 'Active') {
-          newStatus = 'Distressed';
-          logMessages.push(`⚠️ Business Alert: ${biz.name} is distressed! Cash pool depleted to $${newCashPool.toLocaleString()}.`);
-        } else if (biz.status === 'Distressed' && newCashPool < -100000) {
-          newStatus = 'Bankrupt';
-          logMessages.push(`🚨 BUSINESS BANKRUPT: ${biz.name} declared bankruptcy due to negative cash flow.`);
-        }
-      } else if (biz.status === 'Distressed' && newCashPool > 25000) {
-        newStatus = 'Active';
-        logMessages.push(`✅ ${biz.name} recovered to Active status!`);
+      const r = businessWeek(biz, empireCtx);
+      totalBusinessRevenue += r.revenue;
+      totalBusinessExpenses += r.expenses;
+      if (r.ownerDraw > 0) {
+        netWeeklyCashYield += r.ownerDraw;
+        logMessages.push(`🏢 ${biz.name} owner draw: +$${r.ownerDraw.toLocaleString()} (${r.customers.toLocaleString()} customers, profit $${r.profit.toLocaleString()}).`);
       }
-
-      // Valuation calculation
-      const annualizedProfit = Math.max(10000, profit * 52);
-      const computedValuation = Math.max(50000, Math.floor(annualizedProfit * 8 + newCashPool));
-
-      // Competitor Action simulation
-      if (Math.random() < 0.2 && biz.competitors.length > 0) {
-        const compIdx = Math.floor(Math.random() * biz.competitors.length);
-        const comp = biz.competitors[compIdx];
-        const actions = [
-          'launched aggressive marketing discount',
-          'poached two senior engineers',
-          'released rival product line',
-          'expanded into European retail stores',
-        ];
-        const act = actions[Math.floor(Math.random() * actions.length)];
-        comp.recentAction = act;
-      }
-
-      // LIVE TREND from real revenue history (last 4 weeks vs prior 4)
-      const revHist = [...(biz.revenueHistory || []), totalWeeklyRev].slice(-26);
-      let liveTrend: BusinessVenture['performanceTrend'] = biz.performanceTrend || 'Stable';
-      if (revHist.length >= 8) {
-        const recent = revHist.slice(-4).reduce((a: number, b: number) => a + b, 0);
-        const prior = revHist.slice(-8, -4).reduce((a: number, b: number) => a + b, 0);
-        const pct = prior > 0 ? (recent - prior) / prior : 0;
-        if (newStatus === 'Distressed') liveTrend = 'Recovering';
-        else if (biz.marketShare >= 20) liveTrend = 'Industry Leader';
-        else if (pct > 0.12) liveTrend = 'Growing';
-        else if (pct < -0.12) liveTrend = 'Losing Market Share';
-        else liveTrend = 'Stable';
-      }
-
-      return {
-        ...biz,
-        cashPool: newCashPool,
-        weeklyRevenue: totalWeeklyRev,
-        revenueHistory: revHist,
-        performanceTrend: liveTrend,
-        weeklyExpenses: totalWeeklyExpenses,
-        netProfit: profit,
-        totalValuation: computedValuation,
-        status: newStatus,
-      };
+      if (r.log) logMessages.push(r.log);
+      return r.business;
     });
 
-    // 2. COMMERCIAL REAL ESTATE \u2014 LIVING MARKET (phase shifts every 3-4
-    //    weeks; prices rise AND fall like the real market)
+    // 2. COMMERCIAL REAL ESTATE — living market phase + occupancy/vacancy,
+    //    tenant default, repair spikes, mortgage interest/principal.
     let totalRentalIncome = 0;
     let totalPropertyMaintenance = 0;
 
@@ -1001,78 +950,40 @@ export class EmpireService {
     if (reMarket.weeksUntilShift <= 0) {
       const phases: RealEstatePhase[] = ['Hot', 'Stable', 'Cooling', 'Slump'];
       reMarket.phase = phases[Math.floor(Math.random() * phases.length)];
-      reMarket.weeksUntilShift = 3 + Math.floor(Math.random() * 2); // 3-4 weeks
+      reMarket.weeksUntilShift = 3 + Math.floor(Math.random() * 2);
       const phaseNews: Record<RealEstatePhase, string> = {
-        Hot: '\u{1F525} PROPERTY MARKET: rate cuts + tech relocations \u2014 commercial real estate is HOT. Values climbing fast.',
-        Stable: '\u{1F3E0} PROPERTY MARKET: steady hands \u2014 valuations holding a stable drift.',
-        Cooling: '\u{1F327}\uFE0F PROPERTY MARKET: higher financing costs \u2014 commercial values are COOLING.',
-        Slump: '\u{1F4C9} PROPERTY MARKET: credit squeeze \u2014 a Slump is on. Values sliding week over week.',
+        Hot: '🔥 PROPERTY MARKET: rate cuts + tech relocations — commercial real estate is HOT. Values climbing fast.',
+        Stable: '🏠 PROPERTY MARKET: steady hands — valuations holding a stable drift.',
+        Cooling: '🌧️ PROPERTY MARKET: higher financing costs — commercial values are COOLING.',
+        Slump: '📉 PROPERTY MARKET: credit squeeze — a Slump is on. Values sliding week over week.',
       };
       logMessages.push(phaseNews[reMarket.phase]);
     }
-    const driftByPhase: Record<RealEstatePhase, [number, number]> = {
-      Hot: [0.008, 0.016],
-      Stable: [0.0005, 0.003],
-      Cooling: [-0.005, -0.002],
-      Slump: [-0.012, -0.006],
-    };
-    const [driftLo, driftHi] = driftByPhase[reMarket.phase];
-    const yieldByType: Record<RealEstateType, number> = {
-      Hotel: 0.0016, 'Office Tower': 0.0014, 'Shopping Mall': 0.0013, 'Film Lot': 0.0019,
-      'Apartment Complex': 0.0012, Resort: 0.0015, 'Industrial Building': 0.0010, Warehouse: 0.0009,
-    };
 
     state.realEstate = state.realEstate.map((prop) => {
-      // Valuation drifts with the market phase + small property noise
-      const drift = driftLo + Math.random() * (driftHi - driftLo);
-      const noise = (Math.random() - 0.5) * 0.002;
-      const updatedValuation = Math.max(100000, Math.floor(prop.currentValuation * (1 + drift + noise)));
-
-      // Occupancy breathes weekly for leased properties (real vacancy risk)
-      let occupancy = prop.occupancyRate;
-      if (prop.isLeased) {
-        occupancy = Math.min(100, Math.max(55, Math.round(occupancy + (Math.random() - 0.45) * 6)));
-      } else {
-        occupancy = 0;
-      }
-
-      // Rent is earned ONLY when leased out, priced off live valuation
-      const weeklyRent = prop.isLeased
-        ? Math.max(1, Math.floor(updatedValuation * (yieldByType[prop.type] || 0.0012) * (occupancy / 100) * (1 + (prop.tierLevel - 1) * 0.1)))
-        : 0;
-      totalRentalIncome += weeklyRent;
-      totalPropertyMaintenance += prop.weeklyMaintenanceCost;
-
-      const history = [...(prop.valuationHistory || [prop.purchasePrice]), updatedValuation].slice(-26);
-
-      return {
-        ...prop,
-        currentValuation: updatedValuation,
-        weeklyRentalIncome: weeklyRent,
-        occupancyRate: occupancy,
-        occupancyStatus: prop.isLeased ? 'Rented' : 'Vacant',
-        valuationHistory: history,
-      };
+      const r = commercialPropertyWeek(prop, reMarket.phase, empireCtx.scandal);
+      totalRentalIncome += r.rent;
+      totalPropertyMaintenance += r.maintenance + r.mortgage.payment;
+      netWeeklyCashYield += r.net;
+      if (r.log) logMessages.push(r.log);
+      return r.property;
     });
 
-    const netRealEstateYield = totalRentalIncome - totalPropertyMaintenance;
-    netWeeklyCashYield += netRealEstateYield;
-
-    // 2b. GLOBAL OFFICES \u2014 regional demand drifts weekly; revenue follows it
+    // 2b. GLOBAL OFFICES — revenue follows regional demand; hubs can lose money.
     let hubsRevenue = 0;
     let hubsExpense = 0;
     for (const hub of state.globalHubs) {
-      hub.regionDemandPct = Math.min(150, Math.max(60, Math.round((hub.regionDemandPct || 100) + (Math.random() - 0.48) * 8)));
-      const demandMult = (hub.regionDemandPct || 100) / 100;
-      hub.weeklyRegionalRevenue = Math.max(1, Math.floor(hub.weeklyOperatingExpense * 2.5 * demandMult * (0.9 + Math.random() * 0.2)));
-      hub.revenueHistory = [...(hub.revenueHistory || []), hub.weeklyRegionalRevenue - hub.weeklyOperatingExpense].slice(-26);
-      hubsRevenue += hub.weeklyRegionalRevenue;
+      const r = hubWeek(hub, empireCtx.scandal);
+      hub.regionDemandPct = r.demandPct;
+      hub.weeklyRegionalRevenue = r.revenue;
+      hub.revenueHistory = [...(hub.revenueHistory || []), r.net].slice(-26);
+      hubsRevenue += r.revenue;
       hubsExpense += hub.weeklyOperatingExpense;
+      netWeeklyCashYield += r.net;
+      if (r.net < 0 && Math.random() < 0.3) {
+        logMessages.push(`🌏 ${hub.cityName} hub lost $${Math.abs(r.net).toLocaleString()} this week (demand ${r.demandPct}%).`);
+      }
     }
-    if (hubsRevenue - hubsExpense !== 0) {
-      netWeeklyCashYield += hubsRevenue - hubsExpense;
-    }
-    // Regional markets breathe: demand labels shift, competitors move
     if ((state.globalRegions || []).length > 0 && Math.random() < 0.35) {
       const region = state.globalRegions[Math.floor(Math.random() * state.globalRegions.length)];
       const demands: GlobalRegion['marketDemand'][] = ['Emerging', 'Moderate', 'High', 'Explosive'];
@@ -1080,28 +991,36 @@ export class EmpireService {
       if (next !== region.marketDemand) {
         region.marketDemand = next;
         region.localCompetitorsCount = Math.max(1, region.localCompetitorsCount + (Math.random() < 0.5 ? -1 : 1));
-        logMessages.push(`\u{1F30F} GLOBAL DESK: ${region.name} market demand shifts to ${next} (competitors: ${region.localCompetitorsCount}).`);
+        logMessages.push(`🌏 GLOBAL DESK: ${region.name} market demand shifts to ${next} (competitors: ${region.localCompetitorsCount}).`);
       }
       region.regionalRevenue = state.globalHubs
         .filter((h) => h.country.toLowerCase().includes(region.name.split(' ')[0].toLowerCase()))
         .reduce((a, h) => a + h.weeklyRegionalRevenue, region.regionalRevenue);
     }
 
-    // 2c. FOUNDATION \u2014 the endowment compounds weekly (0.15%), goodwill pays
-    //     a real reputation dividend to the player when earned
+    // 2c. FOUNDATION — endowment earns a variable market return (can lose).
     let foundationNet = 0;
     if (state.foundation.isEstablished && state.foundation.endowmentPool > 0) {
-      const growth = Math.floor(state.foundation.endowmentPool * 0.0015);
-      state.foundation.endowmentPool += growth;
-      foundationNet = growth;
+      const r = foundationWeek(state.foundation.endowmentPool);
+      state.foundation.endowmentPool = r.newEndowment;
+      foundationNet = r.returnAmount;
       state.foundation.endowmentHistory = [
         ...(state.foundation.endowmentHistory || []),
         state.foundation.endowmentPool,
       ].slice(-26);
-      // Strong goodwill genuinely lifts public reputation (real, capped)
-      if (state.foundation.goodwillScore >= 70 && week % 4 === 0) {
+      if (state.foundation.goodwillScore >= 70 && week % 4 === 0 && empireCtx.scandal === 'NONE') {
         player.publicReputation = Math.min(100, (player.publicReputation ?? 50) + 1);
-        logMessages.push(`\u2764\uFE0F FOUNDATION: goodwill work lifts your public reputation (+1).`);
+        logMessages.push(`❤️ FOUNDATION: goodwill work lifts your public reputation (+1).`);
+      }
+    }
+
+    // 2e. BOARD SEATS — retainers actually paid quarterly.
+    for (const seat of state.boardSeats || []) {
+      if (seat.status !== 'Active') continue;
+      const pay = boardSeatQuarterPay(seat.annualCompensation, week);
+      if (pay > 0) {
+        netWeeklyCashYield += pay;
+        logMessages.push(`👔 Board retainer from ${seat.companyName}: +$${pay.toLocaleString()} (quarterly).`);
       }
     }
 
@@ -1138,9 +1057,18 @@ export class EmpireService {
       void foundationNet;
     }
 
-    // 3. ACTING ACADEMY SIMULATION
+    // 3. ACTING ACADEMY — only enrolled students pay tuition; overcrowding
+    //    and scandal cause dropouts, fame attracts applicants up to capacity.
     if (state.actingAcademy.isOpen) {
-      const studentCount = state.actingAcademy.students.length;
+      const capacity = Math.max(10, state.actingAcademy.teachersCount * 15 + state.actingAcademy.campusLevel * 10);
+      state.actingAcademy.students = state.actingAcademy.students.filter((std) => {
+        if (std.status !== 'Enrolled') return true;
+        const dropoutChance = 0.01
+          + (state.actingAcademy.students.length > capacity ? 0.06 : 0)
+          + (empireCtx.scandal === 'CRITICAL' ? 0.08 : empireCtx.scandal === 'MODERATE' ? 0.03 : 0);
+        return Math.random() >= dropoutChance;
+      });
+      const studentCount = state.actingAcademy.students.filter((s) => s.status === 'Enrolled').length;
       const tuitionPerStudent = 1200 + state.actingAcademy.campusLevel * 400;
       const weeklyTuition = studentCount * tuitionPerStudent;
       const opCost = 3000 + state.actingAcademy.teachersCount * 1800 + state.actingAcademy.campusLevel * 2500;
@@ -1200,9 +1128,11 @@ export class EmpireService {
 
     // 5. HOLDING COMPANY VALUATION UPDATE (+ weekly history snapshot)
     if (state.holdingCompany.isFormed) {
-      const bizValSum = state.businesses.reduce((acc, b) => acc + (b.status !== 'Bankrupt' ? b.totalValuation : 0), 0);
+      const bizValSum = state.businesses.reduce((acc, b) => acc + (b.status !== 'Bankrupt' && b.status !== 'Sold' ? b.totalValuation : 0), 0);
       const reValSum = state.realEstate.reduce((acc, r) => acc + r.currentValuation, 0);
-      state.holdingCompany.totalValuation = Math.floor(bizValSum + reValSum);
+      const debtSum = state.businesses.reduce((acc, b) => acc + (b.debt || 0), 0)
+        + state.realEstate.reduce((acc, r) => acc + (r.mortgageBalance || 0), 0);
+      state.holdingCompany.totalValuation = Math.max(0, Math.floor(bizValSum + reValSum - debtSum));
       state.holdingCompany.valuationHistory = [
         ...(state.holdingCompany.valuationHistory || []),
         state.holdingCompany.totalValuation,
