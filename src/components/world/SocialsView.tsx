@@ -15,12 +15,14 @@ import { FacebookView } from '../social/FacebookView';
 import { MarqueeView } from '../social/MarqueeView';
 import { RedditView } from '../social/RedditView';
 import { TelegramView } from '../social/TelegramView';
+import { TikTokView } from '../social/TikTokView';
+import { Music2 } from 'lucide-react';
 
 interface SocialsViewProps {
   onBack: () => void;
 }
 
-type PlatformId = 'twitter' | 'instagram' | 'youtube' | 'facebook' | 'marquee' | 'reddit' | 'telegram';
+type PlatformId = 'twitter' | 'instagram' | 'youtube' | 'facebook' | 'marquee' | 'reddit' | 'telegram' | 'tiktok';
 
 export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
   const { player, settings } = useGame();
@@ -46,6 +48,7 @@ export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
     { id: 'marquee', name: 'The Marquee', tagline: 'Professional network', icon: <Briefcase className="w-8 h-8" />, color: 'from-indigo-500/20 to-black border-indigo-500/40', followers: 'Connections' },
     { id: 'reddit', name: 'Reddit', tagline: 'Communities & karma', icon: <RedditIcon className="w-8 h-8" />, color: 'from-orange-500/20 to-black border-orange-500/40', followers: 'Karma' },
     { id: 'telegram', name: 'Telegram', tagline: 'Channels & stories', icon: <Send className="w-8 h-8" />, color: 'from-sky-400/20 to-black border-sky-400/40', followers: 'Channel subs' },
+    { id: 'tiktok', name: 'TikTok', tagline: 'FYP · algorithm is king', icon: <Music2 className="w-8 h-8" />, color: 'from-rose-500/20 to-black border-cyan-400/40', followers: 'Followers' },
   ];
 
   const counts: Record<PlatformId, string> = {
@@ -56,6 +59,7 @@ export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
     marquee: (socialsState.marqueeConnections || 0).toLocaleString(),
     reddit: (socialsState.redditKarma || 0).toLocaleString(),
     telegram: (socialsState.telegramChannelSubs || 0).toLocaleString(),
+    tiktok: (socialsState.followers.TikTok || 0).toLocaleString(),
   };
 
   const premiumTier = socialsState.premium?.tier || 'none';
@@ -90,6 +94,7 @@ export const SocialsView: React.FC<SocialsViewProps> = ({ onBack }) => {
     marquee: <MarqueeView onBack={() => setSelected(null)} />,
     reddit: <RedditView onBack={() => setSelected(null)} />,
     telegram: <TelegramView onBack={() => setSelected(null)} />,
+    tiktok: <TikTokView onBack={() => setSelected(null)} />,
   };
 
   if (selected) return <>{platformViews[selected]}</>;

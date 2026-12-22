@@ -266,7 +266,7 @@ export interface PersonalStudioProject {
 }
 
 export interface SocialAccount {
-  platform: 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
+  platform: 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram' | 'TikTok';
   handle: string;
   followers: number;
   following: number;
@@ -280,7 +280,7 @@ export interface SocialPost {
   authorName: string;
   authorHandle: string;
   authorAvatar: string;
-  platform: 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram';
+  platform: 'Twitter' | 'Facebook' | 'Instagram' | 'Reddit' | 'YouTube' | 'Telegram' | 'TikTok';
   tab: 'PLAYER_FEED' | 'NPC_FEED';
   text: string;
   mediaUrl?: string;

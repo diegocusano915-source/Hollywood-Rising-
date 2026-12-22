@@ -1487,6 +1487,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
+    // TikTok mini-bank payouts cleared — own label/bank line (never X).
+    if ((socialsResult as any).ttPayoutArrivals && (socialsResult as any).ttPayoutArrivals.length > 0) {
+      for (const arrival of (socialsResult as any).ttPayoutArrivals) {
+        p.money += arrival.net;
+        socialBankPayoutsCredited += arrival.net;
+        socialPayoutLedger.push({ platform: 'TikTok', net: arrival.net, tax: arrival.tax, gross: arrival.gross });
+        newInboxMessages.unshift({
+          id: `msg_tt_payout_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          category: 'FINANCE', sender: 'TikTok Creator Payouts', senderRole: 'Creativity Program Desk',
+          subject: `💰 TikTok monthly payout cleared — $${arrival.net.toLocaleString()} added to your wallet`,
+          body: `Your month-end TikTok payout has cleared.\n\n• Gross: $${arrival.gross.toLocaleString()}\n• Tax withheld (20% creator tax): −$${arrival.tax.toLocaleString()}\n• NET CREDITED: $${arrival.net.toLocaleString()}\n• Clearing time: ${arrival.weeks} week${arrival.weeks > 1 ? 's' : ''} from month-end\n\nCreativity Program needs 10,000 followers + 100,000 views in 30 days, and only 1min+ videos earn at $0.65 RPM into the TikTok Bank.`,
+          date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+        });
+      }
+    }
+
     // Writer contracts that ran out this week — send formal goodbye to Inbox
     if (socialsResult.expiredWriters && socialsResult.expiredWriters.length > 0) {
       for (const ex of socialsResult.expiredWriters) {
