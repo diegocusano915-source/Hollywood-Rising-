@@ -45,7 +45,7 @@ const budgetRes = setBudgetAndToProduction(st, proj.id, 60_000_000, { principalC
 ok(budgetRes.success && budgetRes.cashDueNow === 33_000_000, 'finance mix: 55% equity due');
 money -= budgetRes.cashDueNow!;
 ok((st.debtOwed || 0) === 15_000_000, 'debt on books');
-ok(st.financials.some((f) => f.category === 'TaxIncentive') && st.financials.some((f) => f.category === 'Presale'), 'incentive+presale banked in ledger');
+ok(!st.financials.some((f) => f.category === 'TaxIncentive') && st.financials.some((f) => f.category === 'Presale'), 'presale banked; rebate NOT banked up front (roadmap 9)');
 
 // Staff + incubator
 const cand = staffCandidates(st).find((c) => c.role === 'MARKETING_CHIEF')!;

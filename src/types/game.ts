@@ -1002,6 +1002,35 @@ export interface StudioProject {
   auctionBids?: StudioAuctionBid[];
   streamingDeal?: { platform: string; cash: number; prestige: number; termYears: number };
   incubatorCastIds?: string[];
+  // --- Roadmap 9: rebates ---
+  localCrewPct?: number; // % local crew hired (rebate qualification)
+  culturalPoints?: number; // cultural-test points earned
+}
+
+export interface StudioRebateClaim {
+  id: string;
+  projectId: string;
+  projectTitle: string;
+  jurisdictionId: string;
+  jurisdictionName: string;
+  locationNames: string[];
+  ratePct: number;
+  eligibleSpend: number;
+  estimatedAmount: number;
+  approvedAmount?: number; // after audit
+  paidAmount?: number;
+  status: 'ESTIMATED' | 'INELIGIBLE' | 'FILED' | 'PAID' | 'PAID_REDUCED' | 'DENIED';
+  localCrewPct: number;
+  culturalPoints: number;
+  reasons: string[];
+  auditOutcome?: 'APPROVED' | 'REDUCED' | 'DENIED';
+  auditNote?: string;
+  createdAbsWeek: number;
+  filedAbsWeek?: number;
+  payoutAbsWeek?: number;
+  paidAbsWeek?: number;
+  lastInterestAbsWeek?: number;
+  bridge?: { principal: number; fee: number; interestRatePct: number; owed: number; takenAbsWeek: number };
 }
 
 export interface StudioDecision {
@@ -1101,6 +1130,7 @@ export interface PersonalStudioState {
   insolventWeeks?: number;
   bankrupt?: boolean;
   pendingStudioDecision?: StudioDecision;
+  rebateClaims?: StudioRebateClaim[]; // roadmap 9
   foundedWeek?: number;
   foundedYear?: number;
 }

@@ -48,7 +48,7 @@ import {
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
 import { StudioOpsPanel } from './StudioOpsPanel';
-import { scriptRivalInterest, runStreamingAuction } from '../../services/personalStudioEngine';
+import { scriptRivalInterest, runStreamingAuction, jurisdictionForLocation, qualifyRebate, setRebateCompliance } from '../../services/personalStudioEngine';
 
 interface PersonalStudioViewProps {
   onBack: () => void;
@@ -591,6 +591,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                     return (
                       <button key={loc} onClick={() => { const r = toggleLocation(prodProject, loc, locPct); showFb(r.message); refresh(); }} className={`p-2 rounded-xl border text-left text-[10px] cursor-pointer ${added ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200' : 'bg-black/40 border-white/10 text-gray-300'}`}>
                         <MapPin className="w-3 h-3 inline mr-1" />{loc}
+                        {(() => { const j = jurisdictionForLocation(loc); return j ? <span className="block text-[8px] text-sky-300 font-black">{j.ratePct}% rebate · {j.payoutDelayWeeks}wk payout</span> : <span className="block text-[8px] text-gray-600 font-black">no incentive</span>; })()}
                         {added && <span className="block text-[8px] text-emerald-300 font-black">{prodProject.locations.find((l) => l.name === loc)?.allocationPct}%</span>}
                       </button>
                     );
@@ -598,6 +599,23 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                 </div>
                 <div className={`p-2.5 rounded-xl border text-[10px] font-black ${prodProject.locations.reduce((a, l) => a + l.allocationPct, 0) === 100 ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' : 'text-amber-300 border-amber-500/30 bg-black/40'}`}>
                   Location allocation: {prodProject.locations.reduce((a, l) => a + l.allocationPct, 0)}% {prodProject.locations.reduce((a, l) => a + l.allocationPct, 0) === 100 ? '✓' : '(100% needed)'}
+                </div>
+                <div className="p-3 rounded-2xl bg-black/40 border border-sky-500/30 space-y-2">
+                  <p className="text-[10px] font-black text-sky-300">🧾 TAX REBATE COMPLIANCE — paid months after wrap, audit can cut/deny</p>
+                  <label className="block text-[10px] text-gray-400">Local crew {prodProject.localCrewPct ?? 50}% (higher qualifies more places, costs money)
+                    <input type="range" min={20} max={95} step={5} value={prodProject.localCrewPct ?? 50} className="w-full accent-sky-400"
+                      onChange={(e) => { const r = setRebateCompliance(studio, prodProject.id, Number(e.target.value), prodProject.culturalPoints ?? 0, player.money || 0, player.dateWeek || 1, player.dateYear || 2026); if (r.success) { updateSave({ ...saveData, player: { ...saveData.player, money: r.newMoney } }); } showFb(r.message); refresh(); }} />
+                  </label>
+                  <label className="block text-[10px] text-gray-400">Cultural-test points {prodProject.culturalPoints ?? 0}/31 (local writers, story, post house)
+                    <input type="range" min={0} max={31} step={1} value={prodProject.culturalPoints ?? 0} className="w-full accent-sky-400"
+                      onChange={(e) => { const r = setRebateCompliance(studio, prodProject.id, prodProject.localCrewPct ?? 50, Number(e.target.value), player.money || 0, player.dateWeek || 1, player.dateYear || 2026); if (r.success) { updateSave({ ...saveData, player: { ...saveData.player, money: r.newMoney } }); } showFb(r.message); refresh(); }} />
+                  </label>
+                  {(studio.rebateClaims || []).filter((c) => c.projectId === prodProject.id).map((c) => (
+                    <p key={c.id} className="text-[10px] break-words">
+                      <span className={c.status === 'ESTIMATED' ? 'text-emerald-300 font-black' : 'text-rose-300 font-black'}>{c.jurisdictionName}: {c.status === 'ESTIMATED' ? `est. $${c.estimatedAmount.toLocaleString()} (${c.ratePct}% of $${c.eligibleSpend.toLocaleString()} local spend)` : `ineligible — ${c.reasons.join('; ')}`}</span>
+                    </p>
+                  ))}
+                  {!(studio.rebateClaims || []).some((c) => c.projectId === prodProject.id) && <p className="text-[10px] text-gray-500">Pick locations to see rebate estimates. Georgia/Canada/UAE pay 30%; some places pay nothing.</p>}
                 </div>
               </div>
             )}
@@ -706,7 +724,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
             </p>
             <div className="grid grid-cols-2 gap-3">
               <button onClick={() => setShowFilmingDisclaimer(false)} className="px-4 py-3 rounded-2xl bg-black/60 border border-white/20 text-gray-300 text-xs font-black cursor-pointer">No</button>
-              <button onClick={() => { const r = startFilming(studio, prodProject.id); showFb(r.message); setShowFilmingDisclaimer(false); setProdProject(null); refresh(); }} className="px-4 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-black text-xs font-black cursor-pointer">Yes — Start Filming</button>
+              <button onClick={() => { const r = startFilming(studio, prodProject.id, player.dateWeek || 1, player.dateYear || 2026); showFb(r.message); setShowFilmingDisclaimer(false); setProdProject(null); refresh(); }} className="px-4 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-black text-xs font-black cursor-pointer">Yes — Start Filming</button>
             </div>
           </div>
         </div>

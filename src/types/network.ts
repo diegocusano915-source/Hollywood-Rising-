@@ -370,6 +370,8 @@ export interface BankAccount {
   bankruptcy?: { filedWeek: number; dischargedDebt: number; untilWeek: number } | null;
   lastBankWeek?: number;
   weeklyCashflowHistory?: { week: number; income: number; expenses: number; net: number }[];
+  cardCashbackPending?: Record<string, number>; // roadmap 9: accrued, paid as statement credit every 4 wks
+  cardCashbackEarned?: number; // lifetime cashback actually credited
 }
 
 export interface SavingsGoal {

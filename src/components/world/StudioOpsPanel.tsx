@@ -12,7 +12,7 @@ import {
   staffCandidates, hireStaff, fireStaff, incubatorCandidates, signIncubator, attachIncubator,
   rewriteScript, greenlightProject, runTestScreening, launchTrailer, releasePoster, spendPA,
   chooseReleaseDate, rivalClashFor, runStreamingAuction, acceptAuctionBid,
-  franchiseEligibility, createFranchiseProject, resolveDecision, qualityBand, productionSlots,
+  franchiseEligibility, createFranchiseProject, resolveDecision, qualityBand, productionSlots, bridgeRebateClaim, bridgeQuote, pendingRebates,
 } from '../../services/personalStudioEngine';
 
 interface Props {
@@ -270,7 +270,29 @@ export const StudioOpsPanel: React.FC<Props> = ({ section, studio, money, week, 
             </div>
           ))}
         </div>
-        <p className="text-[9px] text-gray-500 break-words">Production finance per film: equity due at greenlight, debt repaid from earnings, tax incentive + presales banked up front. P&A is spent for real. Negative cash with studio debt for 4 straight weeks = bankruptcy.</p>
+        <p className="text-[9px] text-gray-500 break-words">Production finance per film: equity due at greenlight, debt repaid from earnings, presales banked up front. Tax rebates are filed at wrap, audited, and paid months later — bridge against them below if cash is tight. Negative cash with studio debt for 4 straight weeks = bankruptcy.</p>
+      </div>
+      <div className={card}>
+        <h4 className="text-[10px] font-black uppercase text-gray-400">🧾 Tax rebate claims{pendingRebates(studio) ? ` · $${pendingRebates(studio).toLocaleString()} pending` : ''}</h4>
+        {!(studio.rebateClaims || []).length && <p className="text-[10px] text-gray-500">No claims yet — shoot somewhere with an incentive (Georgia/Canada/UAE 30%, UK 25% + cultural test), meet local-crew rules, and the claim files at wrap. Cash lands months later; audit can reduce or deny it.</p>}
+        {(studio.rebateClaims || []).slice(0, 12).map((c) => (
+          <div key={c.id} className="p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-1 min-w-0">
+            <p className="text-[11px] font-black text-white break-words">"{c.projectTitle}" · {c.jurisdictionName} <span className={c.status === 'PAID' ? 'text-emerald-300' : c.status === 'DENIED' || c.status === 'INELIGIBLE' ? 'text-rose-300' : 'text-sky-300'}>{c.status.replace('_', ' ')}</span></p>
+            <p className="text-[10px] text-gray-400 break-words">
+              {c.ratePct}% of ${c.eligibleSpend.toLocaleString()} local spend · est. ${c.estimatedAmount.toLocaleString()}
+              {c.payoutAbsWeek && c.status === 'FILED' ? ` · payout wk ${((c.payoutAbsWeek - 1) % 52) + 1}/${Math.floor((c.payoutAbsWeek - 1) / 52)}` : ''}
+              {c.paidAmount !== undefined ? ` · paid $${c.paidAmount.toLocaleString()}` : ''}
+              {c.reasons.length ? ` · ${c.reasons.join('; ')}` : ''}
+              {c.auditNote && c.status !== 'FILED' ? ` · ${c.auditNote}` : ''}
+              {c.bridge ? ` · bridge owed $${c.bridge.owed.toLocaleString()}` : ''}
+            </p>
+            {c.status === 'FILED' && !c.bridge && (
+              <button onClick={() => act(bridgeRebateClaim(studio, c.id, week, year))} className={`${btn} bg-sky-500 text-black`}>
+                🌉 Bridge loan: +{fmt(bridgeQuote(c).cashNow)} now (80%, fee + 11% interest)
+              </button>
+            )}
+          </div>
+        ))}
       </div>
       <div className={card}>
         <h4 className="text-[10px] font-black uppercase text-gray-400">Ledger (latest)</h4>
