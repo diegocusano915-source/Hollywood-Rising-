@@ -5,8 +5,7 @@
 
 import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
-import { EndorsementOffer } from '../../types/world';
-import { INITIAL_ENDORSEMENT_OFFERS } from '../../database/worldDatabase';
+import { ENDORSEMENT_CATALOG, makeOffer, signDeal, conflictCheck, absWeekOf, TIER_GATES } from '../../services/endorsementEngine';
 import { RepresentationService } from '../../services/representationService';
 import {
   Award,
@@ -27,80 +26,48 @@ interface EndorsementsViewProps {
 }
 
 export const EndorsementsView: React.FC<EndorsementsViewProps> = ({ onBack }) => {
-  const { player, settings } = useGame();
+  const { player, settings, updatePlayer } = useGame();
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
-  const [offers, setOffers] = useState<EndorsementOffer[]>(INITIAL_ENDORSEMENT_OFFERS);
   const [feedback, setFeedback] = useState<string | null>(null);
-
+  const [, setTick] = useState(0);
   const hasAgent = !!player.representation?.agent?.signed;
+  const repState = RepresentationService.getState();
+  const ctx = { fameXp: player.fameXp || 0, fans: player.fans || 0,
+    reputation: repState.reputation.publicReputation, absWeek: absWeekOf(player.dateWeek, player.dateYear) };
+  // Catalog offers priced from real fans/fame/rep; signed state is the real
+  // active deal, so a brand can never be signed twice.
+  const offers = ENDORSEMENT_CATALOG.map((c) => {
+    const active = repState.brandOffers.find((d) => d.brandName === c.brandName && d.status === 'ACTIVE');
+    const priced = makeOffer({ ...c }, ctx);
+    return { ...c, id: c.brandName, active, weekly: active?.weeklyPayment ?? priced.weeklyPayment,
+      signingBonus: priced.signingBonus || 0, gate: TIER_GATES[c.tier] };
+  });
 
-  // Real product category per brand (offer.category is a tier, not a product type)
-  const PRODUCT_CATEGORY: Record<string, LockCategory> = {
-    'Beverly Hills Local Bistro': 'Beverage',
-    'California Urban Apparel': 'Fashion',
-    'Rolex Geneva': 'Luxury Watch',
-    'Nike Athletics': 'Athletics',
-    'Apple Inc.': 'Tech',
-  };
-  const lockedFor = (brandName: string): string | null =>
-    ExclusivityService.offerBlockReason(brandName, PRODUCT_CATEGORY[brandName] || 'Fashion', player.dateWeek, player.dateYear);
-
-  const handleSignDeal = (offerId: string) => {
-    const offer = offers.find((o) => o.id === offerId);
-    if (!offer) return;
-
-    // EXCLUSIVITY: fully locked while a competing clause is active
-    const block = lockedFor(offer.brandName);
-    if (block) {
-      setFeedback(`EXCLUSIVITY: ${block}`);
-      setTimeout(() => setFeedback(null), 5000);
+  const handleSignDeal = (brandName: string) => {
+    const cat = ENDORSEMENT_CATALOG.find((c) => c.brandName === brandName);
+    if (!cat) return;
+    const state = RepresentationService.getState();
+    const offer = makeOffer({ ...cat }, ctx);
+    state.brandOffers.unshift(offer);
+    const res = signDeal(state.brandOffers, offer.id, ctx);
+    if (!res.success) {
+      state.brandOffers = state.brandOffers.filter((d) => d.id !== offer.id);
+      RepresentationService.saveState(state);
+      setFeedback(res.message); setTimeout(() => setFeedback(null), 5000); setTick(t => t + 1);
       return;
     }
-
-    if (offer.requirements.includes('Fans') && (player.fans || 0) < 5000 && offer.category !== 'Local') {
-      setFeedback('Requires more Fans & Star Power to sign this brand endorsement!');
-      setTimeout(() => setFeedback(null), 4000);
-      return;
-    }
-
-    setOffers((prev) =>
-      prev.map((o) => (o.id === offerId ? { ...o, isSigned: true } : o))
-    );
-
-    // Record the exclusivity clause: category locked to this brand for the term
     ExclusivityService.recordClause({
-      source: 'ENDORSEMENT',
-      brandName: offer.brandName,
-      category: PRODUCT_CATEGORY[offer.brandName] || 'Fashion',
-      startWeek: player.dateWeek,
-      startYear: player.dateYear,
-      durationWeeks: offer.durationYears * 52,
-      dealFee: offer.payPerYear,
-      description: `Endorsement: ${offer.brandName} — $${offer.payPerYear.toLocaleString()}/yr`,
+      source: 'ENDORSEMENT', brandName: cat.brandName, category: cat.brandCategory,
+      startWeek: player.dateWeek, startYear: player.dateYear, durationWeeks: cat.termWeeks,
+      dealFee: offer.weeklyPayment * 52, linkedDealId: offer.id,
+      description: `Endorsement: ${cat.brandName} (${cat.brandCategory}) — $${offer.weeklyPayment.toLocaleString()}/wk`,
     });
-
-    const repState = RepresentationService.getState();
-    const weeklyPayout = Math.max(50, Math.round(offer.payPerYear / 52));
-    repState.brandOffers.unshift({
-      id: `end_deal_${offer.id}_${Date.now()}`,
-      brandName: offer.brandName,
-      brandCategory: offer.category === 'Luxury' ? 'Luxury Watch' : 'Fashion',
-      brandLogoUrl: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?w=150',
-      contractLengthWeeks: offer.durationYears * 52,
-      weeklyPayment: weeklyPayout,
-      totalValue: offer.payPerYear * offer.durationYears,
-      requiredFame: 0,
-      requiredReputation: 0,
-      status: 'ACTIVE',
-      weeksRemaining: offer.durationYears * 52,
-      deliverables: offer.requirements,
-      dateSigned: `Week ${player.dateWeek}, ${player.dateYear}`,
-    });
-    RepresentationService.saveState(repState);
-
-    setFeedback(`SIGNED ${offer.category.toUpperCase()} ENDORSEMENT WITH ${offer.brandName}! Earning $${weeklyPayout.toLocaleString()}/wk ($${offer.payPerYear.toLocaleString()}/yr).`);
-    setTimeout(() => setFeedback(null), 4000);
+    offer.dateSigned = `Week ${player.dateWeek}, ${player.dateYear}`;
+    RepresentationService.saveState(state);
+    if (res.signingBonusDue > 0) updatePlayer({ money: (player.money || 0) + res.signingBonusDue });
+    setFeedback(`SIGNED ${cat.brandName}! ${res.message}${res.warning ? ` ⚠️ ${res.warning}` : ''}`);
+    setTimeout(() => setFeedback(null), 6000); setTick(t => t + 1);
   };
 
   return (
@@ -175,7 +142,7 @@ export const EndorsementsView: React.FC<EndorsementsViewProps> = ({ onBack }) =>
             <div
               key={off.id}
               className={`p-5 rounded-3xl border ${
-                off.isSigned
+                off.active
                   ? 'border-emerald-500/50 bg-emerald-950/20 shadow-emerald-500/10'
                   : 'border-white/10 bg-black/40 hover:bg-black/70'
               } space-y-3 shadow-xl flex flex-col justify-between`}
@@ -183,36 +150,36 @@ export const EndorsementsView: React.FC<EndorsementsViewProps> = ({ onBack }) =>
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    {off.category} Brand
+                    {off.tier} · {off.brandCategory}
                   </span>
-                  <span className="text-xs font-black text-emerald-400">${off.payPerYear.toLocaleString()}/yr</span>
+                  <span className="text-xs font-black text-emerald-400">${off.weekly.toLocaleString()}/wk</span>
                 </div>
 
                 <h2 className="text-lg font-black text-white">{off.brandName}</h2>
 
                 <p className="text-xs text-gray-300 font-medium">
-                  Requirements: <strong className="text-amber-300">{off.requirements}</strong>
+                  Deliverables: <strong className="text-amber-300">{off.deliverables}</strong><br/>Requires: {off.gate.fame} fame · {off.gate.fans.toLocaleString()} fans · rep {off.gate.rep} · signing bonus ${off.signingBonus.toLocaleString()}
                 </p>
 
                 <div className="p-3 rounded-2xl bg-black/60 border border-white/5 text-[10px] flex justify-between">
-                  <span>Contract Term: <strong className="text-white">{off.durationYears} Years</strong></span>
+                  <span>Contract Term: <strong className="text-white">{off.termWeeks} Weeks</strong></span>
                   <span>Agent Sourced: <strong className="text-emerald-400">Yes</strong></span>
                 </div>
               </div>
 
               {(() => {
-                if (off.isSigned) {
+                if (off.active) {
                   return (
                     <button
                       disabled
                       className="w-full py-3 rounded-2xl font-black text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center justify-center gap-1.5 cursor-not-allowed"
                     >
                       <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      ACTIVE ENDORSEMENT CONTRACT
+                      ACTIVE — {off.active?.weeksRemaining} WKS LEFT · {off.brandCategory} EXCLUSIVE
                     </button>
                   );
                 }
-                const lock = lockedFor(off.brandName);
+                const c = conflictCheck(repState.brandOffers, off); const lock = c.blocked ? c.reason : null;
                 if (lock) {
                   return (
                     <div className="w-full py-3 px-3 rounded-2xl font-black text-[10px] bg-rose-500/10 text-rose-300 border border-rose-500/40 flex items-center justify-center gap-1.5 leading-snug">
@@ -227,7 +194,7 @@ export const EndorsementsView: React.FC<EndorsementsViewProps> = ({ onBack }) =>
                     className="w-full py-3 rounded-2xl font-black text-xs bg-amber-400 text-black hover:scale-102 transition-all cursor-pointer shadow-lg flex items-center justify-center gap-1.5"
                   >
                     <Award className="w-4 h-4" />
-                    Sign Endorsement Deal (${off.payPerYear.toLocaleString()}/yr)
+                    Sign Endorsement Deal (${off.weekly.toLocaleString()}/wk)
                   </button>
                 );
               })()}

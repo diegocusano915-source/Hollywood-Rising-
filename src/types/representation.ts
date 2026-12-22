@@ -138,6 +138,25 @@ export interface BrandDealOffer {
   weeksRemaining: number;
   dateSigned?: string;
   deliverables: string;
+  // Roadmap 7: endorsements + sponsorships are ONE deals system.
+  kind?: 'ENDORSEMENT' | 'SPONSORSHIP';
+  tier?: 'Local' | 'Regional' | 'National' | 'Luxury' | 'Global';
+  requiredFans?: number;
+  signingBonus?: number;
+  bonusTargetFans?: number;
+  bonusAmount?: number;
+  bonusPaid?: boolean;
+  deliverablesPerMonth?: number;
+  deliverablesDoneThisMonth?: number;
+  deliverableDueAbsWeek?: number;
+  missedDeliverables?: number;
+  moralsClause?: boolean;
+  pausedWeeks?: number;
+  totalPaid?: number;
+  signedAbsWeek?: number;
+  isRenewal?: boolean;
+  isPoach?: boolean;
+  endReason?: string;
 }
 
 // 4. SPONSORSHIPS

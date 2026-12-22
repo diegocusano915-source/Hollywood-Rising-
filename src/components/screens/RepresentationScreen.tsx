@@ -110,7 +110,7 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
     icon: Target,
     color: 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:border-amber-400',
     badgeText: (s) => {
-      const active = s.sponsorships.filter((sp) => sp.status === 'ACTIVE').length;
+      const active = s.brandOffers.filter((sp) => sp.kind === 'SPONSORSHIP' && sp.status === 'ACTIVE').length;
       return active > 0 ? `${active} Active` : undefined;
     },
   },
