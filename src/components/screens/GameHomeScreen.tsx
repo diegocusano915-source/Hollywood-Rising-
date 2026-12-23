@@ -43,6 +43,7 @@ import { spotlightFall, fallChoices, FALL_CAUSE_META, FALL_PHASE_META } from '..
 import { recordProgress, nearestChase } from '../../services/legacyRecords';
 import { challengeProgress, nextMilestone, challengeAbsWeek } from '../../services/weeklyChallenges';
 import { ladderProgress, nextDoor, DOOR_CATEGORIES } from '../../services/unlockLadder';
+import { MEMORY_KIND_META, memoryCounts, memoryCastingDelta } from '../../services/memoryDeeper';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -70,6 +71,7 @@ export const GameHomeScreen: React.FC = () => {
     challengeState,
     challengeSnapshot,
     ladderState,
+    memoryState,
     ladderSnapshot,
     chooseFall,
     chooseChain,
@@ -650,6 +652,35 @@ export const GameHomeScreen: React.FC = () => {
                     </div>
                   ))}
                   {ladderState.history[0] && <p className="text-[10px] text-cyan-100 mt-3 break-words">Latest door: {ladderState.history[0].text}</p>}
+                </div>
+              );
+            })()}
+
+
+            {/* MEMORY DEEPER — the town remembers (Roadmap 2.11) */}
+            {(() => {
+              const counts = memoryCounts(memoryState);
+              const casting = memoryCastingDelta(memoryState, player.dateWeek, player.dateYear);
+              const latest = memoryState.callbacks[0];
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-fuchsia-400/40 bg-gradient-to-b from-fuchsia-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-fuchsia-300 uppercase tracking-widest">🧠 Town Memory</h3>
+                    <span className="text-[10px] font-black text-white bg-fuchsia-500/20 border border-fuchsia-400/40 px-2 py-0.5 rounded shrink-0">{memoryState.ledger.length} RECEIPTS</span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">
+                    {memoryState.ledger.length === 0
+                      ? 'Clean slate. Lies, promises, exes, enemies and debts you actually make will be remembered here — and thrown back weeks later in interviews, socials and casting rooms.'
+                      : 'Old choices resurface weeks later — interview traps, social receipts, casting rooms, gossip columns. Choices come back.'}
+                  </p>
+                  {counts.length > 0 && <p className="text-[10px] text-fuchsia-100 mt-2 break-words">{counts.map((c) => `${MEMORY_KIND_META[c.kind].icon} ${MEMORY_KIND_META[c.kind].label} ×${c.count}`).join(' · ')}</p>}
+                  <p className="text-[10px] text-gray-400 mt-1 break-words">🎬 {casting.note}</p>
+                  {latest && <p className="text-[10px] text-amber-200 mt-2 break-words">Latest callback ({latest.surface}): {latest.headline} — {latest.body}</p>}
+                  <div className="mt-2 space-y-1.5">
+                    {[...memoryState.ledger].slice(-6).reverse().map((m) => (
+                      <p key={m.key} className="text-[10px] text-gray-400 break-words">{MEMORY_KIND_META[m.kind].icon} <span className="text-gray-200 font-semibold">{m.who}</span> · W{m.week} Y{m.year} — {m.text}{m.callbacks ? ` (resurfaced ×${m.callbacks})` : ''}</p>
+                    ))}
+                  </div>
                 </div>
               );
             })()}
