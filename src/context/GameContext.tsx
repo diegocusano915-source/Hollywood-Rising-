@@ -78,6 +78,7 @@ import { generatePerson } from '../services/personGeneratorService';
 import { ActiveJob, TransactionRecord } from '../types/network';
 import { ScandalItem } from '../types/representation';
 import { DramaState, DramaSnapshot, loadDramaState, saveDramaState, processDramaWeek, resolveDramaChoice } from '../services/npcDramaService';
+import { DirectorState, DirectorSnapshot, emptyDirectorState, loadDirectorState, saveDirectorState, processDirectorWeek, resolveDirectorChoice } from '../services/invisibleDirector';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -168,6 +169,8 @@ interface GameContextType {
   awardsSeason: AwardsSeasonState;
   socialFollowers: number;
   dramaState: DramaState;
+  directorState: DirectorState;
+  chooseDirector: (choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
   chooseAwardMoment: (choiceId: string) => { success: boolean; message: string };
@@ -245,6 +248,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [awardCeremonyData, setAwardCeremonyData] = useState<AwardCeremonyResult | null>(null);
   const [taxStatementData, setTaxStatementData] = useState<import('../components/modals/TaxStatementModal').TaxStatementData | null>(null);
   const [dramaState, setDramaState] = useState<DramaState>(() => loadDramaState());
+  const [directorState, setDirectorState] = useState<DirectorState>(() => loadDirectorState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -344,6 +348,59 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updateSave(applyDramaEffects(res.effects, saveData));
     return { success: true, message: res.message };
   };
+
+  // INVISIBLE DIRECTOR snapshot: drama facts + money/debt/family/auditions.
+  const buildDirectorSnapshot = (player: Player, rels: NpcProfile[], booked: BookedProject[], released: ReleasedMovie[], auditionsPending: number): DirectorSnapshot => {
+    const base = buildDramaSnapshot(player, rels, booked, released);
+    let debt = 0;
+    try {
+      const bank = (NetworkService.getState() as any)?.bankAccount;
+      debt = (bank?.activeLoans || []).reduce((sum: number, l: any) => sum + (l.balanceRemaining || 0), 0)
+        + Object.values(bank?.cardBalances || {}).reduce<number>((a, b) => a + (Number(b) || 0), 0);
+    } catch { /* no bank yet */ }
+    return {
+      week: base.week, year: base.year, playerName: base.playerName,
+      fameXp: base.fameXp, fans: base.fans, money: player.money || 0, debt,
+      publicReputation: base.publicReputation, industryRespect: base.industryRespect,
+      moviesCompleted: base.moviesCompleted, awardsWon: base.awardsWon,
+      auditionsPending, rivals: base.rivals, partner: base.partner,
+      childrenCount: player.childrenCount || 0,
+      booked: base.booked, released: base.released,
+      activeScandals: base.activeScandals, socialFollowers: base.socialFollowers,
+    };
+  };
+
+  const chooseDirector = (choiceId: string) => {
+    const snap = buildDirectorSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies, saveData.auditions?.length || 0);
+    const res = resolveDirectorChoice(directorState, choiceId, snap);
+    saveDirectorState(res.state); setDirectorState(res.state);
+    const player = { ...saveData.player };
+    player.fans = Math.max(0, (player.fans || 0) + res.effects.fansDelta);
+    player.fameXp = Math.max(0, (player.fameXp || 0) + res.effects.fameXpDelta);
+    player.money = Math.max(0, (player.money || 0) + res.effects.moneyDelta);
+    player.publicReputation = Math.max(0, Math.min(100, (player.publicReputation ?? 50) + res.effects.publicRepDelta));
+    player.industryRespect = Math.max(0, Math.min(100, (player.industryRespect ?? 50) + res.effects.industryDelta));
+    let relationships = saveData.relationships;
+    if (res.effects.partnerAffectionDelta !== 0) {
+      const partnerNpc = relationships.find((r) => r.id === player.activeRelationshipId)
+        || relationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+      if (partnerNpc) relationships = relationships.map((r) => r.id === partnerNpc.id
+        ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + res.effects.partnerAffectionDelta)) } : r);
+    }
+    updateSave({ ...saveData, player, relationships });
+    return { success: true, message: res.message };
+  };
+
+  // Stage the Director on first load so even a Week-1 nobody sees their
+  // season, pressure meters and first pause decision immediately.
+  useEffect(() => {
+    const current = loadDirectorState();
+    if (current.lastProcessedKey) { setDirectorState(current); return; }
+    const snap = buildDirectorSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies, saveData.auditions?.length || 0);
+    const res = processDirectorWeek(current, snap);
+    saveDirectorState(res.state); setDirectorState(res.state);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const launchAwardCampaign = (
     movieId: string,
@@ -634,6 +691,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const newSave = StorageService.createNewSaveData(newPlayer, activeSlot);
+    // Fresh character = fresh storyline: Season 1 staged from the real new save.
+    const directorRes = processDirectorWeek(emptyDirectorState(),
+      buildDirectorSnapshot(newPlayer, newSave.relationships, newSave.bookedProjects, newSave.releasedMovies, newSave.auditions?.length || 0));
+    saveDirectorState(directorRes.state); setDirectorState(directorRes.state);
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -3849,6 +3910,33 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('NPC drama tick error:', e); }
 
+    // INVISIBLE DIRECTOR — seasons, weekly cliffhanger/pause decision,
+    // pressure meters and memory, all from the real save state above.
+    try {
+      const directorSnap = buildDirectorSnapshot(p, updatedRelationships, updatedBookedProjects, finalReleasedMovies, remainingAuditions?.length || 0);
+      const directorRes = processDirectorWeek(loadDirectorState(), directorSnap);
+      saveDirectorState(directorRes.state); setDirectorState(directorRes.state);
+      directorRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      directorRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_director_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'SOCIAL', sender: 'Hollywood Insider', senderRole: 'Season Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      const de2 = directorRes.effects;
+      p.fans = Math.max(0, p.fans + de2.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + de2.fameXpDelta);
+      p.money = Math.max(0, p.money + de2.moneyDelta);
+      p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + de2.publicRepDelta));
+      p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + de2.industryDelta));
+      if (de2.partnerAffectionDelta !== 0) {
+        const partnerNpc = updatedRelationships.find((r) => r.id === p.activeRelationshipId)
+          || updatedRelationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+        if (partnerNpc) updatedRelationships = updatedRelationships.map((r) => r.id === partnerNpc.id
+          ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + de2.partnerAffectionDelta)) } : r);
+      }
+    } catch (e) { console.error('Invisible Director tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -4603,6 +4691,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         awardsSeason: awardsSeasonValue,
         socialFollowers: socialFollowersValue,
         dramaState,
+        directorState,
+        chooseDirector,
         chooseDrama,
         launchAwardCampaign,
         chooseAwardMoment,
