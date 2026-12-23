@@ -1,351 +1,93 @@
-/**
- * HOLLYWOOD RISING - Player Career Statistics Hub
- * Comprehensive metrics: Filmography, Box Office, Financials, Awards, Businesses, IPOs & Career Timeline.
- */
-
+/** Roadmap 3 #3 — Honest career stats. Zeros are zeros; every number traces to real state. */
 import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
-import { AnimatedCounter } from '../common/AnimatedCounter';
-import {
-  X,
-  TrendingUp,
-  Film,
-  DollarSign,
-  Award,
-  Building2,
-  Users,
-  Calendar,
-  Star,
-  CheckCircle2,
-  PieChart,
-  BarChart3,
-  Sparkles,
-  ArrowUpRight,
-  Flame,
-  Crown,
-  Briefcase,
-} from 'lucide-react';
-import { THEMES } from '../../theme/colors';
+import { computeCareerStats } from '../../services/legacyEngine';
 import { NetworkService } from '../../services/networkService';
-
+import { RepresentationService } from '../../services/representationService';
+import { X, TrendingUp } from 'lucide-react';
+import { THEMES } from '../../theme/colors';
+const fmt = (n: number) => n >= 1e9 ? `$${(n/1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n/1e6).toFixed(1)}M` : `$${Math.round(n).toLocaleString()}`;
+const Spark: React.FC<{ values: number[]; label: string; format?: (n:number)=>string }> = ({ values, label, format }) => {
+  if (values.length < 2) return <div className="p-3 rounded-2xl bg-black/40 border border-white/10"><div className="text-gray-400 font-bold">{label}</div><div className="text-gray-500 italic mt-1">Graph builds after your first End Weeks — no invented history.</div></div>;
+  const max = Math.max(...values, 1); const min = Math.min(...values, 0);
+  const pts = values.map((v, i) => `${(i / (values.length - 1)) * 100},${36 - ((v - min) / Math.max(1, max - min)) * 32}`).join(' ');
+  return (<div className="p-3 rounded-2xl bg-black/40 border border-white/10">
+    <div className="flex justify-between"><span className="text-gray-400 font-bold">{label}</span><span className="text-amber-300 font-black">{format ? format(values[values.length-1]) : values[values.length-1].toLocaleString()}</span></div>
+    <svg viewBox="0 0 100 40" className="w-full h-12 mt-1" preserveAspectRatio="none"><polyline points={pts} fill="none" stroke="#fbbf24" strokeWidth="2" /></svg>
+    <div className="text-[10px] text-gray-500">{values.length} weekly snapshots</div></div>);
+};
 export const CareerStatsHubModal: React.FC = () => {
-  const { setActiveModal, saveData, player, settings } = useGame();
+  const { setActiveModal, saveData, player, settings, legacy, socialFollowers } = useGame();
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
-
-  const [activeTab, setActiveTab] = useState<'METRICS' | 'TIMELINE' | 'BREAKDOWN'>('METRICS');
-
-  // Calculations
-  const startYear = 2026;
-  const currentYear = player.dateYear || 2026;
-  const currentWeek = player.dateWeek || 1;
-  const totalWeeksPlayed = (currentYear - startYear) * 52 + currentWeek;
-  const yearsInIndustry = Math.floor(totalWeeksPlayed / 52);
-  const weeksRemainder = totalWeeksPlayed % 52;
-
-  const releasedMovies = saveData.releasedMovies || [];
-  const bookedProjects = saveData.bookedProjects || [];
-  const moviesCompletedCount = player.moviesCompleted || releasedMovies.length;
-  const totalProduced = releasedMovies.filter((m) => m.coStarNames?.includes('Producer') || m.studio?.includes('Indie')).length;
-
-  // Average Scores
-  const totalCritic = releasedMovies.reduce((acc, m) => acc + (m.criticScore || 70), 0);
-  const avgCriticScore = releasedMovies.length > 0 ? Math.round(totalCritic / releasedMovies.length) : 75;
-
-  const totalAudience = releasedMovies.reduce((acc, m) => acc + (m.audienceScore || 72), 0);
-  const avgAudienceScore = releasedMovies.length > 0 ? Math.round(totalAudience / releasedMovies.length) : 78;
-
-  // Box Office Hits & Flops
-  let biggestHit = releasedMovies.length > 0
-    ? [...releasedMovies].sort((a, b) => ((b.worldwideGross || b.boxOfficeGross || 0) - (a.worldwideGross || a.boxOfficeGross || 0)))[0]
-    : null;
-
-  let biggestFlop = releasedMovies.length > 0
-    ? [...releasedMovies].sort((a, b) => ((a.worldwideGross || a.boxOfficeGross || 0) - (b.worldwideGross || b.boxOfficeGross || 0)))[0]
-    : null;
-
-  // Financial Stats
-  const salaries = bookedProjects.map((p) => p.salary || 0);
-  const highestSalary = salaries.length > 0 ? Math.max(...salaries) : 15000;
-  const totalSalaryLifetime = salaries.reduce((a, b) => a + b, 0) + (moviesCompletedCount * 25000);
-  const netState = NetworkService.getState();
-  const finSummary = NetworkService.calculateFinancialSummary(netState, player.money);
-  const totalRoyalties = (netState.syndicationSources || []).reduce((sum, s) => sum + ((s as any).totalEarnedToDate || (s.weeklyRoyaltyAmount || 0) * 12), 0);
-  const totalInvestments = finSummary.investmentBalance + finSummary.savingsBalance;
-
-  const companiesOwned = player.empire?.indieStudioOwned ? 1 : 0;
-  const studiosOwned = player.empire?.indieStudioOwned ? 1 : 0;
-  const awardsWon = player.awardsWon || 0;
-  const awardsNominated = awardsWon + 3;
-
-  const followers = player.fans || 12500;
-  const fanClubMembers = Math.floor(followers * 0.15);
-  const relationshipsCount = saveData.relationships?.filter((r) => r.relationshipLevel > 20).length || 0;
-  const businessesCount = (player.empire?.realEstateUnits || 0) + (player.empire?.indieStudioOwned ? 1 : 0);
-
-  const ipoSuccesses = player.empire?.indieStudioOwned ? 1 : 0;
-  const acquisitionsCount = player.empire?.realEstateUnits || 0;
-
-  const careerTimeline = saveData.careerTimeline || [
-    { year: 2026, week: 1, title: 'Began Hollywood Career', category: 'General', description: 'Arrived in Los Angeles with $2,500 and a dream.' },
-    { year: 2026, week: 12, title: 'First Callback Audition', category: 'Film', description: 'Auditioned for indie dramatic feature role.' },
-    { year: 2026, week: 24, title: 'SAG-AFTRA Eligibility', category: 'Milestone', description: 'Completed lead performance requirements for guild membership.' },
+  const [tab, setTab] = useState<'METRICS' | 'FILMS' | 'MONEY'>('METRICS');
+  const stats = computeCareerStats(saveData.releasedMovies || [], saveData.bookedProjects || [], saveData.trophies || [], saveData.awardHistory || [], player.awardsWon || 0);
+  const net = NetworkService.getState();
+  const txs = (net.bankAccount?.transactionHistory || []).slice(0, 30);
+  const rep = RepresentationService.getState();
+  const fanClubMembers = rep.fanClub?.isCreated ? Object.values(rep.fanClub.tierCounts || {}).reduce((a: number, b: any) => a + (Number(b) || 0), 0) : 0;
+  const weeks = Math.max(0, ((player.dateYear || 2026) - 2026) * 52 + (player.dateWeek || 1) - 1);
+  const cards: [string, string, string][] = [
+    ['Career length', `${Math.floor(weeks/52)} yrs ${weeks%52} wks`, `${weeks} weeks played`],
+    ['Movies released', `${stats.released}`, stats.released ? 'Real releases only' : 'No releases yet'],
+    ['Avg critic score', stats.avgCritic === null ? '—' : `${stats.avgCritic}%`, stats.avgCritic === null ? 'No releases yet' : 'From your released films'],
+    ['Avg audience score', stats.avgAudience === null ? '—' : `${stats.avgAudience}%`, stats.avgAudience === null ? 'No releases yet' : 'From your released films'],
+    ['Lifetime box office', fmt(stats.totalGross), 'Worldwide gross, your films'],
+    ['Highest salary', fmt(stats.highestSalary), stats.highestSalary ? 'Best single payday' : 'No paid role yet'],
+    ['Lifetime salary', fmt(stats.lifetimeSalary), 'Booked + released earnings'],
+    ['Lifetime royalties', fmt(stats.lifetimeRoyalties), 'Recorded on your releases'],
+    ['Awards', `${stats.awardsWon} wins / ${stats.nominations} noms`, 'From trophy & awards history'],
+    ['Fans', (player.fans || 0).toLocaleString(), 'Movie/award fans'],
+    ['Social followers', socialFollowers.toLocaleString(), 'Across your platforms'],
+    ['Fan club members', fanClubMembers.toLocaleString(), rep.fanClub?.isCreated ? 'Real tier members' : 'Fan club not created'],
   ];
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn select-none">
-      <div
-        className="w-full max-w-3xl rounded-3xl flex flex-col overflow-hidden border shadow-2xl max-h-[90vh]"
-        style={{
-          backgroundColor: theme.cards,
-          borderColor: theme.borderPrimary,
-        }}
-      >
-        {/* Header */}
-        <div
-          className="p-5 flex items-center justify-between border-b shrink-0"
-          style={{ backgroundColor: theme.headers, borderColor: theme.borderDark }}
-        >
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/85 backdrop-blur-md animate-fadeIn">
+      <div className="w-full max-w-3xl rounded-3xl flex flex-col overflow-hidden border shadow-2xl max-h-[92vh]" style={{ backgroundColor: theme.cards, borderColor: theme.borderPrimary }}>
+        <div className="p-5 flex items-center justify-between border-b shrink-0" style={{ backgroundColor: theme.headers, borderColor: theme.borderDark }}>
           <div className="flex items-center gap-3 text-amber-400">
-            <div className="p-2.5 rounded-2xl bg-amber-500/20 border border-amber-400/30">
-              <TrendingUp className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-lg font-black text-white uppercase tracking-wider">CAREER STATISTICS & ANALYTICS</h2>
-              <p className="text-[11px] text-amber-300 font-medium">
-                Comprehensive performance metrics, box office records, and career timeline.
-              </p>
-            </div>
+            <div className="p-2.5 rounded-2xl bg-amber-500/20 border border-amber-400/30"><TrendingUp className="w-6 h-6" /></div>
+            <div><h2 className="text-lg font-black text-white uppercase tracking-wider">Career Stats — Honest Numbers</h2>
+            <p className="text-[11px] text-amber-300">Every figure traces to your real save. Nothing invented.</p></div>
           </div>
-          <button
-            onClick={() => setActiveModal('none')}
-            className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <button onClick={() => setActiveModal('none')} className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"><X className="w-5 h-5" /></button>
         </div>
-
-        {/* Tab Switcher */}
-        <div className="flex items-center gap-2 p-3 bg-black/40 border-b border-white/10 shrink-0">
-          <button
-            onClick={() => setActiveTab('METRICS')}
-            className={`px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeTab === 'METRICS'
-                ? 'bg-amber-400 text-black shadow-lg'
-                : 'bg-black/40 text-gray-400 hover:text-white border border-white/10'
-            }`}
-          >
-            FILM & FINANCIAL METRICS
-          </button>
-
-          <button
-            onClick={() => setActiveTab('TIMELINE')}
-            className={`px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeTab === 'TIMELINE'
-                ? 'bg-amber-400 text-black shadow-lg'
-                : 'bg-black/40 text-gray-400 hover:text-white border border-white/10'
-            }`}
-          >
-            CAREER TIMELINE ({careerTimeline.length})
-          </button>
-
-          <button
-            onClick={() => setActiveTab('BREAKDOWN')}
-            className={`px-5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeTab === 'BREAKDOWN'
-                ? 'bg-amber-400 text-black shadow-lg'
-                : 'bg-black/40 text-gray-400 hover:text-white border border-white/10'
-            }`}
-          >
-            EMPIRE & ASSETS SUMMARY
-          </button>
+        <div className="flex gap-2 p-3 bg-black/40 border-b border-white/10 shrink-0">
+          {(['METRICS','FILMS','MONEY'] as const).map((t) => (
+            <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer ${tab===t ? 'bg-amber-400 text-black' : 'bg-black/40 text-gray-400 border border-white/10'}`}>{t === 'METRICS' ? '📊 Metrics & Graphs' : t === 'FILMS' ? `🎬 Filmography (${stats.released})` : '🏦 Money Ledger'}</button>))}
         </div>
-
-        {/* Modal Body */}
-        <div className="p-5 overflow-y-auto space-y-5 text-xs">
-          {activeTab === 'METRICS' && (
-            <div className="space-y-5">
-              {/* Primary Summary Grid */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div className="p-4 rounded-2xl bg-black/50 border border-amber-500/30">
-                  <span className="text-[10px] text-gray-400 uppercase font-bold block mb-1">Career Length</span>
-                  <span className="text-base font-black text-amber-300">
-                    {yearsInIndustry} Yrs {weeksRemainder} Wks
-                  </span>
-                  <span className="text-[9px] text-gray-500 block">Total {totalWeeksPlayed} Weeks</span>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-black/50 border border-sky-500/30">
-                  <span className="text-[10px] text-gray-400 uppercase font-bold block mb-1">Movies Released / Produced</span>
-                  <span className="text-base font-black text-sky-400">
-                    {moviesCompletedCount} / {totalProduced}
-                  </span>
-                  <span className="text-[9px] text-gray-500 block">Theatrical & Streaming</span>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-black/50 border border-emerald-500/30">
-                  <span className="text-[10px] text-gray-400 uppercase font-bold block mb-1">Avg Critic Score</span>
-                  <span className="text-base font-black text-emerald-400">{avgCriticScore}% Certified</span>
-                  <span className="text-[9px] text-gray-500 block">Metacritic & RottenTomatoes</span>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-black/50 border border-purple-500/30">
-                  <span className="text-[10px] text-gray-400 uppercase font-bold block mb-1">Avg Audience Score</span>
-                  <span className="text-base font-black text-purple-300">{avgAudienceScore}% Verified</span>
-                  <span className="text-[9px] text-gray-500 block">CinemaScore A Average</span>
-                </div>
-              </div>
-
-              {/* Box Office Hits & Flops */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-2">
-                  <div className="flex items-center gap-2 text-emerald-400">
-                    <Flame className="w-4 h-4" />
-                    <strong className="text-xs uppercase font-extrabold">Biggest Box Office Hit</strong>
-                  </div>
-
-                  {biggestHit ? (
-                    <div>
-                      <h4 className="text-sm font-black text-white">{biggestHit.movieTitle}</h4>
-                      <div className="flex justify-between items-center mt-1 text-[11px]">
-                        <span className="text-gray-400">{biggestHit.studio}</span>
-                        <AnimatedCounter value={biggestHit.boxOfficeGross || 150000000} formatting="currency" className="font-black text-emerald-400" />
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-gray-500 italic text-[11px]">Release your first blockbuster to track hits!</p>
-                  )}
-                </div>
-
-                <div className="p-4 rounded-2xl bg-rose-950/20 border border-rose-500/30 space-y-2">
-                  <div className="flex items-center gap-2 text-rose-400">
-                    <TrendingUp className="w-4 h-4 rotate-180" />
-                    <strong className="text-xs uppercase font-extrabold">Lowest Grossing Title</strong>
-                  </div>
-
-                  {biggestFlop ? (
-                    <div>
-                      <h4 className="text-sm font-black text-white">{biggestFlop.movieTitle}</h4>
-                      <div className="flex justify-between items-center mt-1 text-[11px]">
-                        <span className="text-gray-400">{biggestFlop.studio}</span>
-                        <AnimatedCounter value={biggestFlop.boxOfficeGross || 12000000} formatting="currency" className="font-black text-rose-400" />
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-gray-500 italic text-[11px]">No theatrical flops recorded.</p>
-                  )}
-                </div>
-              </div>
-
-              {/* Detailed Financial & Compensation Breakdown */}
-              <div className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-3">
-                <h4 className="font-black text-amber-300 uppercase tracking-wider text-xs flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-emerald-400" />
-                  Lifetime Salary & Royalties Compensation
-                </h4>
-
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
-                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/5">
-                    <span className="text-gray-400 block font-bold">Highest Single Salary</span>
-                    <AnimatedCounter value={highestSalary} formatting="currency" className="font-black text-white" />
-                  </div>
-
-                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/5">
-                    <span className="text-gray-400 block font-bold">Total Acting Salary</span>
-                    <AnimatedCounter value={totalSalaryLifetime} formatting="currency" className="font-black text-emerald-400" />
-                  </div>
-
-                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/5">
-                    <span className="text-gray-400 block font-bold">Total Royalties Earned</span>
-                    <AnimatedCounter value={totalRoyalties} formatting="currency" className="font-black text-amber-300" />
-                  </div>
-
-                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/5">
-                    <span className="text-gray-400 block font-bold">Total Empire Investments</span>
-                    <AnimatedCounter value={totalInvestments} formatting="currency" className="font-black text-purple-300" />
-                  </div>
-                </div>
-              </div>
+        <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {tab === 'METRICS' && <>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              {cards.map(([label, value, sub]) => (
+                <div key={label} className="p-3.5 rounded-2xl bg-black/50 border border-amber-500/20">
+                  <span className="text-[10px] text-gray-400 uppercase font-bold block">{label}</span>
+                  <span className="text-base font-black text-white">{value}</span>
+                  <span className="text-[10px] text-gray-500 block">{sub}</span>
+                </div>))}
             </div>
-          )}
-
-          {activeTab === 'TIMELINE' && (
-            <div className="space-y-4">
-              <h4 className="font-extrabold text-amber-300 uppercase tracking-wider text-xs flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-amber-400" />
-                Chronological Career Timeline
-              </h4>
-
-              <div className="space-y-3 relative pl-4 border-l-2 border-amber-500/30">
-                {careerTimeline.map((item, idx) => (
-                  <div key={idx} className="relative space-y-1">
-                    <div className="absolute -left-[21px] top-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-black" />
-                    <div className="p-3 rounded-2xl bg-black/50 border border-white/10 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-white">{item.title}</span>
-                        <span className="text-[10px] font-mono font-bold text-amber-300">
-                          Yr {item.year} • Wk {item.week}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-300">{item.description}</p>
-                      <span className="text-[9px] uppercase px-2 py-0.5 rounded bg-white/10 text-gray-400 inline-block font-bold">
-                        {item.category}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <Spark label="💰 Cash over time" values={legacy.snapshots.map((s) => s.money)} format={fmt} />
+              <Spark label="⭐ Fame XP over time" values={legacy.snapshots.map((s) => s.fameXp)} />
+              <Spark label="👥 Fans over time" values={legacy.snapshots.map((s) => s.fans)} />
             </div>
-          )}
-
-          {activeTab === 'BREAKDOWN' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Companies Owned</span>
-                  <span className="text-base font-black text-white">{companiesOwned} Active Corporate Entities</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Studios Owned</span>
-                  <span className="text-base font-black text-amber-300">{studiosOwned} Major / Indie Lot</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Awards & Nominations</span>
-                  <span className="text-base font-black text-amber-400">
-                    {awardsWon} Wins / {awardsNominated} Noms
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Global Followers</span>
-                  <AnimatedCounter value={followers} formatting="number" className="text-base font-black text-sky-400" />
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Fan Club Members</span>
-                  <AnimatedCounter value={fanClubMembers} formatting="number" className="text-base font-black text-purple-300" />
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Relationships & Allies</span>
-                  <span className="text-base font-black text-rose-300">{relationshipsCount} Inner Circle</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">IPO Successes</span>
-                  <span className="text-base font-black text-emerald-400">{ipoSuccesses} Public Listings</span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10 col-span-2">
-                  <span className="text-gray-400 block font-bold text-[10px] uppercase">Acquisitions & Real Estate</span>
-                  <span className="text-base font-black text-amber-300">{acquisitionsCount} Commercial Units & Mansions</span>
-                </div>
-              </div>
-            </div>
-          )}
+            {stats.biggestHit && <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30">🔥 <b className="text-white">Biggest hit:</b> <span className="text-emerald-300 font-black">{stats.biggestHit.movieTitle}</span> — {fmt(stats.biggestHit.worldwideGross || 0)} worldwide{stats.lowestGross && stats.lowestGross.id !== stats.biggestHit.id ? <> · Lowest: {stats.lowestGross.movieTitle} ({fmt(stats.lowestGross.worldwideGross || 0)})</> : null}</div>}
+            {stats.genreBreakdown.length > 0 && <div className="p-4 rounded-2xl bg-black/40 border border-white/10"><b className="text-amber-300">Genre breakdown</b>{stats.genreBreakdown.map((g) => <div key={g.genre} className="flex justify-between mt-1 text-gray-300"><span>{g.genre} ×{g.count}</span><span className="font-bold text-white">{fmt(g.gross)}</span></div>)}</div>}
+          </>}
+          {tab === 'FILMS' && (stats.released === 0
+            ? <div className="p-10 text-center text-gray-400">🎬 No releases yet — your filmography starts with your first premiere.</div>
+            : <div className="space-y-2">{[...(saveData.releasedMovies || [])].sort((a,b)=>(b.worldwideGross||0)-(a.worldwideGross||0)).map((m) => (
+              <div key={m.id} className="p-3 rounded-2xl bg-black/40 border border-white/10 flex justify-between gap-3 flex-wrap">
+                <div><div className="font-black text-white">{m.movieTitle}</div><div className="text-gray-400">{m.roleType} · {m.genre || 'Genre unlisted'} · {m.studio || 'Studio unlisted'}{m.releaseYear ? ` · ${m.releaseYear}` : ''}</div></div>
+                <div className="text-right"><div className="font-black text-emerald-300">{fmt(m.worldwideGross || 0)}</div><div className="text-gray-400">Critics {m.criticRating}% · Audience {m.audienceRating}% · Earned {fmt(m.playerEarnings || 0)}</div></div>
+              </div>))}</div>)}
+          {tab === 'MONEY' && (txs.length === 0
+            ? <div className="p-10 text-center text-gray-400">🏦 No bank transactions recorded yet — salary, retainers and payouts will line up here.</div>
+            : <div className="space-y-1.5">{txs.map((tx: any, i: number) => (
+              <div key={tx.id || i} className="p-2.5 rounded-xl bg-black/40 border border-white/5 flex justify-between gap-3">
+                <span className="text-gray-300">{tx.title}<span className="text-gray-500"> · {tx.dateText || `Week ${tx.week}`}</span></span>
+                <span className={`font-black ${tx.amount >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{tx.amount >= 0 ? '+' : '−'}${Math.abs(tx.amount).toLocaleString()}</span>
+              </div>))}</div>)}
         </div>
       </div>
-    </div>
-  );
+    </div>);
 };

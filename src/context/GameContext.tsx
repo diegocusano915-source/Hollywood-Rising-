@@ -88,6 +88,7 @@ import { ChallengeState, ChallengeSnapshot, emptyChallengeState, loadChallengeSt
 import { loadEcosystemState } from '../services/interviewEcosystem';
 import { LadderState, LadderSnapshot, emptyLadderState, loadLadderState, saveLadderState, processLadderWeek } from '../services/unlockLadder';
 import { MemoryState, MemorySnapshot, emptyMemoryState, loadMemoryState, saveMemoryState, processMemoryWeek, memoryCastingDelta } from '../services/memoryDeeper';
+import { LegacySaveState, RetainerCategory, RetainerOffer, PhotoRecord, normalizeLegacy, emptyLegacy, hireRetainer, cancellationPenalty, processRetainerWeek, buildMetrics, evaluateAchievements, pushSnapshot, RETAINER_OFFERS } from '../services/legacyEngine';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -197,6 +198,12 @@ interface GameContextType {
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
   chooseAwardMoment: (choiceId: string) => { success: boolean; message: string };
   addTimelineEvent: (event: Omit<TimelineEvent, 'id'>) => void;
+  legacy: LegacySaveState;
+  hireLegacyRetainer: (offer: RetainerOffer) => { success: boolean; message: string };
+  cancelLegacyRetainer: (category: RetainerCategory) => { success: boolean; message: string };
+  renewLegacyRetainer: (category: RetainerCategory) => { success: boolean; message: string };
+  saveLegacyPhoto: (photo: PhotoRecord) => { success: boolean; message: string };
+  postLegacyPhoto: (photoId: string, platform: 'instagram' | 'twitter') => { success: boolean; message: string };
 
   // Phase 2 Acting School & Representation Actions
   updatePlayer: (updates: Partial<Player>) => void;
@@ -989,6 +996,83 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...saveData,
       careerTimeline: [newEvent, ...(saveData.careerTimeline || [])],
     });
+  };
+
+  // ---- Roadmap 3 #3 Legacy actions (real contracts / photos) ----
+  const syncRepTier = (category: RetainerCategory, offer: RetainerOffer | null) => {
+    if (category !== 'LAWYER' && category !== 'PUBLICIST') return;
+    const rep = RepresentationService.getState();
+    if (category === 'LAWYER') {
+      rep.lawFirm.hiredFirmTier = (offer?.repTier || 'None') as any;
+      rep.lawFirm.weeklyRetainerFee = offer ? offer.weeklyCost : 0;
+    } else {
+      rep.pr.hiredAgencyTier = (offer?.repTier || 'None') as any;
+      rep.pr.weeklyRetainerFee = offer ? offer.weeklyCost : 0;
+    }
+    RepresentationService.saveState(rep);
+  };
+
+  const hireLegacyRetainer = (offer: RetainerOffer) => {
+    const legacy = normalizeLegacy(saveData.legacy);
+    if (legacy.retainers[offer.category]) return { success: false, message: 'That seat is already filled — cancel or renew the current contract first.' };
+    if (saveData.player.money < offer.weeklyCost) return { success: false, message: `Need at least $${offer.weeklyCost.toLocaleString()} (first weekly retainer) to sign.` };
+    const { state } = hireRetainer(legacy, offer, saveData.player.dateWeek, saveData.player.dateYear);
+    syncRepTier(offer.category, offer);
+    updateSave({
+      ...saveData, legacy: state,
+      careerTimeline: [{ id: `tl_ret_${Date.now()}`, year: saveData.player.dateYear, week: saveData.player.dateWeek, category: 'MILESTONE', title: `Signed ${offer.providerName}`, description: `${offer.title} retained at $${offer.weeklyCost.toLocaleString()}/week for ${offer.contractWeeks} weeks.` }, ...(saveData.careerTimeline || [])],
+    });
+    return { success: true, message: `Contract signed with ${offer.providerName} — $${offer.weeklyCost.toLocaleString()}/week, ${offer.contractWeeks} weeks.` };
+  };
+
+  const cancelLegacyRetainer = (category: RetainerCategory) => {
+    const legacy = normalizeLegacy(saveData.legacy);
+    const contract = legacy.retainers[category];
+    if (!contract) return { success: false, message: 'No active contract in that seat — nothing to cancel, nothing charged.' };
+    const penalty = cancellationPenalty(contract);
+    if (saveData.player.money < penalty) return { success: false, message: `Cancellation penalty is $${penalty.toLocaleString()} (2 weeks) — insufficient funds, contract stays active.` };
+    const retainers = { ...legacy.retainers }; delete retainers[category];
+    syncRepTier(category, null);
+    updateSave({
+      ...saveData,
+      player: { ...saveData.player, money: saveData.player.money - penalty },
+      legacy: { ...legacy, retainers },
+      careerTimeline: [{ id: `tl_retx_${Date.now()}`, year: saveData.player.dateYear, week: saveData.player.dateWeek, category: 'MONEY', title: `Ended ${contract.providerName}`, description: `Retainer cancelled. Penalty $${penalty.toLocaleString()} paid; weekly fees stopped.` }, ...(saveData.careerTimeline || [])],
+    });
+    return { success: true, message: `${contract.providerName} cancelled. Penalty $${penalty.toLocaleString()} paid once; weekly fees stopped.` };
+  };
+
+  const renewLegacyRetainer = (category: RetainerCategory) => {
+    const legacy = normalizeLegacy(saveData.legacy);
+    const contract = legacy.retainers[category];
+    if (!contract) return { success: false, message: 'No active contract to renew.' };
+    const renewed = { ...contract, weeksRemaining: contract.weeksRemaining + 12, totalWeeks: contract.totalWeeks + 12, renewals: contract.renewals + 1, paused: false, lastReport: 'Contract renewed for 12 more weeks.' };
+    updateSave({ ...saveData, legacy: { ...legacy, retainers: { ...legacy.retainers, [category]: renewed } } });
+    return { success: true, message: `${contract.providerName} renewed +12 weeks (${renewed.weeksRemaining} weeks remaining).` };
+  };
+
+  const saveLegacyPhoto = (photo: PhotoRecord) => {
+    const legacy = normalizeLegacy(saveData.legacy);
+    const photos = [photo, ...legacy.photos.filter((x) => x.id !== photo.id)].slice(0, 24);
+    updateSave({
+      ...saveData, legacy: { ...legacy, photos },
+      careerTimeline: [{ id: `tl_photo_${photo.id}`, year: photo.year, week: photo.week, category: 'SOCIAL', title: `Press photo: ${photo.sceneTitle}`, description: photo.caption, photoThumb: photo.thumbDataUrl }, ...(saveData.careerTimeline || [])],
+    });
+    return { success: true, message: 'Photo saved to your album and Career History.' };
+  };
+
+  const postLegacyPhoto = (photoId: string, platform: 'instagram' | 'twitter') => {
+    const legacy = normalizeLegacy(saveData.legacy);
+    const photo = legacy.photos.find((x) => x.id === photoId);
+    if (!photo) return { success: false, message: 'Save the photo to your album first.' };
+    if ((photo.postedTo || []).includes(platform)) return { success: false, message: `Already posted to ${platform === 'instagram' ? 'Instagram' : 'X'}.` };
+    const res = platform === 'instagram'
+      ? SocialsService.scheduleInstagramPost({ caption: `${photo.caption} 📸 ${photo.sceneTitle}`, postType: 'PHOTO', slotId: '', weeksFromNow: 1, hasActiveMovie: saveData.releasedMovies.length > 0 })
+      : SocialsService.scheduleTwitterPost({ text: `${photo.caption} 📸 ${photo.sceneTitle}`, tweetType: 'MEDIA_DROP', slotId: '', weeksFromNow: 1, hasActiveMovie: saveData.releasedMovies.length > 0 });
+    if (!res.success) return res;
+    const photos = legacy.photos.map((x) => x.id === photoId ? { ...x, postedTo: [...(x.postedTo || []), platform] } : x);
+    updateSave({ ...saveData, legacy: { ...legacy, photos } });
+    return { success: true, message: `Posted to ${platform === 'instagram' ? 'Instagram' : 'X'} — ${res.message}` };
   };
 
   // Auto-save helper
@@ -4701,6 +4785,80 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     NetworkService.saveState(networkState);
     NetworkService.updateForbesAndBankableRankings(p);
 
+    // ---- Roadmap 3 #3 LEGACY tick: retainers, achievements, snapshots ----
+    let legacyNext = normalizeLegacy(saveData.legacy);
+    try {
+      // Migrate pre-existing lawyer/publicist hires into real contracts
+      // (advisor/security/marketing are NEVER auto-hired).
+      const repMig = RepresentationService.getState();
+      const migrateSeat = (cat: RetainerCategory, tierName: string, fee: number) => {
+        if (tierName && tierName !== 'None' && !legacyNext.retainers[cat]) {
+          const offer = RETAINER_OFFERS.find((o) => o.category === cat && o.repTier === tierName)
+            || RETAINER_OFFERS.find((o) => o.category === cat && o.tier === 2)!;
+          legacyNext = hireRetainer(legacyNext, { ...offer, weeklyCost: fee || offer.weeklyCost }, newWeek, newYear).state;
+        }
+      };
+      migrateSeat('LAWYER', repMig.lawFirm.hiredFirmTier, repMig.lawFirm.weeklyRetainerFee);
+      migrateSeat('PUBLICIST', repMig.pr.hiredAgencyTier, repMig.pr.weeklyRetainerFee);
+
+      const retTick = processRetainerWeek(legacyNext, p, newWeek, newYear);
+      legacyNext = retTick.state;
+      if (retTick.extraWeeklyCost > 0) {
+        p.money = Math.max(0, p.money - retTick.extraWeeklyCost);
+        for (const cat of Object.keys(legacyNext.retainers) as RetainerCategory[]) {
+          const c = legacyNext.retainers[cat];
+          if (c && cat !== 'LAWYER' && cat !== 'PUBLICIST' && !c.paused) {
+            weeklyTxList.push({ id: `tx_ret_${cat}_${Date.now()}`, title: `${c.providerName} Retainer`, amount: -c.weeklyCost, type: 'EXPENSE', category: 'REPRESENTATION', dateText: dateInfo.fullDateText, week: newWeek });
+          }
+        }
+      }
+      if (retTick.moneyDelta !== 0) p.money = Math.max(0, p.money + retTick.moneyDelta);
+      if (retTick.fansDelta !== 0) p.fans = Math.max(0, (p.fans || 0) + retTick.fansDelta);
+      retTick.headlines.forEach((h) => { worldNews.push(h); repContracts.push(h); });
+      for (const cat of retTick.expired) {
+        if (cat === 'LAWYER' || cat === 'PUBLICIST') {
+          const rep = RepresentationService.getState();
+          if (cat === 'LAWYER') { rep.lawFirm.hiredFirmTier = 'None' as any; rep.lawFirm.weeklyRetainerFee = 0; }
+          else { rep.pr.hiredAgencyTier = 'None' as any; rep.pr.weeklyRetainerFee = 0; }
+          RepresentationService.saveState(rep);
+        }
+        newTimelineEvents.unshift({ id: `tl_retexp_${cat}_${newYear}_${newWeek}`, year: newYear, week: newWeek, category: 'MILESTONE', title: `${cat.charAt(0) + cat.slice(1).toLowerCase()} contract complete`, description: 'Retainer term ended with no penalty. Renew or hire a new firm in the Retainer Hub.' });
+      }
+
+      // Achievements (permanent) + real rewards
+      const metrics = buildMetrics({
+        player: p, released: finalReleasedMovies, booked: updatedBookedProjects,
+        trophies: [...awardsTrophies, ...(saveData.trophies || [])],
+        awardHistory: [...awardsRecords, ...(saveData.awardHistory || [])],
+        socialFollowers: getSocialFollowers(), relationships: updatedRelationships,
+        legacy: legacyNext, historyCount: (saveData.careerTimeline || []).length + newTimelineEvents.length,
+      });
+      let achEval = evaluateAchievements(legacyNext, metrics, newWeek, newYear);
+      metrics['completion percent'] = achEval.pct;
+      achEval = evaluateAchievements(achEval.state, metrics, newWeek, newYear);
+      legacyNext = achEval.state;
+      for (const def of achEval.newlyUnlocked) {
+        p.money = Math.max(0, p.money + def.rewardCash);
+        p.fameXp = Math.max(0, (p.fameXp || 0) + scaleFameXp(def.rewardFame));
+        worldNews.push(`🏆 Achievement unlocked: ${def.title} (+$${def.rewardCash.toLocaleString()})`);
+        newTimelineEvents.unshift({ id: `tl_ach_${def.id}`, year: newYear, week: newWeek, category: 'MILESTONE', title: `Achievement: ${def.title}`, description: `${def.description} Reward +$${def.rewardCash.toLocaleString()}. Completion ${achEval.pct}%.` });
+        updatedInbox.unshift({ id: `msg_ach_${def.id}_${Date.now()}`, category: 'CAREER', sender: 'Hollywood Legacy', senderRole: 'Achievements Desk', senderAvatar: '', subject: `🏆 Achievement unlocked: ${def.title}`, body: `${def.description}\n\nReward: +$${def.rewardCash.toLocaleString()} cash and fame. Completion is now ${achEval.pct}% — unlocks are permanent.`, date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear } as InboxMessage);
+      }
+
+      legacyNext = pushSnapshot(legacyNext, {
+        week: newWeek, year: newYear, money: p.money, fans: p.fans || 0,
+        fameXp: p.fameXp || 0, netWorth: p.netWorth || p.money, movies: finalReleasedMovies.length,
+      });
+      if (networkState.bankAccount) {
+        networkState.bankAccount.checkingBalance = p.money;
+        if (weeklyTxList.length > 0) networkState.bankAccount.transactionHistory = [...weeklyTxList, ...(networkState.bankAccount.transactionHistory || [])].slice(0, 100);
+        NetworkService.saveState(networkState);
+      }
+      if (!(saveData.careerTimeline || []).length && !newTimelineEvents.length) {
+        newTimelineEvents.unshift({ id: 'tl_arrival', year: newYear, week: newWeek, category: 'MILESTONE', title: 'Arrived in Hollywood', description: `${p.firstName} ${p.lastName} began the climb — every major event from here is recorded.` });
+      }
+    } catch (e) { console.error('Legacy tick error:', e); }
+
     // Construct Beast Mode Weekly Recap Data
     const recapData: WeeklyRecapData = {
       week: newWeek,
@@ -4802,6 +4960,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       trophies: [...awardsTrophies, ...(saveData.trophies || [])],
       awardHistory: [...awardsRecords, ...(saveData.awardHistory || [])],
       awardsSeason: awardsSeasonNext,
+      legacy: legacyNext,
     };
 
     updateSave(updatedSaveData);
@@ -5400,6 +5559,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         launchAwardCampaign,
         chooseAwardMoment,
         addTimelineEvent,
+        legacy: normalizeLegacy(saveData.legacy),
+        hireLegacyRetainer,
+        cancelLegacyRetainer,
+        renewLegacyRetainer,
+        saveLegacyPhoto,
+        postLegacyPhoto,
         enrollInCourse,
         updatePlayer,
         signAgentContract,

@@ -509,11 +509,12 @@ export interface TimelineEvent {
   id: string;
   year: number;
   week: number;
-  category: 'ROLE' | 'RELEASE' | 'AWARD' | 'EMPIRE' | 'RELATIONSHIP' | 'MILESTONE';
+  category: 'ROLE' | 'RELEASE' | 'AWARD' | 'EMPIRE' | 'RELATIONSHIP' | 'MILESTONE' | 'MONEY' | 'POLITICS' | 'SOCIAL' | 'SCANDAL';
   title: string;
   description: string;
   iconType?: string;
   movieTitle?: string;
+  photoThumb?: string;
 }
 
 export type InboxCategory =
@@ -846,6 +847,8 @@ export interface SaveData {
   awardsSeason?: import('../services/awardsRealisticService').AwardsSeasonState;
   careerTimeline?: TimelineEvent[];
   notificationCenter?: NotificationCenterState;
+  /** Roadmap 3 #3 Legacy: retainers, achievements, photos, snapshots. */
+  legacy?: import('../services/legacyEngine').LegacySaveState;
 }
 
 
