@@ -34,6 +34,7 @@ import { NetworkScreen } from './NetworkScreen';
 import { EmpireScreen } from './EmpireScreen';
 import { RepresentationScreen } from './RepresentationScreen';
 import { AnimatedCounter } from '../common/AnimatedCounter';
+import { seasonProgress, episodeNumber, DirectorSnapshot } from '../../services/invisibleDirector';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -48,6 +49,9 @@ export const GameHomeScreen: React.FC = () => {
     settings,
     saveData,
     dramaState,
+    directorState,
+    chooseDirector,
+    addToast,
     chooseDrama,
   } = useGame();
 
@@ -199,6 +203,67 @@ export const GameHomeScreen: React.FC = () => {
                 </div>
               </div>
             </div>
+
+
+            {/* INVISIBLE DIRECTOR — season, pressure, weekly cliffhanger pause decision */}
+            {(() => {
+              const prog = seasonProgress({ fameXp: player.fameXp || 0 } as DirectorSnapshot);
+              const cliff = directorState.cliffhanger;
+              const latestMemory = directorState.memory[directorState.memory.length - 1];
+              const pressureMeta = [
+                ['fans', 'Fans', 'bg-sky-400'], ['industry', 'Industry', 'bg-purple-400'],
+                ['press', 'Press', 'bg-red-400'], ['family', 'Family', 'bg-pink-400'],
+                ['money', 'Money', 'bg-emerald-400'],
+              ] as const;
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-amber-500/40 bg-gradient-to-b from-amber-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <h3 className="text-xs font-extrabold text-amber-300 uppercase tracking-widest">
+                      🎬 Season {prog.def.season} · {prog.def.title}
+                    </h3>
+                    <span className="text-[10px] font-bold text-amber-200 bg-amber-500/20 px-2 py-0.5 rounded shrink-0">
+                      Episode {episodeNumber(directorState, { week: player.dateWeek, year: player.dateYear })}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300">Goal: {prog.def.goal}</p>
+                  <div className="w-full bg-gray-800 h-2 rounded-full overflow-hidden mt-2 border border-amber-500/20">
+                    <div className="bg-gradient-to-r from-amber-500 to-yellow-300 h-full rounded-full" style={{ width: `${prog.pct}%` }} />
+                  </div>
+                  <p className="text-[10px] text-gray-400 mt-1">{prog.pct}% through the season{prog.finaleNear ? ' — FINALE NEAR' : ''} · Decisions made {directorState.decisionsMade} · ignored {directorState.decisionsIgnored}</p>
+                  <div className="grid grid-cols-5 gap-2 mt-3">
+                    {pressureMeta.map(([key, label, bar]) => (
+                      <div key={key}>
+                        <span className="text-[8px] uppercase font-bold text-gray-400 block">{label} {directorState.pressure[key]}</span>
+                        <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden">
+                          <div className={`${bar} h-full`} style={{ width: `${directorState.pressure[key]}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {cliff ? (
+                    <div className="mt-3 p-3 rounded-xl border border-red-500/40 bg-red-950/30">
+                      <p className="text-[10px] font-extrabold text-red-300 uppercase tracking-widest">⏸ Pause — decision waiting</p>
+                      <h4 className="text-sm font-bold text-white mt-1">{cliff.title}</h4>
+                      <p className="text-[11px] text-gray-300 mt-1">{cliff.cause}.</p>
+                      <p className="text-[11px] text-amber-200 mt-1">{cliff.stakes}</p>
+                      {cliff.memoryRef && <p className="text-[11px] text-purple-300 mt-1">🧠 Remember: {cliff.memoryRef}</p>}
+                      <p className="text-[10px] text-gray-400 mt-1">Decide before End Week — ending the week without choosing lets silence decide.</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
+                        {cliff.options.map((o) => (
+                          <button key={o.id} onClick={() => { const r = chooseDirector(o.id); addToast('Information', '🎬 Director', r.message); }} className="p-2.5 rounded-xl border border-amber-400/40 bg-black/50 hover:bg-amber-500/20 text-left cursor-pointer">
+                            <span className="text-[11px] font-bold text-white block">{o.label}</span>
+                            <span className="text-[10px] text-gray-400">{o.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-gray-400 mt-3">Decision made. End the week — the next cliffhanger is already being staged from your real career.</p>
+                  )}
+                  {latestMemory && <p className="text-[10px] text-gray-500 mt-2">🧠 The town remembers: {latestMemory.text}</p>}
+                </div>
+              );
+            })()}
 
             {/* NPC DRAMA — live arc from real game state, or nothing */}
             {dramaState.arcs.some((a) => !a.resolved) && (() => {
