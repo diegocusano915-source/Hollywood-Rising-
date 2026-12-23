@@ -702,7 +702,7 @@ export const INITIAL_TV_STATIONS: TvStation[] = [
     minMovies: 2,
   },
   {
-    id: 'tv_22', name: 'The Velvet Rope', showName: 'Velvet Rope: Premiere Night', host: 'Sloane Hart',
+    id: 'tv_22', name: 'The Velvet Rope', showName: 'Velvet Rope: Premiere Night', host: 'Elena Voss',
     stationType: 'Red Carpet', anchorKind: 'red-carpet', viewerReach: '2.6 Million Viewers', viewerBase: 2600000,
     imageUrl: 'https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=500&auto=format&fit=crop', minFame: 500, minMovies: 1,
   },
@@ -710,6 +710,16 @@ export const INITIAL_TV_STATIONS: TvStation[] = [
     id: 'tv_23', name: 'Longform', showName: 'Longform: The Deep Cut', host: 'June Okafor',
     stationType: 'Podcast', anchorKind: 'podcast', viewerReach: '1.8 Million Listeners', viewerBase: 1800000,
     imageUrl: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=500&auto=format&fit=crop', minFame: 900, minMovies: 2,
+  },
+  {
+    id: 'tv_24', name: 'Clip Hunter', showName: 'Late Night: Clip Hunter', host: 'Marcus Cole',
+    stationType: 'Late Night', anchorKind: 'late-night', viewerReach: '8.4 Million Viewers', viewerBase: 8400000,
+    imageUrl: 'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=500&auto=format&fit=crop', minFame: 1600, minMovies: 3,
+  },
+  {
+    id: 'tv_25', name: 'Morning Glow', showName: 'Morning Glow: Warm & Personal', host: 'Maya Glow',
+    stationType: 'Morning', anchorKind: 'morning', viewerReach: '5.6 Million Viewers', viewerBase: 5600000,
+    imageUrl: 'https://images.unsplash.com/photo-1521737604893-d14cc237f11d?w=500&auto=format&fit=crop', minFame: 900, minMovies: 3,
   },
 ];
 
@@ -922,6 +932,16 @@ export const INITIAL_RADIO_STATIONS: RadioStation[] = [
     id: 'rad_20', name: 'Confessional FM', host: 'Rafe Delaney', stationType: 'Podcast', anchorKind: 'podcast',
     listeners: '1.5 Million Downloads', listenerBase: 1500000,
     imageUrl: 'https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=500&auto=format&fit=crop', minFame: 1400, minMovies: 3,
+  },
+  {
+    id: 'rad_21', name: 'Mic Check: Actor\'s Cut', host: 'Theo Marchetti', stationType: 'Podcast', anchorKind: 'podcast',
+    listeners: '1.9 Million Downloads', listenerBase: 1900000,
+    imageUrl: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=500&auto=format&fit=crop', minFame: 600, minMovies: 1,
+  },
+  {
+    id: 'rad_22', name: 'Backlot Banter', host: 'Priya Nair & Cole Bennett', stationType: 'Podcast', anchorKind: 'podcast',
+    listeners: '2.7 Million Downloads', listenerBase: 2700000,
+    imageUrl: 'https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=500&auto=format&fit=crop', minFame: 1100, minMovies: 2,
   },
 ];
 
