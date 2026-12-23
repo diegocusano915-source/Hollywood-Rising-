@@ -87,6 +87,7 @@ import { LegacyState, LegacySnapshot, emptyLegacyState, loadLegacyState, saveLeg
 import { ChallengeState, ChallengeSnapshot, emptyChallengeState, loadChallengeState, saveChallengeState, processChallengeWeek, ensureChallenges, challengeAbsWeek } from '../services/weeklyChallenges';
 import { loadEcosystemState } from '../services/interviewEcosystem';
 import { LadderState, LadderSnapshot, emptyLadderState, loadLadderState, saveLadderState, processLadderWeek } from '../services/unlockLadder';
+import { MemoryState, MemorySnapshot, emptyMemoryState, loadMemoryState, saveMemoryState, processMemoryWeek, memoryCastingDelta } from '../services/memoryDeeper';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -189,6 +190,7 @@ interface GameContextType {
   challengeSnapshot: ChallengeSnapshot;
   ladderState: LadderState;
   ladderSnapshot: LadderSnapshot;
+  memoryState: MemoryState;
   chooseFall: (choiceId: string) => { success: boolean; message: string };
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
@@ -276,6 +278,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [legacyState, setLegacyState] = useState<LegacyState>(() => loadLegacyState());
   const [challengeState, setChallengeState] = useState<ChallengeState>(() => loadChallengeState());
   const [ladderState, setLadderState] = useState<LadderState>(() => loadLadderState());
+  const [memoryState, setMemoryState] = useState<MemoryState>(() => loadMemoryState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -744,6 +747,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     principalRoles: player.principalRolesCount || 0,
   });
 
+  // MEMORY DEEPER (Roadmap 2.11) snapshot: real receipts only.
+  const buildMemorySnapshot = (player: Player, rels: NpcProfile[]): MemorySnapshot => {
+    let interviews: MemorySnapshot['interviews'] = [];
+    try { interviews = loadEcosystemState().records.map((r: any) => ({ id: r.id, outlet: r.outlet, anchorName: r.anchorName, week: r.week, year: r.year, walkedOut: !!r.walkedOut, communityNote: r.communityNote, sentiment: r.sentiment, bestQuote: r.bestQuote || '', responseChoice: r.response?.choice })); } catch {}
+    let loans: MemorySnapshot['loans'] = [];
+    try { const bank = (NetworkService.getState() as any)?.bankAccount; loans = (bank?.activeLoans || []).map((l: any) => ({ title: l.title || 'Loan', balance: l.balanceRemaining || 0, missedStreak: l.missedStreak || 0, status: l.status })); } catch {}
+    let rivals: MemorySnapshot['rivals'] = [];
+    try { rivals = (EmpireService.getState(player).rivalries || []).map((r: any) => ({ name: r.name, rivalryScore: r.rivalryScore || 0, resolved: r.resolved })); } catch {}
+    return {
+      week: player.dateWeek, year: player.dateYear, playerName: `${player.firstName} ${player.lastName}`,
+      fans: player.fans || 0, fameXp: player.fameXp || 0, interviews,
+      exes: rels.filter((r: any) => r.isEx && r.exMemory).map((r: any) => ({ name: r.name, hostility: r.exMemory.hostility || 0, reason: r.exMemory.reason || 'Breakup', wasMarried: r.exMemory.wasMarried, breakupWeek: r.exMemory.breakupWeek || player.dateWeek, breakupYear: r.exMemory.breakupYear || player.dateYear })),
+      rivals, loans,
+      directorMemory: loadDirectorState().memory.map((m: any) => ({ key: m.key, kind: m.kind, text: m.text, week: m.week, year: m.year })),
+    };
+  };
+
   const chooseFall = (choiceId: string) => {
     const snap = buildFallSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
     const res = resolveFallChoice(fallState, choiceId, snap);
@@ -1102,6 +1122,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
     saveChallengeState(emptyChallengeState()); setChallengeState(emptyChallengeState());
     saveLadderState(emptyLadderState()); setLadderState(emptyLadderState());
+    saveMemoryState(emptyMemoryState()); setMemoryState(emptyMemoryState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -2429,7 +2450,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const rivals = rivalPool.filter((_, i) => (String(aud.projectId).charCodeAt(0) + i) % 2 === 0).slice(0, 3);
         const pipeline = evaluateSubmission(
           { name: `${p.firstName} ${p.lastName}`, acting: p.talents.acting, talents: { [aud.genre || 'Drama']: Math.max(p.talents.drama, p.talents.comedy) }, fameXp: p.fameXp || 0, union: p.isUnionMember, quote: (p as any).quote, pastRoles: saveData.releasedMovies.map((m) => ({ genre: m.genre || '', roleType: m.roleType, gross: m.worldwideGross, budget: m.budget })) },
-          { id: aud.projectId, title: aud.movieTitle, genre: aud.genre || 'Drama', budget: aud.budget || 5000000, roleType: aud.roleType, shootStartWeek: newWeek, shootWeeks: aud.filmingWeeks, industryDelta: castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0), industryNote: `Industry cycle: ${aud.genre || 'Drama'} demand ${genreDemandIndex(loadIndustryState(), aud.genre || 'Drama')}/160 bends this casting ${castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0) >= 0 ? '+' : ''}${castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0)}.` },
+          { id: aud.projectId, title: aud.movieTitle, genre: aud.genre || 'Drama', budget: aud.budget || 5000000, roleType: aud.roleType, shootStartWeek: newWeek, shootWeeks: aud.filmingWeeks, industryDelta: castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0) + memoryCastingDelta(loadMemoryState(), newWeek, newYear).delta, industryNote: `Industry cycle + town memory bend this casting. ${memoryCastingDelta(loadMemoryState(), newWeek, newYear).note}` },
           rivals,
           p.representation?.agent?.signed ? { name: p.representation.agent.name, tier: (p as any).representation?.agent?.tier || 2, negotiationBonus: (p.representation.agent as any).negotiationBonus || 0, leadFlow: 50 } : null,
           newWeek * 31 + String(aud.projectId).length
@@ -4559,6 +4580,34 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       p.fameXp = Math.max(0, p.fameXp + ladRes.fameXpDelta);
     } catch (e) { console.error('Unlock Ladder tick error:', e); }
 
+    // MEMORY DEEPER (Roadmap 2.11) — aged receipts resurface on a
+    // rotating surface: interview trap, socials, casting, press.
+    try {
+      const memSnap = buildMemorySnapshot(p, updatedRelationships);
+      memSnap.week = newWeek; memSnap.year = newYear;
+      const memRes = processMemoryWeek(loadMemoryState(), memSnap);
+      saveMemoryState(memRes.state); setMemoryState(memRes.state);
+      memRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      memRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_memory_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'SOCIAL', sender: 'Hollywood Insider', senderRole: 'Receipts Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      p.fans = Math.max(0, p.fans + memRes.effects.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + memRes.effects.fameXpDelta);
+      p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + memRes.effects.publicRepDelta));
+      p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + memRes.effects.industryDelta));
+      if (memRes.effects.socialDriftPct !== 0) {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + memRes.effects.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      }
+    } catch (e) { console.error('Memory Deeper tick error:', e); }
+
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -5280,6 +5329,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
     saveChallengeState(emptyChallengeState()); setChallengeState(emptyChallengeState());
     saveLadderState(emptyLadderState()); setLadderState(emptyLadderState());
+    saveMemoryState(emptyMemoryState()); setMemoryState(emptyMemoryState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -5331,6 +5381,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         challengeSnapshot: buildChallengeSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.auditions),
         ladderState,
         ladderSnapshot: buildLadderSnapshot(saveData.player),
+        memoryState,
         chooseFall,
         chooseChain,
         chooseDirector,
