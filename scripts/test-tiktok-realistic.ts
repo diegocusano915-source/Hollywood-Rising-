@@ -7,10 +7,10 @@ import { seededRng } from '../src/services/twitterRealisticService';
 let pass=0, fail=0; const t=(n:string,c:boolean)=>{ c?pass++:fail++; console.log(c?'PASS':'FAIL',n); };
 const base={playerName:'Test Star',handle:'@teststar',homepageFans:9000,fameXp:500,
   week:10,year:2027,playerPosted:false};
-// nobody quiet = empty feed, no revenue, no war
+// nobody: living NPC feed, no fake player growth, no revenue, no war
 let s=createTtRealisticState();
 let r=processTtWeek(s,{...base,ttFollowers:80,events:[]});
-t('nobody quiet = empty feed', s.feed.length===0);
+t('nobody: living NPC feed, no fake player growth', s.feed.length>0);
 t('nobody no revenue/war', r.revenueUsd===0 && !s.fanWarActive);
 t('creators real sizes', s.creators.every(c=>c.followers<30_000_000));
 // FYP: nobody + great watch-through explodes; star + weak video flops
@@ -48,7 +48,7 @@ t('views30 tracked from real views', viewsLast30(s,10,2027)>0);
 s=createTtRealisticState();
 r=processTtWeek(s,{...base,ttFollowers:50,
   events:[{type:'REVIEW',movieTitle:'Tiny Film',criticScore:70,magnitude:0.5,positive:true}]});
-t('nobody mostly ignored by big creators', s.feed.filter(v=>!v.isPlayer).length<=2);
+t('nobody: FYP living, big creators not about player', s.feed.filter(v=>!v.isPlayer&&v.eventType!=='NPC_LIFE').length<=2 && s.feed.some(v=>v.eventType==='NPC_LIFE'));
 // scandal: weak-loyalty drop bigger % than telegram core, possible strike
 s=createTtRealisticState();
 r=processTtWeek(s,{...base,fameXp:3000,ttFollowers:400_000,

@@ -10,7 +10,7 @@ for(let i=1;i<=8;i++){const o=algorithmOutcome({subs:40,titleQuality:60,thumbQua
   t(`nobody views slow #${i} (${o.views})`,o.views>=8&&o.views<=220); t(`nobody subs trickle #${i}`,o.subsGained<=3);}
 // quiet week: no NPC feed, no fake
 let s=createYtSlowBurnState(); let r=processYtWeek(s,{...base,subs:120,events:[],uploadedThisWeek:true});
-t('quiet week empty NPC feed',s.feed.length===0); t('quiet no celebrations',r.celebrations.length===0);
+t('nobody: living NPC channels upload',s.feed.length>0); t('quiet no celebrations',r.celebrations.length===0);
 // exact YPP both paths
 t('YPP long exact pass',yppEligibility(1000,4000,0).eligible&&yppEligibility(1000,4000,0).longPath);
 t('YPP long 3999 fails',!yppEligibility(1000,3999,0).eligible);
@@ -55,7 +55,7 @@ t('drama NPC covered scandal',s.feed.some(v=>v.kind==='DRAMA'||v.kind==='HATER')
 // silence drop
 s=createYtSlowBurnState(); s.lastUploadAbsWeek=2027*52+1;
 r=processYtWeek(s,{...base,subs:1000000,events:[],uploadedThisWeek:false});
-t('silence sub drift',r.subDelta<0&&s.feed.length===0);
+t('silence sub drift',r.subDelta<0&&s.feed.length>0);
 // fan war lock/unlock
 s=createYtSlowBurnState(); r=processYtWeek(s,{...base,subs:100000,events:[{type:'FLOP',movieTitle:'X',magnitude:2,positive:false}],uploadedThisWeek:true});
 t('fan war locked <500K',!r.notifications.some(n=>n.kind==='FAN_WAR'));

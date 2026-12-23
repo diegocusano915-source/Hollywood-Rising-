@@ -6,11 +6,12 @@
  * pages (banner/avatar/subs/tabs) · Studio analytics with exact YPP
  * progress + milestones. Mobile bottom nav. Dark YT theme (#0f0f0f).
  * Every number from the save: slow-burn engine, event-only NPC feed,
- * persisted comments. No fake data — quiet week = quiet home.
+ * persisted comments. NPC channels upload weekly; player growth is earned.
  */
 import React, { useMemo, useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { SocialBankPanel } from './SocialBankPanel';
+import { WriterSheet } from './HubPanels';
 import {
   SocialsService, SocialsState, YT_AUTHORITY_TIERS, YT_SLOTS,
   ytAuthorityTier, computeYtAlgoScore, YouTubeVideo,
@@ -203,6 +204,12 @@ export const YouTubeView: React.FC<{onBack:()=>void}> = ({onBack}) => {
         <img src={player.avatarUrl} alt="" onClick={()=>openChannel(myName)} className="w-8 h-8 rounded-full object-cover cursor-pointer shrink-0"/>
       </header>
 
+      {/* All sections visible on phone — Studio/Bank/Writers never hidden */}
+      <div className="flex gap-2 px-3 py-2 overflow-x-auto border-b border-[#272727]">
+        {([['HOME','Home'],['SHORTS','Shorts'],['SUBS','Subscriptions'],['YOU','You'],['STUDIO','YouTube Studio'],['BANK','💰 Creator Bank'],['NOTIFS','Notifications']] as const).map(([v,label])=>(
+          <button key={v} onClick={()=>setView(v as View)} className={`px-3 py-1.5 rounded-full text-[13px] font-bold whitespace-nowrap cursor-pointer ${view===v?'bg-white text-black':'bg-[#272727] text-white'}`}>{label}</button>))}
+        <WriterSheet state={state} platform="youtube" onRefresh={refresh} />
+      </div>
       {fb&&<div className={`mx-4 mt-2 px-4 py-2.5 rounded-xl text-sm font-medium ${fbOk?'bg-[#272727]':'bg-[#5a1616]'}`}>{fb}</div>}
 
       <div className="flex">
@@ -240,8 +247,8 @@ export const YouTubeView: React.FC<{onBack:()=>void}> = ({onBack}) => {
             {homeVids.length===0?(
               <div className="text-center py-16">
                 <span className="text-5xl block mb-3">📺</span>
-                <b className="text-lg block">{query?`No results for “${query}”`:'Nothing here yet — quiet week, quiet home.'}</b>
-                <p className="text-sm text-[#aaa] mt-1">Videos appear when real events happen, or when you upload.</p>
+                <b className="text-lg block">{query?`No results for “${query}”`:'No videos match'}</b>
+                <p className="text-sm text-[#aaa] mt-1">Clear search/chip — NPC channels are uploading.</p>
                 <button onClick={()=>setView('STUDIO')} className="mt-4 bg-white text-black font-medium px-4 py-2 rounded-full cursor-pointer">Upload your first video</button>
               </div>):(<>
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-8">

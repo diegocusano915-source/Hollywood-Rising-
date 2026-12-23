@@ -5,9 +5,9 @@ import { createRdRealisticState, migrateRdRealisticState, processRdWeek, engagem
 import { seededRng } from '../src/services/twitterRealisticService';
 let pass=0, fail=0; const t=(n:string,c:boolean)=>{ c?pass++:fail++; console.log(c?'PASS':'FAIL',n); };
 const base={playerName:'Test Star',homepageFans:9000,fameXp:500,week:10,year:2027};
-// nobody quiet = empty feed, no leak/blind, payout 0
+// nobody: living NPC feed, no fake player growth, no leak/blind, payout 0
 let s=createRdRealisticState(); let r=processRdWeek(s,{...base,rdFollowers:80,events:[],playerPosted:false});
-t('nobody quiet = empty feed', s.feed.length===0);
+t('nobody: living NPC feed, no fake player growth', s.feed.length>0);
 t('nobody no leak/blind', !s.leak && !s.blindItem);
 t('payout always zero', r.payout===0 && calcRedditPayout(999999).net===0);
 t('subs real sizes not 100M', s.subs.every(x=>x.members<40_000_000));
@@ -102,10 +102,10 @@ t('writer distinct personality', w.personality==='RECEIPTS_KEEPER');
 const wp=rdWriterPost(s,100000,'Night Harbor',10,2027);
 t('writer authentic post', wp.score!==0 && /reputation/.test(wp.note));
 // migration + quiet silence decay
-t('migration garbage safe', migrateRdRealisticState(null).feed.length===0);
+t('migration garbage safe', migrateRdRealisticState(null).feed.length>0);
 t('migration keeps state', migrateRdRealisticState(s).version===1);
 s=createRdRealisticState();
 r=processRdWeek(s,{...base,rdFollowers:100000,events:[],playerPosted:false});
-t('silence decay', r.followerDelta<0 && s.feed.length===0);
+t('silence decay', r.followerDelta<0 && s.feed.length>0);
 console.log(`\n${pass} passed, ${fail} failed`);
 if(fail) process.exit(1);

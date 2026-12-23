@@ -5,7 +5,7 @@ let pass=0, fail=0; const t=(n:string,c:boolean)=>{ c?pass++:fail++; console.log
 const base={playerName:'Test Star',handle:'@test',xFollowers:5000,homepageFans:9000,fameXp:500,premium:true,week:10,year:2027};
 // nobody quiet week: no feed, no fake
 let s=createIgRealisticState(); let r=processIgWeek(s,{...base,igFollowers:120,events:[],playerPosted:false});
-t('nobody quiet = empty feed', s.feed.length===0); t('nobody no brand deal', s.brandDeals.length===0);
+t('nobody: living NPC feed, no fake player growth', s.feed.length>0); t('nobody no brand deal', s.brandDeals.length===0);
 // viral premiere: big NPC engagement >> small
 s=createIgRealisticState(); r=processIgWeek(s,{...base,igFollowers:800000,events:[{type:'PREMIERE',movieTitle:'Night Harbor',magnitude:3,positive:true}],playerPosted:true});
 t('viral feed posts', s.feed.length>0); t('viral follower gain', r.followerDelta>0);
@@ -32,7 +32,7 @@ const pay=calcIgPayout(10000,true,500000); t('payout tax math', pay.tax===2000&&
 s=createIgRealisticState(); r=processIgWeek(s,{...base,igFollowers:1000000,events:[{type:'SCANDAL',magnitude:2,positive:false}],playerPosted:false});
 t('scandal follower drop', r.followerDelta<0);
 s=createIgRealisticState(); r=processIgWeek(s,{...base,igFollowers:1000000,events:[],playerPosted:false});
-t('silence decay', r.followerDelta<0 && s.feed.length===0);
+t('silence decay', r.followerDelta<0 && s.feed.length>0);
 // fan war locked under 500K, fires above
 s=createIgRealisticState(); r=processIgWeek(s,{...base,igFollowers:100000,events:[{type:'FLOP',movieTitle:'X',magnitude:2,positive:false}],playerPosted:true});
 t('fan war locked <500K', !r.notifications.some(n=>n.kind==='FAN_WAR'));

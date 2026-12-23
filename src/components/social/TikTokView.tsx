@@ -222,7 +222,7 @@ export const TikTokView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           feed.length === 0 ? (
             <div className="max-w-md mx-auto text-center py-20 px-6 space-y-3">
               <Flame className="w-10 h-10 mx-auto text-[#fe2c55]" />
-              <h2 className="font-black text-lg">Your FYP is quiet</h2>
+              <h2 className="font-black text-lg">No videos match</h2>
               <p className="text-sm text-white/60">No fake videos. Post one — the FYP tests it on a few hundred people, watch-through decides if it explodes. Followers barely matter here.</p>
               <button onClick={() => setTab('CREATE')} className="px-5 py-2.5 rounded-full bg-[#fe2c55] font-black text-sm cursor-pointer">Create first video</button>
             </div>

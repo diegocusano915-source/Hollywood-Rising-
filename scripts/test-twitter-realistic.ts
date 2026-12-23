@@ -33,16 +33,17 @@ console.log('\n[1] BIG NPC = BIG ENGAGEMENT (same event, different size)');
   ok(noticeProbability(big, 20_000_000, 3) > 0.8, 'big account notices a star + huge event');
 }
 
-console.log('\n[2] NOBODY WEEK — quiet feed, no fake data');
+console.log('\n[2] NOBODY WEEK — living NPC feed, no fake player data');
 {
   const s = createXRealisticState();
   const r = processXWeek(s, ctx());
-  ok(r.posts.length === 0, `no events = no posts (${r.posts.length})`);
-  ok(r.trends.length === 0, 'no seeded trends');
+  ok(r.posts.length > 0 && r.posts.every((p) => p.eventType === 'NPC_LIFE'),
+    `nobody: living NPC posts only, no fake player reactions (${r.posts.length})`);
+  ok(s.feed.length > 0, 'timeline never empty');
   const r2 = processXWeek(s, ctx({ week: 11, events: [{ type: 'CASTING', movieTitle: 'Night Harbor', magnitude: 0.5, positive: true }] }));
   ok(r2.posts.every((p) => p.authorFollowers < 5_000_000 || p.likes > 1000),
     'any big-account post carries big-account numbers');
-  ok(r2.posts.length <= 4, `small casting = small reaction (${r2.posts.length} posts)`);
+  ok(r2.posts.filter((p) => p.eventType !== 'NPC_LIFE').length <= 4, `small casting = small player reaction (${r2.posts.length} posts incl living)`);
 }
 
 console.log('\n[3] VIRAL WEEK — hit movie, big pickup, real trend');
@@ -59,7 +60,7 @@ console.log('\n[3] VIRAL WEEK — hit movie, big pickup, real trend');
   ok(r.posts.some((p) => p.authorFollowers >= 1_000_000), 'big accounts posted');
   ok(r.followerDelta > 0, `X followers grew (+${r.followerDelta.toLocaleString()})`);
   ok(r.notifications.some((n) => n.kind === 'BIG_ACCOUNT'), 'big-account notification fired');
-  ok(s.feed.length === r.posts.length, 'feed persisted in state');
+  ok(s.feed.length >= r.posts.length && r.posts.every((p) => s.feed.some((x) => x.id === p.id)), 'feed persisted in state');
   const firstPost = r.posts[0];
   ok(Array.isArray(s.comments[firstPost.id]), 'comments persisted per post');
   const texts = r.posts.map((p) => p.text);
@@ -146,7 +147,7 @@ console.log('\n[8] COMMUNITY NOTES / SCREENSHOTS / MIGRATION');
   }));
   ok(r.notifications.some((n) => n.kind === 'SCREENSHOT'), 'deleted post resurfaces in scandal');
   const migrated = migrateXRealisticState(undefined);
-  ok(migrated.npcs.length > 10 && migrated.feed.length === 0, 'old save migrates clean');
+  ok(migrated.npcs.length > 10 && migrated.feed.length > 0, 'old save migrates clean');
   const kept = migrateXRealisticState(s);
   ok(kept.deletedScreenshots.length === 1, 'existing realistic state preserved');
 }

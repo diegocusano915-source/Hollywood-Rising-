@@ -7,7 +7,7 @@ let pass=0, fail=0; const t=(n:string,c:boolean)=>{ c?pass++:fail++; console.log
 const base={playerName:'Test Star',homepageFans:9000,fameXp:500,premium:true,week:10,year:2027};
 // nobody quiet: no feed, no hoax, no fake groups drama
 let s=createFbRealisticState(); let r=processFbWeek(s,{...base,fbFollowers:120,events:[],playerPosted:false});
-t('nobody quiet = empty feed', s.feed.length===0); t('nobody no hoax', !s.hoax);
+t('nobody: living NPC feed, no fake player growth', s.feed.length>0); t('nobody no hoax', !s.hoax);
 t('groups real sizes not 100M', s.groups.every(g=>g.members<10_000_000));
 // big page >> small; emotional shares > reactions possible
 const big=engagementForFb(38_000_000,0.8,3,true,seededRng(1)), small=engagementForFb(486,0.95,3,true,seededRng(1));
@@ -62,7 +62,7 @@ t('strikes block ads at 2', !st1.adsBlocked&&st2.adsBlocked);
 s=createFbRealisticState(); r=processFbWeek(s,{...base,fbFollowers:1000000,events:[{type:'SCANDAL',magnitude:2,positive:false}],playerPosted:false});
 t('scandal drop loyal-sized', r.followerDelta<0&&r.followerDelta>-60000);
 s=createFbRealisticState(); r=processFbWeek(s,{...base,fbFollowers:1000000,events:[],playerPosted:false});
-t('silence decay quiet feed', r.followerDelta<0&&s.feed.length===0);
+t('silence decay, feed stays living', r.followerDelta<0&&s.feed.length>0);
 s=createFbRealisticState(); r=processFbWeek(s,{...base,fbFollowers:100000,events:[{type:'FLOP',movieTitle:'X',magnitude:2,positive:false}],playerPosted:true});
 t('fan war locked <500K', !r.notifications.some(n=>n.kind==='FAN_WAR'));
 s=createFbRealisticState(); r=processFbWeek(s,{...base,fbFollowers:800000,events:[{type:'FLOP',movieTitle:'X',magnitude:2,positive:false,rivalName:'Rival',rivalFollowers:900000}],playerPosted:true});

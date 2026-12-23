@@ -2,9 +2,9 @@
  * TWITTER/X REALISTIC ENGINE (Hollywood Rising)
  *
  * Peter's rules, encoded:
- *  - NO FAKE DATA. A post/comment/trend exists only because a real in-game
- *    event happened (casting, box office, review, award, scandal, player
- *    post...). Quiet week = quiet feed.
+ *  - NO FAKE DATA ABOUT THE PLAYER: player posts/reactions exist only from
+ *    real in-game events. NPC studios/actors/trades live their own careers
+ *    and post every week regardless — feeds are never empty (as originally).
  *  - BIG ACCOUNT = BIG ENGAGEMENT. Likes/comments/reposts are a function of
  *    the author's real follower count x relevance x event magnitude. A tiny
  *    blogger and a 40M studio never roll the same numbers, and big accounts
@@ -19,6 +19,8 @@
  * Pure + deterministic (seeded RNG) so simulation tests can prove
  * nobody-week vs viral-week vs fan-war vs payout-to-bank.
  */
+
+import { livingText, livingComment, shuffled } from './livingNpcWorld';
 
 export type XNpcKind =
   | 'STUDIO' | 'TRADE' | 'CRITIC' | 'REPORTER' | 'ACTOR' | 'DIRECTOR'
@@ -47,7 +49,7 @@ export interface XNpcAccount {
 }
 
 export type XEventType =
-  | 'CASTING' | 'TRAILER' | 'PREMIERE' | 'BOX_OFFICE' | 'REVIEW'
+  | 'NPC_LIFE' | 'CASTING' | 'TRAILER' | 'PREMIERE' | 'BOX_OFFICE' | 'REVIEW'
   | 'AWARD_NOMINATION' | 'AWARD_WIN' | 'AWARD_LOSS' | 'AWARD_SNUB'
   | 'SCANDAL' | 'RELATIONSHIP' | 'PLAYER_POST' | 'FLOP' | 'HIT'
   | 'DM_LEAK' | 'RIVAL_CASTING' | 'MILESTONE';
@@ -225,6 +227,9 @@ export function seedNpcs(): XNpcAccount[] {
   const base: Array<Partial<XNpcAccount> & Pick<XNpcAccount, 'id' | 'name' | 'handle' | 'kind' | 'followers' | 'taste'>> = [
     { id: 'studio_silverpeak', name: 'Silver Peak Studios', handle: '@silverpeakstudios', kind: 'STUDIO', followers: 18_400_000, taste: 'blockbusters', badge: 'GOLD' },
     { id: 'studio_warner', name: 'Warner Bros Studios', handle: '@warnerbros', kind: 'STUDIO', followers: 12_900_000, taste: 'franchises', badge: 'GOLD' },
+    { id: 'studio_universal', name: 'Universal Pictures', handle: '@universalpics', kind: 'STUDIO', followers: 11_600_000, taste: 'franchises', badge: 'GOLD' },
+    { id: 'studio_disney', name: 'Walt Disney Studios', handle: '@disney_studios', kind: 'STUDIO', followers: 21_300_000, taste: 'family blockbusters', badge: 'GOLD' },
+    { id: 'stream_novastream', name: 'NovaStream Originals', handle: '@novastream_app', kind: 'STUDIO', followers: 24_800_000, taste: 'streaming premieres', badge: 'GOLD' },
     { id: 'trade_varietywire', name: 'Variety Wire', handle: '@varietywire', kind: 'TRADE', followers: 4_200_000, taste: 'box office', badge: 'BLUE' },
     { id: 'trade_hollywoodpulse', name: 'Hollywood Pulse', handle: '@hollywoodpulse', kind: 'TRADE', followers: 2_800_000, taste: 'casting news', badge: 'BLUE' },
     { id: 'reporter_velvet', name: 'The Velvet Rope', handle: '@velvetrope', kind: 'REPORTER', followers: 1_600_000, taste: 'scandals', badge: 'BLUE' },
@@ -249,18 +254,61 @@ export function seedNpcs(): XNpcAccount[] {
 }
 
 export function createXRealisticState(seed = 20261222): XRealisticState {
-  return {
+  const state: XRealisticState = {
     version: 1, npcs: seedNpcs(), feed: [], comments: {}, notifications: [],
     trends: [], milestonesHit: [], deletedScreenshots: [], replyLimit: 'OPEN',
     writers: {}, lastPostWeek: 0, lastAwardsWon: 0, lastMovieKey: '',
     followerHistory: [], seed,
   };
+  seedLivingXFeed(state, 1, 2026);
+  return state;
 }
-/** Save-compat migration: old saves simply gain the new state. */
+/** Save-compat migration: restore any missing NPC studios/accounts and
+ *  seed the living feed if an old save's timeline is empty. */
 export function migrateXRealisticState(raw: any): XRealisticState {
   if (!raw || raw.version !== 1 || !Array.isArray(raw.npcs)) return createXRealisticState();
   const fresh = createXRealisticState(raw.seed || 20261222);
-  return { ...fresh, ...raw, npcs: raw.npcs.length ? raw.npcs : fresh.npcs };
+  const npcs = raw.npcs.length ? [...raw.npcs] : fresh.npcs;
+  for (const n of fresh.npcs) if (!npcs.some((x: any) => x.id === n.id)) npcs.push(n);
+  const state = { ...fresh, ...raw, npcs };
+  if (!Array.isArray(state.feed) || state.feed.length === 0) { state.feed = []; state.comments = state.comments || {}; seedLivingXFeed(state, 1, 2026); }
+  return state;
+}
+/** NPCs posting about their OWN careers — studios, trades, actors, brands.
+ *  Runs every week and at creation, even when the player is a nobody. */
+export function seedLivingXFeed(state: XRealisticState, week: number, year: number, count = 10): XFeedPost[] {
+  const rng = seededRng(state.seed + year * 104729 + week * 31337 + state.feed.length * 97);
+  const history = state.feed.map((p) => p.text);
+  const authors = shuffled(state.npcs.filter((n) => n.kind !== 'STAN'), rng).slice(0, count);
+  const posts: XFeedPost[] = authors.map((npc, i) => {
+    const other = pickOther(state.npcs, npc.id, rng);
+    const text = livingText(npc.kind, other.handle, rng, history);
+    history.push(text);
+    const eng = engagementFor(npc.followers, npc.kind, 0.85, 1.4, rng);
+    const post: XFeedPost = {
+      id: `xlive_${year}_${week}_${npc.id}_${state.feed.length + i}`,
+      authorId: npc.id, authorName: npc.name, authorHandle: npc.handle,
+      authorAvatar: npc.avatar, authorFollowers: npc.followers, badge: npc.badge,
+      kind: npc.kind, text, week, year, ...eng, eventType: 'NPC_LIFE',
+    };
+    npc.lastActiveWeek = week;
+    npc.followers = Math.max(12, npc.followers + Math.floor(eng.views * 0.0008 * (rng() - 0.3)));
+    state.comments[post.id] = shuffled(state.npcs.filter((n) => n.id !== npc.id), rng)
+      .slice(0, Math.max(2, Math.min(8, Math.floor(Math.log10(Math.max(10, npc.followers))))))
+      .map((c, j) => ({ id: `xlc_${post.id}_${j}`, postId: post.id, authorId: c.id, authorName: c.name,
+        authorHandle: c.handle, authorFollowers: c.followers, badge: c.badge,
+        text: livingComment(rng), likes: Math.floor(c.followers * 0.004 * rng()), week }));
+    return post;
+  });
+  state.feed = [...posts.filter((p) => !state.feed.some((x) => x.id === p.id)), ...state.feed].slice(0, 120);
+  const tags = posts.flatMap((p) => p.text.match(/#\w+/g) || []);
+  if (tags.length) state.trends = [...new Set(tags)].slice(0, 5).map((tag) => ({
+    tag, posts: posts.filter((p) => p.text.includes(tag)).reduce((a, p) => a + p.comments + p.reposts, 0), week }));
+  return posts;
+}
+function pickOther<T extends { id: string }>(arr: T[], excludeId: string, rng: () => number): T {
+  const pool = arr.filter((x) => x.id !== excludeId);
+  return pool[Math.floor(rng() * pool.length)] || arr[0];
 }
 
 // ---------------------------------------------------------- engagement
@@ -357,6 +405,7 @@ function voiceLines(npc: XNpcAccount, e: XEvent, ctx: Ctx): string[] {
 }
 
 const EVENT_KINDS: Record<XEventType, XNpcKind[]> = {
+  NPC_LIFE: ['STUDIO', 'TRADE', 'ACTOR', 'BRAND'],
   CASTING: ['TRADE', 'STUDIO', 'STAN', 'FAN'],
   TRAILER: ['STUDIO', 'MEME', 'STAN', 'TRADE'],
   PREMIERE: ['REPORTER', 'ACTOR', 'STAN', 'BRAND'],
@@ -590,8 +639,8 @@ export interface XWeekResult {
   lines: string[];
 }
 /**
- * One week of real X. Events in -> posts/comments/notifications/follower
- * movement out. No events and no player activity = quiet feed + silence decay.
+ * One week of real X. Living NPC posts always; player events add reactions.
+ * No player activity = silence decay for the player, never an empty feed.
  */
 export function processXWeek(
   state: XRealisticState,
@@ -605,6 +654,10 @@ export function processXWeek(
   let followerDelta = 0;
   const reasons: string[] = [];
 
+  // Living world first: NPC studios/actors/trades post about their own
+  // careers every week, player nobody or not. Timeline is never empty.
+  posts.push(...seedLivingXFeed(state, ctx.week, ctx.year, 8));
+  historyTexts.push(...posts.map((p) => p.text));
   const notify = (kind: XNotification['kind'], text: string) => {
     const n = { id: `ntf_${ctx.year}_${ctx.week}_${notifications.length}_${Math.floor(rng() * 1e6)}`, week: ctx.week, year: ctx.year, kind, text, read: false };
     notifications.push(n);
@@ -772,7 +825,6 @@ export function processXWeek(
   // Real trending: only if real engagement clears a real bar.
   const totalViews = posts.reduce((a, p) => a + p.views, 0);
   const trendEvent = ctx.events.find((e) => e.movieTitle);
-  state.trends = [];
   if (trendEvent?.movieTitle && totalViews > Math.max(50_000, ctx.xFollowers * 0.5)) {
     const tag = `#${trendEvent.movieTitle.replace(/[^a-zA-Z0-9]/g, '')}`;
     state.trends = [{ tag, posts: posts.reduce((a, p) => a + p.comments + p.reposts, 0), week: ctx.week }];
@@ -789,12 +841,11 @@ export function processXWeek(
     }
   }
 
-  state.feed = [...posts, ...state.feed].slice(0, 120);
+  state.feed = [...posts.filter((p) => !state.feed.some((x) => x.id === p.id)), ...state.feed].slice(0, 120);
   state.followerHistory = [...state.followerHistory, {
     week: ctx.week, year: ctx.year, followers: newFollowers, delta: followerDelta,
     reason: reasons.join(', ') || (ctx.events.length ? 'event week' : 'quiet week'),
   }].slice(-52);
-  if (posts.length === 0 && ctx.events.length === 0) lines.push('𝕏 Quiet week on X — nothing happened, so nobody posted. Real.');
   if (followerDelta !== 0) lines.push(`𝕏 X followers ${followerDelta > 0 ? '+' : ''}${followerDelta.toLocaleString()} (${reasons.join(', ') || 'activity'}). Homepage fans unchanged — separate numbers.`);
 
   return {

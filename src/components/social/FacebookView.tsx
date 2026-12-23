@@ -21,7 +21,7 @@ import {
 import { PremiumPanel, WriterSheet } from './HubPanels';
 import { SocialBankPanel } from './SocialBankPanel';
 
-type Tab = 'HOME' | 'WATCH' | 'GROUPS' | 'MARKET' | 'MEMORIES' | 'PREMIUM';
+type Tab = 'HOME' | 'WATCH' | 'GROUPS' | 'MARKET' | 'MEMORIES' | 'PREMIUM' | 'BANK';
 const REACTIONS = [
   { key: 'like', emoji: '👍', label: 'Like', color: 'text-[#2d88ff]' },
   { key: 'love', emoji: '❤️', label: 'Love', color: 'text-[#f33e58]' },
@@ -95,7 +95,7 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
   const navItems: Array<[Tab, string, any]> = [
     ['HOME', 'Home', Home], ['WATCH', 'Watch', MonitorPlay], ['GROUPS', 'Groups', Users],
-    ['MARKET', 'Marketplace', Store], ['MEMORIES', 'Memories', Clock], ['PREMIUM', 'Premium', Crown],
+    ['MARKET', 'Marketplace', Store], ['MEMORIES', 'Memories', Clock], ['BANK', 'Bank', Crown], ['PREMIUM', 'Premium', Crown],
   ];
 
   const ReactionSummary = ({ p }: { p: FbFeedPost }) => {
@@ -375,7 +375,7 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               <p className={`${card} text-center text-[14px] text-[#b0b3b8] py-10 px-4`}>No Watch videos yet. Post a Watch/Reel — minutes count toward the 600K ads gate.</p>)}
             {(tab === 'WATCH' ? watchFeed : feed).length === 0 && tab === 'HOME' && (
               <p className={`${card} text-center text-[14px] text-[#b0b3b8] py-10 px-4`}>
-                {q ? `No posts match “${query}”.` : 'Quiet feed. Real events — premieres, awards, family moments — bring the aunties. Nothing invented.'}</p>)}
+                {q ? `No posts match “${query}”.` : 'No posts match — clear search to see studio pages, groups and family posts.'}</p>)}
             {(tab === 'WATCH' ? watchFeed : feed).slice(0, 20).map((p) => <PostCard key={p.id} p={p} />)}
           </>)}
 
@@ -426,6 +426,7 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   <p className="text-[14px] text-[#b0b3b8]">{m.description}</p></article>))}
             </section>)}
 
+          {tab === 'BANK' && (<section className="space-y-3"><h2 className="text-[20px] font-bold">💰 Facebook Bank</h2><SocialBankPanel platform="facebook" accent="orange" /></section>)}
           {tab === 'PREMIUM' && <PremiumPanel state={state} onRefresh={() => setState({ ...SocialsService.getState() })} />}
           <SocialBankPanel platform="facebook" accent="orange" />
           <p className="text-[12px] text-[#8a8d91] text-center flex items-center justify-center gap-1">
@@ -435,7 +436,7 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       </div>
 
       {/* Mobile bottom nav */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#242526] border-t border-[#3e4042] grid grid-cols-6 pb-[env(safe-area-inset-bottom)]">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#242526] border-t border-[#3e4042] grid grid-cols-7 pb-[env(safe-area-inset-bottom)]">
         {navItems.map(([id, label, Icon]) => (
           <button key={id} onClick={() => setTab(id)} className={`flex flex-col items-center py-2 cursor-pointer relative ${tab === id ? 'text-[#0866ff]' : 'text-[#b0b3b8]'}`}>
             <Icon className="w-6 h-6" /><span className="text-[10px] font-medium">{label}</span>

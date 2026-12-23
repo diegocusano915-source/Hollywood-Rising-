@@ -18,6 +18,7 @@
  * Pure + seeded RNG for tests. Offline.
  */
 import { seededRng, pickNonRepetitive, isTooSimilar, fmtNum } from './twitterRealisticService';
+import { livingText, shuffled } from './livingNpcWorld';
 export { fmtNum };
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
@@ -27,7 +28,7 @@ export interface TgNpcChannel {
   loyalty:number; taste:string; memory:string[]; verified:boolean; avatar:string;
   forwardsYou:number; // times they forwarded your posts (real history)
 }
-export type TgEventType='PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'SET'|'MILESTONE'|'TRAILER';
+export type TgEventType='NPC_LIFE'|'PREMIERE'|'AWARD_WIN'|'AWARD_LOSS'|'BOX_OFFICE'|'HIT'|'FLOP'|'REVIEW'|'SCANDAL'|'CASTING'|'SET'|'MILESTONE'|'TRAILER';
 export interface TgEvent {
   type:TgEventType; movieTitle?:string; gross?:number; criticScore?:number;
   detail?:string; magnitude:number; positive:boolean;
@@ -82,6 +83,8 @@ export function seedTgChannels():TgNpcChannel[]{
   const base:Array<Partial<TgNpcChannel>&Pick<TgNpcChannel,'id'|'name'|'handle'|'kind'|'subscribers'|'taste'>>=[
     {id:'novastream',name:'NovaStream Official',handle:'@novastream',kind:'STUDIO',subscribers:8_400_000,taste:'trailers, premiere dates',verified:true},
     {id:'silverpeak',name:'Silver Peak Pictures',handle:'@silverpeakpics',kind:'STUDIO',subscribers:3_900_000,taste:'casting, first looks',verified:true},
+    {id:'warnerbros_tg',name:'Warner Bros Studios',handle:'@warnerbros',kind:'STUDIO',subscribers:2_900_000,taste:'franchise trailers',verified:true},
+    {id:'universalpics_tg',name:'Universal Pictures',handle:'@universalpics',kind:'STUDIO',subscribers:2_600_000,taste:'blockbuster first looks',verified:true},
     {id:'hollywood_pulse',name:'Hollywood Pulse',handle:'@hollywoodpulse',kind:'NEWS',subscribers:2_150_000,taste:'breaking industry news',verified:true},
     {id:'boxoffice_wire',name:'Box Office Wire',handle:'@boxofficewire',kind:'NEWS',subscribers:486_000,taste:'weekend numbers, no spin',verified:true},
     {id:'fan_hq',name:'Star Fan HQ',handle:'@starfanhq',kind:'FAN',subscribers:128_000,taste:'you, edits, countdowns',loyalty:95},
@@ -96,7 +99,7 @@ export function seedTgChannels():TgNpcChannel[]{
     avatar:A(`channel-${b.kind.toLowerCase()}.svg`),...b} as TgNpcChannel));
 }
 export function createTgRealisticState(seed=20261222):TgRealisticState{
-  return {version:1,channels:seedTgChannels(),feed:[],group:[],groupMembers:0,
+  const state:TgRealisticState={version:1,channels:seedTgChannels(),feed:[],group:[],groupMembers:0,
     groupName:'Fan Discussion Group',notifications:[],scam:null,
     starsBalance:0,premiumSubs:0,premiumPriceStars:250,paidPostsEnabled:false,
     consistencyStreak:0,weeksSilent:0,spamThisWeek:0,fanWarActive:false,
@@ -104,12 +107,38 @@ export function createTgRealisticState(seed=20261222):TgRealisticState{
     textHistory:[],groupHistory:[],milestonesHit:[],lastMovieKey:'',lastAwardsWon:0,seed,
     followerHistory:[],
     audienceNote:'Direct channel, loyal core fans, forwards. No algorithm — views are a % of your subscribers. Separate from homepage/X/IG/YT/FB/Reddit.'};
+  seedLivingTgFeed(state,1,2026);
+  return state;
 }
 export function migrateTgRealisticState(raw:any):TgRealisticState{
   if(!raw||raw.version!==1||!Array.isArray(raw.channels)) return createTgRealisticState();
   const fresh=createTgRealisticState(raw.seed);
-  return {...fresh,...raw,channels:raw.channels.length?raw.channels:fresh.channels,
-    manager:raw.manager||fresh.manager};
+  const channels=raw.channels.length?[...raw.channels]:fresh.channels;
+  for(const c of fresh.channels) if(!channels.some((x:any)=>x.id===c.id)) channels.push(c);
+  const state={...fresh,...raw,channels,manager:raw.manager||fresh.manager};
+  if(!Array.isArray(state.feed)||state.feed.length===0){state.feed=[];seedLivingTgFeed(state,1,2026);}
+  return state;
+}
+/** NPC studio/news/fan channels post their own drops weekly — the
+ *  channel list is alive even when the player has posted nothing. */
+export function seedLivingTgFeed(state:TgRealisticState,week:number,year:number,count=10):TgPost[]{
+  const rng=seededRng(state.seed+year*104729+week*12347+state.feed.length*73);
+  const authors=shuffled(state.channels,rng).slice(0,count);
+  const posts:TgPost[]=authors.map((ch,i)=>{
+    const other=state.channels.filter(c=>c.id!==ch.id)[Math.floor(rng()*(state.channels.length-1))];
+    const text=livingText(ch.kind,other.handle,rng,state.textHistory);
+    state.textHistory.push(text);
+    const eng=engagementForTg(ch.subscribers,0.85,1.5,4,true,rng);
+    ch.subscribers+=Math.floor(eng.views*0.0012*(rng()-0.3));
+    return {id:`tglive_${year}_${week}_${ch.id}_${state.feed.length+i}`,
+      kind:ch.kind==='STUDIO'?'ANNOUNCEMENT':i%4===0?'POLL':'NPC',channelId:ch.id,channelName:ch.name,
+      handle:ch.handle,text,week,year,views:eng.views,forwards:eng.forwards,
+      reactions:reactionsFor(eng.reactions,true,rng),commentsCount:eng.comments,
+      isPlayer:false,eventType:'NPC_LIFE',
+      poll:i%4===0?{options:['Opening weekend 🔥','Streaming later','Wait for reviews'],votes:[0,0,0].map((_,j)=>Math.floor(eng.views*(j===0?0.08:j===1?0.04:0.02)))}:undefined};
+  });
+  state.feed=[...posts,...state.feed].slice(0,80);
+  return posts;
 }
 /** Views = % of subscribers (loyalty/consistency move the %), reactions
  *  and forwards scale off views. No algorithm invents reach. */
@@ -185,6 +214,7 @@ export function processTgWeek(state:TgRealisticState,input:TgWeekInput):TgWeekRe
   const lines:string[]=[];const notifs:TgNotification[]=[];
   let delta=0,revenueStars=0;
   const notify=(kind:string,text:string)=>{const n={id:`tgn_${input.year}_${input.week}_${notifs.length}`,week:input.week,year:input.year,kind,text,read:false};notifs.push(n);state.notifications.unshift(n);};
+  seedLivingTgFeed(state,input.week,input.year,8); // living NPC channels, always
   const posted=input.playerPosted||input.events.length>0;
   if(posted){state.consistencyStreak++;state.weeksSilent=0;}
   else{state.weeksSilent++;state.consistencyStreak=0;}
@@ -221,7 +251,7 @@ export function processTgWeek(state:TgRealisticState,input:TgWeekInput):TgWeekRe
       :ev.type==='BOX_OFFICE'||ev.type==='HIT'||ev.type==='FLOP'?['NEWS','CRITIC','FAN'].includes(c.kind)
       :['STUDIO','NEWS','FAN','BRAND'].includes(c.kind));
     for(const ch of cover){
-      const notice=input.tgSubs<1000&&ch.subscribers>1_000_000&&ev.magnitude<2?0.04
+      const notice=input.tgSubs<1000&&ch.subscribers>1_000_000&&ev.magnitude<2?0.01
         :clamp(0.2+ev.magnitude*0.22+(ch.loyalty>50?0.35:0),0,0.97);
       if(rng()>notice)continue;
       const eng=engagementForTg(ch.subscribers,0.7,ev.magnitude,4,ev.positive,rng);
@@ -313,7 +343,7 @@ export function processTgWeek(state:TgRealisticState,input:TgWeekInput):TgWeekRe
       notify('MILESTONE',`🎉 ${fmtNum(m)} Telegram subscribers — direct audience, separate from every platform.`);
     }
   }
-  state.feed=state.feed.slice(0,60);state.group=state.group.slice(0,60);
+  state.feed=state.feed.slice(0,80);state.group=state.group.slice(0,60);
   state.notifications=state.notifications.slice(0,40);
   if(delta!==0)state.followerHistory.unshift({week:input.week,year:input.year,
     followers:Math.max(0,input.tgSubs+delta),delta,
