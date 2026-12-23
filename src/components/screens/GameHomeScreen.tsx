@@ -42,6 +42,7 @@ import { INDUSTRY_GENRES, SHOCK_META, offerVolumeMultiplier, streamingIndustryMu
 import { spotlightFall, fallChoices, FALL_CAUSE_META, FALL_PHASE_META } from '../../services/fallComeback';
 import { recordProgress, nearestChase } from '../../services/legacyRecords';
 import { challengeProgress, nextMilestone, challengeAbsWeek } from '../../services/weeklyChallenges';
+import { ladderProgress, nextDoor, DOOR_CATEGORIES } from '../../services/unlockLadder';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -68,6 +69,8 @@ export const GameHomeScreen: React.FC = () => {
     legacySnapshot,
     challengeState,
     challengeSnapshot,
+    ladderState,
+    ladderSnapshot,
     chooseFall,
     chooseChain,
   } = useGame();
@@ -605,6 +608,48 @@ export const GameHomeScreen: React.FC = () => {
                     {milestone ? `Next milestone: ${milestone}-week streak (${milestone - challengeState.streak} more perfect week${milestone - challengeState.streak === 1 ? '' : 's'}).` : 'Every streak milestone reached. Legend consistency.'}
                     {` Total goals completed: ${challengeState.totalCompleted}.`}
                   </p>
+                </div>
+              );
+            })()}
+
+            {/* UNLOCK LADDER — doors open as you rise (Roadmap 2.10) */}
+            {(() => {
+              const doors = ladderProgress(ladderSnapshot, ladderState);
+              const openCount = doors.filter((d) => d.open).length;
+              const next = nextDoor(ladderSnapshot, ladderState);
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-cyan-400/40 bg-gradient-to-b from-cyan-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-cyan-300 uppercase tracking-widest">🔓 Unlock Ladder</h3>
+                    <span className="text-[10px] font-black text-white bg-cyan-500/20 border border-cyan-400/40 px-2 py-0.5 rounded shrink-0">{openCount}/{doors.length} DOORS OPEN</span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">
+                    {next
+                      ? `Next door: ${next.def.icon} ${next.def.name} (${next.def.tier}) — ${next.pct}% there. Still needs: ${next.missingText}.`
+                      : 'Every door in town is open to you. Legend status.'}
+                    {' '}Locked doors show exactly what they need: fame, films, fans or cash. Open doors never close.
+                  </p>
+                  {DOOR_CATEGORIES.map((cat) => (
+                    <div key={cat.id} className="mt-3">
+                      <p className="text-[10px] font-black text-cyan-200 uppercase tracking-widest">{cat.icon} {cat.label}</p>
+                      <div className="mt-1.5 space-y-2">
+                        {doors.filter((d) => d.def.category === cat.id).map((d) => (
+                          <div key={d.def.id}>
+                            <div className="flex justify-between gap-2 text-[11px]">
+                              <span className="font-bold text-white break-words min-w-0">{d.open ? '🔓' : '🔒'} {d.def.icon} {d.def.name} <span className="text-gray-500 font-semibold">· {d.def.tier}</span></span>
+                              <span className={d.open ? 'text-emerald-300 font-black shrink-0' : 'text-gray-400 shrink-0'}>{d.open ? 'OPEN' : `${d.pct}%`}</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden mt-1"><div className={d.open ? 'bg-emerald-400 h-full' : 'bg-cyan-400 h-full'} style={{ width: `${d.pct}%` }} /></div>
+                            <p className="text-[10px] text-gray-500 mt-0.5 break-words">
+                              {d.reqs.length ? d.reqs.map((r) => `${r.met ? '✅' : '⬜'} ${r.text}`).join(' · ') : '✅ Open to everyone'}
+                              {d.open ? ` — ${d.def.blurb}` : ` — needs ${d.missingText}`}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  {ladderState.history[0] && <p className="text-[10px] text-cyan-100 mt-3 break-words">Latest door: {ladderState.history[0].text}</p>}
                 </div>
               );
             })()}
