@@ -644,6 +644,12 @@ export interface SocialsState {
   creatorStudio: { totalImpressions: number; totalAdRevenue: number; weeklyAdRevenue: number };
   // SOCIAL ACCOUNTS V3: separate account creation per platform + per-platform weekly activity
   socialAccounts?: Record<string, { handle: string; createdWeek: number; createdYear: number }>;
+  /** Roadmap 3 #1 politics: endorsements, donations, player candidacy */
+  politicsState?: {
+    endorsements: Record<string, string>;
+    donations: Record<string, number>;
+    candidacy: { officeId: string; startedAbsWeek: number } | null;
+  };
   postsThisWeekByPlatform?: Record<string, number>;
   // ---- YOUTUBE CREATOR HQ (v4) ----
   /** Channel authority XP — drives tier caps (the slow burn) */

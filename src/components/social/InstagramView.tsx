@@ -11,6 +11,7 @@ import React, { useMemo, useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { SocialBankPanel } from './SocialBankPanel';
 import { WritersPanel } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 import {
   SocialsService,
   SocialsState,
@@ -428,17 +429,9 @@ export const InstagramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   <button onClick={() => setView('EXPLORE')} className="bg-[#262626] text-white text-[13px] font-bold rounded-full px-4 py-2 cursor-pointer whitespace-nowrap">Explore</button>
                   <button onClick={() => setView('REELS')} className="bg-[#262626] text-white text-[13px] font-bold rounded-full px-4 py-2 cursor-pointer whitespace-nowrap">Reels</button>
                 </div>}
-                {visibleFeed.length === 0 ? (
-                  <div className="text-center py-14">
-                    <Camera size={44} className="mx-auto text-[#a8a8a8]" strokeWidth={1.2} />
-                    <p className="text-[15px] font-semibold mt-3">No posts match</p>
-                    <p className="text-[13px] text-[#a8a8a8] mt-1">Clear the filter to see the full feed — studios, actors and brands are posting.</p>
-                    <div className="flex gap-2 justify-center mt-4">
-                      <button onClick={() => doIgAction('STORY')} className="bg-[#0095f6] text-white text-[13px] font-semibold rounded-lg px-4 py-1.5 cursor-pointer">Story poll</button>
-                      <button onClick={() => setView('CREATE')} className="bg-[#262626] text-white text-[13px] font-semibold rounded-lg px-4 py-1.5 cursor-pointer">Create post</button>
-                    </div>
-                  </div>
-                ) : visibleFeed.slice(0, 20).map(postCard)}
+                <FeedSection platform="instagram" playerName={playerName}
+                  writerName={writerNameFor(state, 'instagram')}
+                  playerPosts={[...(state.playerPosts.Instagram || []), ...((state as any).instagramCreatorPosts || []).map((p: any) => ({ id: p.id, text: p.caption || p.text || '', likes: p.likes, comments: p.comments, timestamp: p.timestamp }))].map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.shares, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} />
               </div>
             )}
 

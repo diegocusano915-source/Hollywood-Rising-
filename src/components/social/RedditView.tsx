@@ -18,6 +18,7 @@ import {
   Bell, Share2, Bookmark, Plus, Flame, Clock, TrendingUp, Shield, Lock, X,
 } from 'lucide-react';
 import { PremiumPanel, WriterSheet } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 
 type Tab = 'HOME' | 'POPULAR' | 'SUB' | 'POST' | 'PROFILE' | 'PREMIUM';
 type Sort = 'hot' | 'new' | 'top';
@@ -368,14 +369,13 @@ export const RedditView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                 ))}
               </div>
 
-              {feed.length === 0 && (
-                <div className={`${card} p-8 text-center space-y-2`}>
-                  <p className="text-3xl">◉</p>
-                  <p className="font-bold">No threads match.</p>
-                  <p className="text-xs text-[#818384]">Clear the filter — r/movies, r/boxoffice and the gossip subs are posting.</p>
+              {tab === 'HOME' ? (
+                <div className={`${card} overflow-hidden`}>
+                  <FeedSection platform="reddit" playerName={myName}
+                    writerName={writerNameFor(state, 'reddit')}
+                    playerPosts={(state.playerPosts.Reddit || []).map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.shares, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} />
                 </div>
-              )}
-              {feed.map((p) => <PostCard key={p.id} p={p} />)}
+              ) : feed.map((p) => <PostCard key={p.id} p={p} />)}
             </>
           )}
         </main>

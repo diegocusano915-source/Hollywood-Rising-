@@ -16,7 +16,7 @@ export type MusicTrackMode =
   | 'settings'
   | string;
 
-export type MusicMood = 'menu'|'red-carpet'|'drama'|'romance'|'victory'|'sad'|'training';
+export type MusicMood = 'menu'|'red-carpet'|'drama'|'romance'|'victory'|'sad'|'training'|'country';
 export interface SoundtrackTrackInfo {
   id: number; title: string; artist: string; genre: string; mood: MusicMood;
   filename: string; durationSeconds: number; license: string; sourceUrl: string;
@@ -37,11 +37,12 @@ export const HOLLYWOOD_SOUNDTRACK_PLAYLIST: SoundtrackTrackInfo[] = [
   { ...JW, id: 5, title: 'I Will Not Let You Let Me Down', genre: 'Vocal Anthem', mood: 'victory', filename: 'victory.b64', durationSeconds: 182, sourceUrl: 'https://www.joshwoodward.com/' },
   { ...JW, id: 6, title: 'Swansong', genre: 'Vocal Ballad', mood: 'sad', filename: 'sad.b64', durationSeconds: 261, sourceUrl: 'https://www.joshwoodward.com/song/Swansong' },
   { ...JW, id: 7, title: 'Let It In', genre: 'Vocal Rock', mood: 'training', filename: 'training.b64', durationSeconds: 242, sourceUrl: 'https://www.joshwoodward.com/song/LetItIn' },
+  { ...JW, id: 8, title: 'Border Blaster', genre: 'Country Western', mood: 'country', filename: 'country.b64', durationSeconds: 280, sourceUrl: 'https://freemusicarchive.org/music/Josh_Woodward/Breadcrumbs/JoshWoodward-Breadcrumbs-03-BorderBlaster/' },
 ];
 export const MOOD_FOR_MODE: Record<string, MusicMood> = {
   menu:'menu', settings:'menu', premiere:'red-carpet', awards:'red-carpet',
   relationships:'romance', career:'training', production:'training',
-  empire:'victory', box_office:'victory', drama:'drama', sad:'sad',
+  empire:'victory', box_office:'victory', drama:'drama', sad:'sad', country:'country', western:'country',
 };
 export function trackForMood(mood: MusicMood) {
   return HOLLYWOOD_SOUNDTRACK_PLAYLIST.find(t=>t.mood===mood) || HOLLYWOOD_SOUNDTRACK_PLAYLIST[0];
@@ -63,6 +64,12 @@ class SoundService {
   private currentTrackIndex: number = 0;
   private audioPlayer: HTMLAudioElement | null = null;
   private isMusicPlaying: boolean = false;
+  /** Roadmap 3 #1 pause fix: once the player pauses, NOTHING restarts the
+   *  music (global tap unlock, mood switches, End Week) until they press
+   *  play / next / prev themselves. Previously every tap re-unlocked audio
+   *  and restarted the soundtrack, so pause appeared broken. */
+  private userPaused: boolean = false;
+  private onPlayStateCallbacks: ((playing: boolean) => void)[] = [];
   private blobCache = new Map<string,string>();
   private onTrackChangeCallbacks: ((track: SoundtrackTrackInfo) => void)[] = [];
 
@@ -91,7 +98,7 @@ class SoundService {
     if (ctx && ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
-    if (this.musicEnabled && !this.isMusicPlaying) {
+    if (this.musicEnabled && !this.isMusicPlaying && !this.userPaused) {
       this.startContinuousSoundtrack();
     }
   }
@@ -115,6 +122,37 @@ class SoundService {
   public onTrackChange(cb: (track: SoundtrackTrackInfo) => void) {
     this.onTrackChangeCallbacks.push(cb);
   }
+  public onPlayStateChange(cb: (playing: boolean) => void) {
+    this.onPlayStateCallbacks.push(cb);
+  }
+  private notifyPlayState() {
+    this.onPlayStateCallbacks.forEach((cb) => { try { cb(this.isMusicPlaying); } catch {} });
+  }
+  public isPlaying(): boolean { return this.isMusicPlaying; }
+  public isUserPaused(): boolean { return this.userPaused; }
+
+  /** Pause and STAY paused (keeps position). */
+  public pauseMusic() {
+    this.userPaused = true;
+    this.isMusicPlaying = false;
+    try { this.audioPlayer?.pause(); } catch {}
+    this.notifyPlayState();
+  }
+  /** Resume from where pause left off. */
+  public resumeMusic() {
+    this.userPaused = false;
+    if (!this.musicEnabled) return;
+    if (this.audioPlayer && this.audioPlayer.src && !this.audioPlayer.ended) {
+      this.audioPlayer.volume = this.musicVolume;
+      this.audioPlayer.play().then(() => { this.isMusicPlaying = true; this.notifyPlayState(); }).catch(() => {});
+      return;
+    }
+    this.startContinuousSoundtrack();
+  }
+  public toggleMusic(): boolean {
+    if (this.isMusicPlaying) { this.pauseMusic(); return false; }
+    this.resumeMusic(); return true;
+  }
 
   public setSoundEnabled(enabled: boolean) {
     this.soundEnabled = enabled;
@@ -123,9 +161,9 @@ class SoundService {
   public setMusicEnabled(enabled: boolean) {
     this.musicEnabled = enabled;
     if (!enabled) {
-      this.stopMusic();
+      this.pauseMusic();
     } else {
-      this.startContinuousSoundtrack();
+      this.resumeMusic();
     }
   }
 
@@ -157,7 +195,7 @@ class SoundService {
   // ==========================================
 
   public playMusicTrack(mode?: MusicTrackMode) {
-    if (!this.musicEnabled) return;
+    if (!this.musicEnabled || this.userPaused) return;
     const mood = mode ? MOOD_FOR_MODE[mode] : undefined;
     if (mood && this.getCurrentTrack().mood !== mood) {
       this.playTrackAtIndex(HOLLYWOOD_SOUNDTRACK_PLAYLIST.indexOf(trackForMood(mood)));
@@ -169,7 +207,7 @@ class SoundService {
   public playMood(mood: MusicMood) { this.playMusicTrack(mood); }
 
   public startContinuousSoundtrack() {
-    if (!this.musicEnabled) return;
+    if (!this.musicEnabled || this.userPaused) return;
     if (this.isMusicPlaying && this.audioPlayer && !this.audioPlayer.paused) return;
 
     this.ensureGlobalUnlock();
@@ -188,6 +226,7 @@ class SoundService {
 
   public playTrackAtIndex(index: number) {
     if (typeof window === 'undefined') return;
+    this.userPaused = false;
 
     this.currentTrackIndex = index % HOLLYWOOD_SOUNDTRACK_PLAYLIST.length;
     const track = HOLLYWOOD_SOUNDTRACK_PLAYLIST[this.currentTrackIndex];
@@ -213,7 +252,7 @@ class SoundService {
         fetch(`/audio/vocal/${track.filename}`).then(r=>r.text()).then(txt=>{
           const url = URL.createObjectURL(new Blob([decodeBase64Audio(txt) as BlobPart], {type:'audio/mp4'}));
           this.blobCache.set(track.filename, url);
-          if (this.getCurrentTrack().filename===track.filename) { player.src=url; player.play().then(()=>{this.isMusicPlaying=true;}).catch(()=>{}); }
+          if (this.getCurrentTrack().filename===track.filename) { player.src=url; if (!this.userPaused) player.play().then(()=>{this.isMusicPlaying=true; this.notifyPlayState();}).catch(()=>{}); }
         }).catch(()=>{});
         return;
       }
@@ -225,6 +264,7 @@ class SoundService {
         playPromise
           .then(() => {
             this.isMusicPlaying = true;
+            this.notifyPlayState();
           })
           .catch(() => {
             // Autoplay blocked prior to user gesture - retry on the first tap
@@ -236,13 +276,7 @@ class SoundService {
   }
 
   public stopMusic() {
-    this.isMusicPlaying = false;
-    if (this.audioPlayer) {
-      try {
-        this.audioPlayer.pause();
-        this.audioPlayer.currentTime = 0;
-      } catch {}
-    }
+    this.pauseMusic();
   }
 
   // ==========================================
@@ -486,12 +520,8 @@ class SoundService {
 
 export const soundService = new SoundService();
 
-// Global gesture unlocker for modern mobile browsers & WebViews
+// First-gesture unlock only (once). Roadmap 3 #1: the old every-tap
+// listeners restarted music after the player pressed pause — removed.
 if (typeof window !== 'undefined') {
-  const unlock = () => {
-    soundService.unlockAudioContext();
-  };
-  window.addEventListener('pointerdown', unlock, { passive: true });
-  window.addEventListener('touchstart', unlock, { passive: true });
-  window.addEventListener('click', unlock, { passive: true });
+  soundService.ensureGlobalUnlock();
 }

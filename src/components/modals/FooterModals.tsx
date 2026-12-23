@@ -292,7 +292,7 @@ export const CreditsModal: React.FC = () => {
             <span className="text-amber-400 font-bold block text-[10px] uppercase">Music</span>
             <p className="text-gray-200 font-medium text-[11px] leading-relaxed">
               Vocal soundtrack: "This Is Everything", "Little Tomcat", "Invisible Light", "Crazy Glue",
-              "I Will Not Let You Let Me Down", "Swansong", "Let It In" — Music by Josh Woodward
+              "I Will Not Let You Let Me Down", "Swansong", "Let It In", "Border Blaster" (country) — Music by Josh Woodward
               (joshwoodward.com). Licensed under Creative Commons Attribution 4.0.
             </p>
           </div>

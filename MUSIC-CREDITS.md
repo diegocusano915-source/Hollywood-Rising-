@@ -1,7 +1,7 @@
 # Music Credits & License Proof
 
 ## Vocal music pack (roadmap 4, added 2026-12-22)
-7 full songs with vocals by **Josh Woodward** — https://www.joshwoodward.com/
+8 full songs with vocals by **Josh Woodward** — https://www.joshwoodward.com/
 Licensed **Creative Commons Attribution 4.0 (CC BY 4.0)**:
 https://creativecommons.org/licenses/by/4.0/
 
@@ -24,6 +24,7 @@ Artist's own licensing statement (https://www.joshwoodward.com/faq, checked 2026
 | victory | I Will Not Let You Let Me Down | joshwoodward.com (album The Wake) |
 | sad | Swansong | https://www.joshwoodward.com/song/Swansong |
 | training | Let It In | https://www.joshwoodward.com/song/LetItIn |
+| country | Border Blaster | https://freemusicarchive.org/music/Josh_Woodward/Breadcrumbs/JoshWoodward-Breadcrumbs-03-BorderBlaster/ (CC BY; country-western track from album Breadcrumbs, added Roadmap 3 #1, checked 2026-12-23) |
 
 Files bundled offline in `public/audio/vocal/*.b64` (base64 AAC, re-encoded
 from the artist's MP3s for app size; songs unedited otherwise). Decoded to a

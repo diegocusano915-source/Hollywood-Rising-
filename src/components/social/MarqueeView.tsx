@@ -8,6 +8,7 @@ import { useGame } from '../../context/GameContext';
 import { SocialsService, SocialsState, PremiumService } from '../../services/socialsService';
 import { ArrowLeft, Briefcase, Users, Newspaper, ThumbsUp, MessageCircle, Send, Award, Search, Crown, Building2 } from 'lucide-react';
 import { PremiumPanel, WritersPanel, WriterSheet } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 import { MarqueeJob } from '../../types/world';
 
 export const MarqueeView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
@@ -111,24 +112,10 @@ export const MarqueeView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             <p className="text-[10px] text-sky-300 font-black uppercase">Hollywood Professional Network</p>
             <p className="text-xs text-gray-300">Studios, casting directors, agents and law firms post industry updates here. Your connections and jobs are earned from your career.</p>
           </div>
-          <div className="space-y-3">
-            {posts.length === 0 && <p className="text-center text-xs text-gray-500 py-6">Industry feed loading — studios post weekly.</p>}
-            {posts.slice(0, 15).map((p: any) => (
-              <div key={p.id} className="p-3 rounded-2xl bg-black/50 border border-white/10 space-y-2">
-                <div className="flex items-center gap-2">
-                  <img src={p.authorAvatar} alt="" className="w-8 h-8 rounded-full object-cover" />
-                  <div>
-                    <p className="text-xs font-black">{p.authorName}</p>
-                    <p className="text-[9px] text-gray-500">Actor · {p.timestamp}</p>
-                  </div>
-                </div>
-                <p className="text-xs text-gray-200">{p.text}</p>
-                <div className="flex gap-4 text-[10px] text-gray-500">
-                  <button className="flex items-center gap-1 cursor-pointer hover:text-sky-400"><ThumbsUp className="w-3.5 h-3.5" /> {p.likes || 0}</button>
-                  <span className="flex items-center gap-1"><MessageCircle className="w-3.5 h-3.5" /> {p.comments || 0}</span>
-                </div>
-              </div>
-            ))}
+          <div className="rounded-2xl bg-black/50 border border-white/10 overflow-hidden">
+            <FeedSection platform="marquee" playerName={`${player.firstName} ${player.lastName}`}
+              writerName={writerNameFor(state, 'marquee')}
+              playerPosts={posts.filter((p: any) => p.isPlayer || p.generatedByWriter).map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} />
           </div>
         </>
       )}
