@@ -82,6 +82,7 @@ import { DirectorState, DirectorSnapshot, emptyDirectorState, loadDirectorState,
 import { EventChainState, ChainSnapshot, ChainEffects, emptyChainState, loadChainState, saveChainState, processChainWeek, resolveChainChoice } from '../services/eventChains';
 import { NpcLivesState, NpcLivesSnapshot, NpcLivesWeekResult, emptyNpcLivesState, loadNpcLivesState, saveNpcLivesState, processNpcLivesWeek, applyNpcLivesToLivingWorld } from '../services/npcLives';
 import { IndustryState, IndustrySnapshot, emptyIndustryState, loadIndustryState, saveIndustryState, processIndustryWeek, castingIndustryDelta, boxOfficeIndustryMultiplier, genreDemandIndex } from '../services/industryCycles';
+import { FallState, FallSnapshot, FallEffects, emptyFallState, loadFallState, saveFallState, processFallWeek, resolveFallChoice, fallAbsWeek } from '../services/fallComeback';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -177,6 +178,8 @@ interface GameContextType {
   chainState: EventChainState;
   npcLivesState: NpcLivesState;
   industryState: IndustryState;
+  fallState: FallState;
+  chooseFall: (choiceId: string) => { success: boolean; message: string };
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
@@ -259,6 +262,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [chainState, setChainState] = useState<EventChainState>(() => loadChainState());
   const [npcLivesState, setNpcLivesState] = useState<NpcLivesState>(() => loadNpcLivesState());
   const [industryState, setIndustryState] = useState<IndustryState>(() => loadIndustryState());
+  const [fallState, setFallState] = useState<FallState>(() => loadFallState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -565,6 +569,87 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = processIndustryWeek(base, buildIndustrySnapshot(player, booked, released));
     saveIndustryState(res.state); setIndustryState(res.state);
     return res;
+  };
+
+  // FALL / COMEBACK (Roadmap 2.7) snapshot: real flop/scandal/divorce/debt
+  // triggers and real proof (hit/award/viral interview/fan campaign).
+  const buildFallSnapshot = (player: Player, rels: NpcProfile[], booked: BookedProject[], released: ReleasedMovie[]): FallSnapshot => {
+    const base = buildDramaSnapshot(player, rels, booked, released);
+    let debt = 0;
+    try {
+      const bank = (NetworkService.getState() as any)?.bankAccount;
+      debt = (bank?.activeLoans || []).reduce((sum: number, l: any) => sum + (l.balanceRemaining || 0), 0)
+        + Object.values(bank?.cardBalances || {}).reduce<number>((a, b) => a + (Number(b) || 0), 0);
+    } catch { /* no bank yet */ }
+    const ex = rels.find((r: any) => r.isEx && r.exMemory?.wasMarried);
+    let interview: FallSnapshot['interview'] = null;
+    try {
+      const rec = latestAftermath();
+      if (rec) interview = { id: rec.id, outlet: rec.outlet, viralMeter: rec.viralMeter, sentiment: rec.sentiment, absWeek: fallAbsWeek(rec.week, rec.year) };
+    } catch { /* no interview yet */ }
+    let fanClub: FallSnapshot['fanClub'] = null;
+    try {
+      const fc = (RepresentationService.getState() as any)?.fanClub;
+      if (fc?.isCreated) fanClub = { members: fc.membersCount || 0, loyalty: fc.loyalty || 0 };
+    } catch { /* no fan club yet */ }
+    return {
+      week: player.dateWeek, year: player.dateYear, playerName: base.playerName,
+      fans: base.fans, fameXp: base.fameXp, money: player.money || 0, debt,
+      publicReputation: base.publicReputation, industryRespect: base.industryRespect,
+      moviesCompleted: base.moviesCompleted, awardsWon: base.awardsWon,
+      socialFollowers: base.socialFollowers, partner: base.partner,
+      divorce: ex ? {
+        name: ex.name, settlementPaid: (ex as any).divorceSettlementPaid || 0,
+        breakupAbsWeek: fallAbsWeek((ex as any).exMemory.breakupWeek || player.dateWeek, (ex as any).exMemory.breakupYear || player.dateYear),
+      } : null,
+      activeScandals: base.activeScandals,
+      released: released.map((m) => ({
+        title: m.movieTitle, gross: m.worldwideGross || 0, budget: m.budget || 0,
+        inCinemas: !!m.inCinemas, audienceRating: m.audienceRating || 0,
+        criticRating: m.criticRating || 0, awardsWon: m.awardsWon || 0,
+        releaseAbsWeek: m.releaseYear ? fallAbsWeek(m.releaseWeek || 1, m.releaseYear) : 0,
+      })),
+      bookedCount: booked.length, interview, fanClub,
+    };
+  };
+
+  const applyFallEffectsToSave = (effects: FallEffects, baseSave: SaveData): SaveData => {
+    const player = { ...baseSave.player };
+    player.fans = Math.max(0, (player.fans || 0) + effects.fansDelta);
+    player.fameXp = Math.max(0, (player.fameXp || 0) + effects.fameXpDelta);
+    player.money = Math.max(0, (player.money || 0) + effects.moneyDelta);
+    player.publicReputation = Math.max(0, Math.min(100, (player.publicReputation ?? 50) + effects.publicRepDelta));
+    player.industryRespect = Math.max(0, Math.min(100, (player.industryRespect ?? 50) + effects.industryDelta));
+    let relationships = baseSave.relationships;
+    if (effects.partnerAffectionDelta !== 0) {
+      const partnerNpc = relationships.find((r) => r.id === player.activeRelationshipId)
+        || relationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+      if (partnerNpc) relationships = relationships.map((r) => r.id === partnerNpc.id
+        ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + effects.partnerAffectionDelta)) } : r);
+    }
+    let releasedMovies = baseSave.releasedMovies;
+    if (effects.boxOfficeBuzzDelta !== 0) {
+      releasedMovies = releasedMovies.map((m) => m.inCinemas
+        ? { ...m, audienceRating: Math.max(0, Math.min(100, m.audienceRating + effects.boxOfficeBuzzDelta)) } : m);
+    }
+    if (effects.socialDriftPct !== 0) {
+      try {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + effects.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      } catch { /* socials not created yet */ }
+    }
+    return { ...baseSave, player, relationships, releasedMovies };
+  };
+
+  const chooseFall = (choiceId: string) => {
+    const snap = buildFallSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
+    const res = resolveFallChoice(fallState, choiceId, snap);
+    saveFallState(res.state); setFallState(res.state);
+    updateSave(applyFallEffectsToSave(res.effects, saveData));
+    return { success: true, message: res.message };
   };
 
   // Only stage once actually in-game: staging on the splash screen would
@@ -889,6 +974,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // their own; nothing about the new player is invented.
     stageNpcLives(newPlayer, newSave.relationships, newSave.bookedProjects, emptyNpcLivesState());
     stageIndustry(newPlayer, newSave.bookedProjects, newSave.releasedMovies, emptyIndustryState());
+    // Fresh character = no fall: a nobody has no career to lose yet.
+    saveFallState(emptyFallState()); setFallState(emptyFallState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -4249,6 +4336,45 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('Industry Cycles tick error:', e); }
 
+    // FALL / COMEBACK (Roadmap 2.7) — a real flop/scandal/divorce/debt can
+    // knock a working career down; only real proof (hit, award, viral
+    // interview, fan campaign, debt cleared) seals the comeback.
+    try {
+      const fallSnap = buildFallSnapshot(p, updatedRelationships, updatedBookedProjects, finalReleasedMovies);
+      fallSnap.week = newWeek; fallSnap.year = newYear;
+      const fallRes = processFallWeek(loadFallState(), fallSnap);
+      saveFallState(fallRes.state); setFallState(fallRes.state);
+      fallRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      fallRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_fall_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'CAREER', sender: 'Hollywood Insider', senderRole: 'Comeback Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      const fe = fallRes.effects;
+      p.fans = Math.max(0, p.fans + fe.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + fe.fameXpDelta);
+      p.money = Math.max(0, p.money + fe.moneyDelta);
+      p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + fe.publicRepDelta));
+      p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + fe.industryDelta));
+      if (fe.partnerAffectionDelta !== 0) {
+        const partnerNpc = updatedRelationships.find((r) => r.id === p.activeRelationshipId)
+          || updatedRelationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+        if (partnerNpc) updatedRelationships = updatedRelationships.map((r) => r.id === partnerNpc.id
+          ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + fe.partnerAffectionDelta)) } : r);
+      }
+      if (fe.boxOfficeBuzzDelta !== 0) {
+        finalReleasedMovies.forEach((m) => { if (m.inCinemas) m.audienceRating = Math.max(0, Math.min(100, m.audienceRating + fe.boxOfficeBuzzDelta)); });
+      }
+      if (fe.socialDriftPct !== 0) {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + fe.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      }
+    } catch (e) { console.error('Fall/Comeback tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -4966,6 +5092,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Reset = fresh town too: no leftover marriages/retirements from the old save.
     stageNpcLives(fresh.player, fresh.relationships, fresh.bookedProjects, emptyNpcLivesState());
     stageIndustry(fresh.player, fresh.bookedProjects, fresh.releasedMovies, emptyIndustryState());
+    saveFallState(emptyFallState()); setFallState(emptyFallState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -5010,6 +5137,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         chainState,
         npcLivesState,
         industryState,
+        fallState,
+        chooseFall,
         chooseChain,
         chooseDirector,
         chooseDrama,

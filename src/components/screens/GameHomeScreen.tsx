@@ -39,6 +39,7 @@ import { EmpireService } from '../../services/empireService';
 import { spotlightChain, chainChoices } from '../../services/eventChains';
 import { recentNpcLifeEvents, NPC_LIFE_KIND_META } from '../../services/npcLives';
 import { INDUSTRY_GENRES, SHOCK_META, offerVolumeMultiplier, streamingIndustryMultiplier } from '../../services/industryCycles';
+import { spotlightFall, fallChoices, FALL_CAUSE_META, FALL_PHASE_META } from '../../services/fallComeback';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -60,6 +61,8 @@ export const GameHomeScreen: React.FC = () => {
     chainState,
     npcLivesState,
     industryState,
+    fallState,
+    chooseFall,
     chooseChain,
   } = useGame();
 
@@ -452,6 +455,77 @@ export const GameHomeScreen: React.FC = () => {
                   {industryState.events[0] && (
                     <p className="text-[10px] text-amber-100 mt-2 break-words">Latest: {industryState.events[0].title} → {industryState.events[0].consequence}.</p>
                   )}
+                </div>
+              );
+            })()}
+
+            {/* FALL / COMEBACK — real crash, earned redemption (Roadmap 2.7) */}
+            {(() => {
+              const arc = spotlightFall(fallState);
+              if (!arc) {
+                return (
+                  <div className="mb-5 p-4 rounded-2xl border border-rose-500/30 bg-gradient-to-b from-rose-950/30 to-black/60">
+                    <h3 className="text-xs font-extrabold text-rose-300 uppercase tracking-widest">📉 Fall / Comeback</h3>
+                    <p className="text-[11px] text-gray-300 mt-1">No fall running — and that is honest. A fall only starts from a real flop, a real scandal, a finalized divorce or real debt, once you have a career to lose.</p>
+                    <p className="text-[10px] text-gray-500 mt-1">If it happens: 5 weeks — face it, rock bottom, do the work, prove it, verdict. Only real proof (a hit, an award, a viral interview, fans campaigning, debt cleared) seals the comeback. Falls survived {fallState.fallsSurvived} · Comebacks {fallState.comebacks}</p>
+                  </div>
+                );
+              }
+              const meta = FALL_CAUSE_META[arc.causeKind];
+              const phase = FALL_PHASE_META[arc.phase];
+              const stage = arc.stages[arc.stageIndex];
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-rose-500/40 bg-gradient-to-b from-rose-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-rose-300 uppercase tracking-widest">{arc.title}</h3>
+                    <span className="text-[10px] font-black text-white bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 rounded shrink-0">
+                      {phase.icon} {phase.label.toUpperCase()}{arc.resolved ? '' : ` · STAGE ${arc.stageIndex + 1}/${arc.stages.length}`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">Cause: {arc.cause}. {meta.tag}</p>
+                  <div className="grid grid-cols-2 gap-3 mt-3">
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-gray-400">Depth {arc.depth}/100</span>
+                      <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden"><div className="bg-rose-400 h-full" style={{ width: `${arc.depth}%` }} /></div>
+                    </div>
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-gray-400">Momentum {arc.momentum > 0 ? '+' : ''}{arc.momentum}</span>
+                      <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden"><div className={`${arc.momentum >= 0 ? 'bg-emerald-400' : 'bg-red-500'} h-full`} style={{ width: `${Math.min(100, Math.abs(arc.momentum))}%` }} /></div>
+                    </div>
+                  </div>
+                  <div className="mt-3 space-y-1.5">
+                    {arc.stages.map((st) => (
+                      <div key={st.index} className="flex gap-2 items-start">
+                        <span className={`mt-0.5 w-4 h-4 rounded-full text-[9px] font-black flex items-center justify-center shrink-0 ${st.status === 'done' ? 'bg-rose-500 text-black' : st.status === 'current' && !arc.resolved ? 'bg-amber-400 text-black' : 'bg-gray-700 text-gray-400'}`}>{st.status === 'done' ? '✓' : st.index + 1}</span>
+                        <div className="min-w-0">
+                          <p className={`text-[11px] font-bold ${st.status === 'upcoming' ? 'text-gray-500' : 'text-white'}`}>{st.title}</p>
+                          {st.outcome && <p className="text-[10px] text-gray-400">{st.outcome}</p>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {arc.proofEvents.length > 0 && (
+                    <p className="text-[10px] text-emerald-200 mt-2 break-words">🌅 Proof: {arc.proofEvents.map((x) => x.split(':').slice(1).join(':')).join(' · ')}</p>
+                  )}
+                  {arc.resolved ? (
+                    <p className="text-[11px] text-rose-100 mt-3">{arc.outcome}</p>
+                  ) : stage && !stage.choiceId ? (
+                    <>
+                      <p className="text-[11px] text-gray-200 mt-3">{stage.prompt}</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
+                        {fallChoices(arc).map((o) => (
+                          <button key={o.id} onClick={() => { const r = chooseFall(o.id); addToast('Information', '📉 Fall / Comeback', r.message); }} className="p-2.5 rounded-xl border border-rose-400/40 bg-black/50 hover:bg-rose-500/20 text-left cursor-pointer">
+                            <span className="text-[11px] font-bold text-white block">{o.label}</span>
+                            <span className="text-[10px] text-gray-400">{o.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-gray-500 mt-2">Decide before End Week — ignoring deepens the fall.</p>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-gray-300 mt-3">Decided. End the week — proof events (hit, award, viral interview, fan campaign) are what actually lift you out.</p>
+                  )}
+                  <p className="text-[10px] text-gray-500 mt-2">Falls survived {fallState.fallsSurvived} · Comebacks {fallState.comebacks} · Peak before the fall: {arc.peakFans.toLocaleString()} fans</p>
                 </div>
               );
             })()}
