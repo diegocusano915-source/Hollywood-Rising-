@@ -36,6 +36,7 @@ import { RepresentationScreen } from './RepresentationScreen';
 import { AnimatedCounter } from '../common/AnimatedCounter';
 import { seasonProgress, episodeNumber, DirectorSnapshot } from '../../services/invisibleDirector';
 import { EmpireService } from '../../services/empireService';
+import { spotlightChain, chainChoices } from '../../services/eventChains';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -54,6 +55,8 @@ export const GameHomeScreen: React.FC = () => {
     chooseDirector,
     addToast,
     chooseDrama,
+    chainState,
+    chooseChain,
   } = useGame();
 
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
@@ -262,6 +265,80 @@ export const GameHomeScreen: React.FC = () => {
                     <p className="text-[11px] text-gray-400 mt-3">Decision made. End the week — the next cliffhanger is already being staged from your real career.</p>
                   )}
                   {latestMemory && <p className="text-[10px] text-gray-500 mt-2">🧠 The town remembers: {latestMemory.text}</p>}
+                </div>
+              );
+            })()}
+
+            {/* EVENT CHAINS — multiweek cross-system consequences (Roadmap 2.3) */}
+            {(() => {
+              const chain = spotlightChain(chainState);
+              const activeCount = chainState.chains.filter((c) => !c.resolved).length;
+              if (!chain) {
+                return (
+                  <div className="mb-5 p-4 rounded-2xl border border-cyan-500/30 bg-gradient-to-b from-cyan-950/30 to-black/60">
+                    <h3 className="text-xs font-extrabold text-cyan-300 uppercase tracking-widest">⛓️ Event Chains</h3>
+                    <p className="text-[11px] text-gray-300 mt-1">No chain running — and that is honest. Chains start only from real events: a viral interview, an active scandal, a hot rival, a film in cinemas, a partner, a brand deal. Nothing is invented for a quiet career.</p>
+                    <p className="text-[10px] text-gray-500 mt-1">When one ignites it runs 4–5 weeks across systems — interview → social → brand → partner → film — with a choice each week.</p>
+                  </div>
+                );
+              }
+              const stage = chain.stages[chain.stageIndex];
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-cyan-500/40 bg-gradient-to-b from-cyan-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-cyan-300 uppercase tracking-widest">⛓️ Event Chain</h3>
+                    <span className="text-[10px] font-black text-white bg-cyan-500/20 border border-cyan-500/40 px-2 py-0.5 rounded shrink-0">
+                      {chain.resolved ? 'RESOLVED' : `STAGE ${chain.stageIndex + 1}/${chain.stages.length}`}{activeCount > 1 ? ` · ${activeCount} ACTIVE` : ''}
+                    </span>
+                  </div>
+                  <h4 className="text-sm font-bold text-white mt-1">{chain.title}</h4>
+                  <p className="text-[11px] text-gray-300 mt-1">Cause: {chain.cause}.</p>
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {chain.domains.map((d, i) => (
+                      <span key={i} className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${chain.resolved || i < chain.stageIndex ? 'bg-cyan-500/30 text-cyan-100' : i === chain.stageIndex ? 'bg-amber-500/30 text-amber-100 border border-amber-400/50' : 'bg-white/5 text-gray-500'}`}>{d}{i < chain.domains.length - 1 ? ' →' : ''}</span>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 mt-3">
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-gray-400">Heat {chain.heat}</span>
+                      <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden"><div className="bg-red-400 h-full" style={{ width: `${chain.heat}%` }} /></div>
+                    </div>
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-gray-400">Momentum {chain.momentum > 0 ? '+' : ''}{chain.momentum}</span>
+                      <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden"><div className={`${chain.momentum >= 0 ? 'bg-emerald-400' : 'bg-rose-500'} h-full`} style={{ width: `${Math.min(100, Math.abs(chain.momentum))}%` }} /></div>
+                    </div>
+                  </div>
+                  {/* Timeline */}
+                  <div className="mt-3 space-y-1.5">
+                    {chain.stages.map((st) => (
+                      <div key={st.index} className="flex gap-2 items-start">
+                        <span className={`mt-0.5 w-4 h-4 rounded-full text-[9px] font-black flex items-center justify-center shrink-0 ${st.status === 'done' ? 'bg-cyan-500 text-black' : st.status === 'current' && !chain.resolved ? 'bg-amber-400 text-black' : 'bg-gray-700 text-gray-400'}`}>{st.status === 'done' ? '✓' : st.index + 1}</span>
+                        <div className="min-w-0">
+                          <p className={`text-[11px] font-bold ${st.status === 'upcoming' ? 'text-gray-500' : 'text-white'}`}>{st.domain} · {st.title}</p>
+                          {st.outcome && <p className="text-[10px] text-gray-400">{st.outcome}</p>}
+                          {st.status === 'current' && !chain.resolved && <p className="text-[10px] text-amber-200">Next spill-over: {st.leadsTo} · decide before End Week (W{st.deadlineWeek})</p>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {chain.resolved ? (
+                    <p className="text-[11px] text-cyan-100 mt-3">{chain.outcome}</p>
+                  ) : stage && !stage.choiceId ? (
+                    <>
+                      <p className="text-[11px] text-gray-200 mt-3">{stage.prompt}</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
+                        {chainChoices(stage).map((o) => (
+                          <button key={o.id} onClick={() => { const r = chooseChain(chain.id, o.id); addToast('Information', '⛓️ Event Chain', r.message); }} className="p-2.5 rounded-xl border border-cyan-400/40 bg-black/50 hover:bg-cyan-500/20 text-left cursor-pointer">
+                            <span className="text-[11px] font-bold text-white block">{o.label}</span>
+                            <span className="text-[10px] text-gray-400">{o.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-gray-300 mt-3">Stage decided. End the week — it spills into {stage?.leadsTo} next, with knock-on effects on fans, money, reputation and followers.</p>
+                  )}
+                  <p className="text-[10px] text-gray-500 mt-2">Chains completed {chainState.chainsCompleted} · the town remembers {chainState.memory.length} chain moment(s)</p>
                 </div>
               );
             })()}

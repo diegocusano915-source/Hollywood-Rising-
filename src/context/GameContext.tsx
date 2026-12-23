@@ -46,7 +46,7 @@ import { EmpireService } from '../services/empireService';
 import { personalPropertyWeek, type ScandalSeverity } from '../services/empireRealisticService';
 import { getAgentById, getManagerById } from '../database/representationDatabase';
 import { scheduleTvInterview, processTvOffersWeekly, scheduleRadioInterview, processRadioOffersWeekly } from '../services/tvInterviewEngine';
-import { processInterviewEcosystemWeek } from '../services/interviewEcosystem';
+import { processInterviewEcosystemWeek, latestAftermath } from '../services/interviewEcosystem';
 import { ensureSocietyState, processSocietyWeek } from '../services/societyEngine';
 import { processStudioWeek, loadStudioState, saveStudioState } from '../services/personalStudioEngine';
 import { loadAcqState, saveAcqState, processAcquisitionsWeek } from '../services/acquisitionsEngine';
@@ -79,6 +79,7 @@ import { ActiveJob, TransactionRecord } from '../types/network';
 import { ScandalItem } from '../types/representation';
 import { DramaState, DramaSnapshot, loadDramaState, saveDramaState, processDramaWeek, resolveDramaChoice } from '../services/npcDramaService';
 import { DirectorState, DirectorSnapshot, emptyDirectorState, loadDirectorState, saveDirectorState, processDirectorWeek, resolveDirectorChoice } from '../services/invisibleDirector';
+import { EventChainState, ChainSnapshot, ChainEffects, emptyChainState, loadChainState, saveChainState, processChainWeek, resolveChainChoice } from '../services/eventChains';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -171,6 +172,8 @@ interface GameContextType {
   dramaState: DramaState;
   directorState: DirectorState;
   chooseDirector: (choiceId: string) => { success: boolean; message: string };
+  chainState: EventChainState;
+  chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
   chooseAwardMoment: (choiceId: string) => { success: boolean; message: string };
@@ -249,6 +252,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [taxStatementData, setTaxStatementData] = useState<import('../components/modals/TaxStatementModal').TaxStatementData | null>(null);
   const [dramaState, setDramaState] = useState<DramaState>(() => loadDramaState());
   const [directorState, setDirectorState] = useState<DirectorState>(() => loadDirectorState());
+  const [chainState, setChainState] = useState<EventChainState>(() => loadChainState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -388,6 +392,78 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + res.effects.partnerAffectionDelta)) } : r);
     }
     updateSave({ ...saveData, player, relationships });
+    return { success: true, message: res.message };
+  };
+
+  // EVENT CHAINS (Roadmap 2.3) snapshot: drama facts + interview aftermath,
+  // rival-race clash, active brands, drama kinds already owned elsewhere.
+  const buildChainSnapshot = (player: Player, rels: NpcProfile[], booked: BookedProject[], released: ReleasedMovie[]): ChainSnapshot => {
+    const base = buildDramaSnapshot(player, rels, booked, released);
+    let interview: ChainSnapshot['interview'] = null;
+    try {
+      const rec = latestAftermath();
+      if (rec) interview = { id: rec.id, outlet: rec.outlet, anchorName: rec.anchorName, viralMeter: rec.viralMeter, sentiment: rec.sentiment, week: rec.week, year: rec.year, brandName: rec.brandOffer?.brand };
+    } catch { /* no interview yet */ }
+    let raceClash: ChainSnapshot['raceClash'] = null;
+    try {
+      const rivals = (EmpireService.getState(player).rivalries || []).filter((r: any) => !r.resolved && r.race?.clash && !r.race.clash.resolved);
+      const hot = [...rivals].sort((a: any, b: any) => (b.rivalryScore || 0) - (a.rivalryScore || 0))[0];
+      if (hot) raceClash = { rivalName: hot.name, title: hot.race.clash.title, sameWeekend: !!hot.race.clash.sameWeekend, pointsYou: hot.race.pointsYou || 0, pointsThem: hot.race.pointsThem || 0 };
+    } catch { /* no race yet */ }
+    let activeBrands: ChainSnapshot['activeBrands'] = [];
+    try {
+      activeBrands = (RepresentationService.getState().brandOffers || [])
+        .filter((b: any) => b.status === 'ACTIVE')
+        .map((b: any) => ({ name: b.brandName, category: b.brandCategory, weeklyPayment: b.weeklyPayment }));
+    } catch { /* no deals yet */ }
+    const dramaKinds = loadDramaState().arcs.filter((a) => !a.resolved).map((a) => a.kind);
+    const directorMemory = loadDirectorState().memory.slice(-1)[0]?.text;
+    return {
+      week: base.week, year: base.year, playerName: base.playerName,
+      fans: base.fans, fameXp: base.fameXp, money: player.money || 0,
+      publicReputation: base.publicReputation, industryRespect: base.industryRespect,
+      socialFollowers: base.socialFollowers, partner: base.partner, rivals: base.rivals,
+      raceClash, booked: base.booked, released: base.released,
+      activeScandals: base.activeScandals, interview, activeBrands, dramaKinds, directorMemory,
+    };
+  };
+
+  const applyChainEffectsToSave = (effects: ChainEffects, baseSave: SaveData): SaveData => {
+    const player = { ...baseSave.player };
+    player.fans = Math.max(0, (player.fans || 0) + effects.fansDelta);
+    player.fameXp = Math.max(0, (player.fameXp || 0) + effects.fameXpDelta);
+    player.money = Math.max(0, (player.money || 0) + effects.moneyDelta);
+    player.publicReputation = Math.max(0, Math.min(100, (player.publicReputation ?? 50) + effects.publicRepDelta));
+    player.industryRespect = Math.max(0, Math.min(100, (player.industryRespect ?? 50) + effects.industryDelta));
+    let relationships = baseSave.relationships;
+    if (effects.partnerAffectionDelta !== 0) {
+      const partnerNpc = relationships.find((r) => r.id === player.activeRelationshipId)
+        || relationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+      if (partnerNpc) relationships = relationships.map((r) => r.id === partnerNpc.id
+        ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + effects.partnerAffectionDelta)) } : r);
+    }
+    let releasedMovies = baseSave.releasedMovies;
+    if (effects.boxOfficeBuzzDelta !== 0) {
+      releasedMovies = releasedMovies.map((m) => m.inCinemas
+        ? { ...m, audienceRating: Math.max(0, Math.min(100, m.audienceRating + effects.boxOfficeBuzzDelta)) } : m);
+    }
+    if (effects.socialDriftPct !== 0) {
+      try {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + effects.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      } catch { /* socials not created yet */ }
+    }
+    return { ...baseSave, player, relationships, releasedMovies };
+  };
+
+  const chooseChain = (chainId: string, choiceId: string) => {
+    const snap = buildChainSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
+    const res = resolveChainChoice(chainState, chainId, choiceId, snap);
+    saveChainState(res.state); setChainState(res.state);
+    updateSave(applyChainEffectsToSave(res.effects, saveData));
     return { success: true, message: res.message };
   };
 
@@ -695,6 +771,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const directorRes = processDirectorWeek(emptyDirectorState(),
       buildDirectorSnapshot(newPlayer, newSave.relationships, newSave.bookedProjects, newSave.releasedMovies, newSave.auditions?.length || 0));
     saveDirectorState(directorRes.state); setDirectorState(directorRes.state);
+    // Fresh character = no chains: a nobody has no real cause yet.
+    const chainRes = processChainWeek(emptyChainState(),
+      buildChainSnapshot(newPlayer, newSave.relationships, newSave.bookedProjects, newSave.releasedMovies));
+    saveChainState(chainRes.state); setChainState(chainRes.state);
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -3939,6 +4019,45 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('Invisible Director tick error:', e); }
 
+    // EVENT CHAINS (Roadmap 2.3) — multiweek cross-system consequences from
+    // real state only; effects land on fans/fame/money/rep/industry/partner/
+    // box-office buzz/social followers. Runs after drama + director so it
+    // links their stories instead of duplicating them.
+    try {
+      const chainSnap = buildChainSnapshot(p, updatedRelationships, updatedBookedProjects, finalReleasedMovies);
+      const chainRes = processChainWeek(loadChainState(), chainSnap);
+      saveChainState(chainRes.state); setChainState(chainRes.state);
+      chainRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      chainRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_chain_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'SOCIAL', sender: 'Hollywood Insider', senderRole: 'Event Chains Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      const ce = chainRes.effects;
+      p.fans = Math.max(0, p.fans + ce.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + ce.fameXpDelta);
+      p.money = Math.max(0, p.money + ce.moneyDelta);
+      p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + ce.publicRepDelta));
+      p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + ce.industryDelta));
+      if (ce.partnerAffectionDelta !== 0) {
+        const partnerNpc = updatedRelationships.find((r) => r.id === p.activeRelationshipId)
+          || updatedRelationships.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+        if (partnerNpc) updatedRelationships = updatedRelationships.map((r) => r.id === partnerNpc.id
+          ? { ...r, relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + ce.partnerAffectionDelta)) } : r);
+      }
+      if (ce.boxOfficeBuzzDelta !== 0) {
+        finalReleasedMovies.forEach((m) => { if (m.inCinemas) m.audienceRating = Math.max(0, Math.min(100, m.audienceRating + ce.boxOfficeBuzzDelta)); });
+      }
+      if (ce.socialDriftPct !== 0) {
+        const hub = SocialsService.getState();
+        if (hub?.followers) {
+          for (const k of Object.keys(hub.followers)) hub.followers[k as keyof typeof hub.followers] = Math.max(0, Math.round((hub.followers[k as keyof typeof hub.followers] || 0) * (1 + ce.socialDriftPct)));
+          SocialsService.saveState(hub);
+        }
+      }
+    } catch (e) { console.error('Event Chains tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -4694,6 +4813,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         socialFollowers: socialFollowersValue,
         dramaState,
         directorState,
+        chainState,
+        chooseChain,
         chooseDirector,
         chooseDrama,
         launchAwardCampaign,
