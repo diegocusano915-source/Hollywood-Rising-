@@ -86,6 +86,7 @@ import { FallState, FallSnapshot, FallEffects, emptyFallState, loadFallState, sa
 import { LegacyState, LegacySnapshot, emptyLegacyState, loadLegacyState, saveLegacyState, processLegacyWeek } from '../services/legacyRecords';
 import { ChallengeState, ChallengeSnapshot, emptyChallengeState, loadChallengeState, saveChallengeState, processChallengeWeek, ensureChallenges, challengeAbsWeek } from '../services/weeklyChallenges';
 import { loadEcosystemState } from '../services/interviewEcosystem';
+import { LadderState, LadderSnapshot, emptyLadderState, loadLadderState, saveLadderState, processLadderWeek } from '../services/unlockLadder';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -186,6 +187,8 @@ interface GameContextType {
   legacySnapshot: LegacySnapshot;
   challengeState: ChallengeState;
   challengeSnapshot: ChallengeSnapshot;
+  ladderState: LadderState;
+  ladderSnapshot: LadderSnapshot;
   chooseFall: (choiceId: string) => { success: boolean; message: string };
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
@@ -272,6 +275,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [fallState, setFallState] = useState<FallState>(() => loadFallState());
   const [legacyState, setLegacyState] = useState<LegacyState>(() => loadLegacyState());
   const [challengeState, setChallengeState] = useState<ChallengeState>(() => loadChallengeState());
+  const [ladderState, setLadderState] = useState<LadderState>(() => loadLadderState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -727,6 +731,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
+  // UNLOCK LADDER (Roadmap 2.10) snapshot: real save facts only —
+  // fame XP, films completed, fans + platform followers, cash,
+  // principal roles. Mirrors station/VIP/studio gates in the game.
+  const buildLadderSnapshot = (player: Player): LadderSnapshot => ({
+    week: player.dateWeek, year: player.dateYear,
+    playerName: `${player.firstName} ${player.lastName}`,
+    fameXp: player.fameXp || 0,
+    films: player.moviesCompleted || 0,
+    fans: (player.fans || 0) + getSocialFollowers(),
+    money: player.money || 0,
+    principalRoles: player.principalRolesCount || 0,
+  });
+
   const chooseFall = (choiceId: string) => {
     const snap = buildFallSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
     const res = resolveFallChoice(fallState, choiceId, snap);
@@ -754,6 +771,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const staged = ensureChallenges(current, snap);
     if (staged !== current) { saveChallengeState(staged); setChallengeState(staged); }
     else setChallengeState(current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentScreen]);
+
+  // Baseline the Unlock Ladder on first in-game load: doors already
+  // earned are recorded silently, so no retroactive rewards/spam.
+  useEffect(() => {
+    if (currentScreen !== 'game_home') return;
+    const current = loadLadderState();
+    if (current.baselined) { setLadderState(current); return; }
+    const res = processLadderWeek(current, buildLadderSnapshot(saveData.player));
+    saveLadderState(res.state); setLadderState(res.state);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScreen]);
 
@@ -1073,6 +1101,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveFallState(emptyFallState()); setFallState(emptyFallState());
     saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
     saveChallengeState(emptyChallengeState()); setChallengeState(emptyChallengeState());
+    saveLadderState(emptyLadderState()); setLadderState(emptyLadderState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -4513,6 +4542,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       p.money = Math.max(0, p.money + chRes.moneyDelta);
     } catch (e) { console.error('Weekly Challenges tick error:', e); }
 
+    // UNLOCK LADDER (Roadmap 2.10) — doors whose real requirements
+    // are newly met open with headline + inbox; open doors stay open.
+    try {
+      const ladSnap = buildLadderSnapshot(p);
+      ladSnap.week = newWeek; ladSnap.year = newYear;
+      const ladRes = processLadderWeek(loadLadderState(), ladSnap);
+      saveLadderState(ladRes.state); setLadderState(ladRes.state);
+      ladRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      ladRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_ladder_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'CAREER', sender: 'Hollywood Insider', senderRole: 'Doors Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      p.fameXp = Math.max(0, p.fameXp + ladRes.fameXpDelta);
+    } catch (e) { console.error('Unlock Ladder tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -5233,6 +5279,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveFallState(emptyFallState()); setFallState(emptyFallState());
     saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
     saveChallengeState(emptyChallengeState()); setChallengeState(emptyChallengeState());
+    saveLadderState(emptyLadderState()); setLadderState(emptyLadderState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -5282,6 +5329,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         legacySnapshot: buildLegacySnapshot(saveData.player, saveData.relationships, saveData.releasedMovies),
         challengeState,
         challengeSnapshot: buildChallengeSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.auditions),
+        ladderState,
+        ladderSnapshot: buildLadderSnapshot(saveData.player),
         chooseFall,
         chooseChain,
         chooseDirector,
