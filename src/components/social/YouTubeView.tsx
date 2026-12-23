@@ -12,6 +12,7 @@ import React, { useMemo, useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { SocialBankPanel } from './SocialBankPanel';
 import { WriterSheet } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 import {
   SocialsService, SocialsState, YT_AUTHORITY_TIERS, YT_SLOTS,
   ytAuthorityTier, computeYtAlgoScore, YouTubeVideo,
@@ -244,6 +245,10 @@ export const YouTubeView: React.FC<{onBack:()=>void}> = ({onBack}) => {
                 <div className="min-w-0"><b className="flex gap-2 items-center"><Trophy size={18} className="text-amber-400"/>{c.award} — {c.label} subscribers</b>
                 {c.reactions.slice(0,2).map(r=><span key={r} className="text-sm text-[#aaa] block truncate">{r}</span>)}</div>
               </div>))}
+            <FeedSection platform="youtube" playerName={myName}
+              writerName={writerNameFor(state,'youtube')}
+              playerPosts={[...(state.playerPosts.YouTube||[]).map((p:any)=>({id:p.id,text:p.text,likes:p.likes,comments:p.comments,shares:p.shares,timestamp:p.timestamp,generatedByWriter:p.generatedByWriter,authorName:p.authorName})),
+                ...ownVids.map((v:any)=>({id:v.id,text:`▶️ ${v.title}`,likes:v.likes,comments:0,timestamp:''}))]}/>
             {homeVids.length===0?(
               <div className="text-center py-16">
                 <span className="text-5xl block mb-3">📺</span>

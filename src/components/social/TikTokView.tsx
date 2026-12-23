@@ -20,6 +20,7 @@ import {
   Eye, TrendingUp, Swords, Landmark,
 } from 'lucide-react';
 import { WriterSheet } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 import { SocialBankPanel } from './SocialBankPanel';
 
 type Tab = 'FYP' | 'CREATE' | 'LIVE' | 'PROFILE' | 'BANK';
@@ -219,18 +220,12 @@ export const TikTokView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
       <main className="pb-20">
         {tab === 'FYP' && (
-          feed.length === 0 ? (
-            <div className="max-w-md mx-auto text-center py-20 px-6 space-y-3">
-              <Flame className="w-10 h-10 mx-auto text-[#fe2c55]" />
-              <h2 className="font-black text-lg">No videos match</h2>
-              <p className="text-sm text-white/60">No fake videos. Post one — the FYP tests it on a few hundred people, watch-through decides if it explodes. Followers barely matter here.</p>
-              <button onClick={() => setTab('CREATE')} className="px-5 py-2.5 rounded-full bg-[#fe2c55] font-black text-sm cursor-pointer">Create first video</button>
-            </div>
-          ) : (
-            <div className="max-w-[480px] mx-auto snap-y snap-mandatory overflow-y-auto h-[calc(100dvh-118px)]">
-              {feed.map((v) => <VideoCard key={v.id} v={v} />)}
-            </div>
-          )
+          <div className="max-w-[560px] mx-auto">
+            <FeedSection platform="tiktok" playerName={myName}
+              writerName={writerNameFor(state, 'tiktok')}
+              playerPosts={[...(state.playerPosts.TikTok || []).map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.shares, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName })),
+                ...myVideos.map((v: any) => ({ id: v.id, text: `🎵 ${v.caption}`, likes: v.likes, comments: v.comments, shares: v.shares, timestamp: '' }))]} />
+          </div>
         )}
 
         {tab === 'CREATE' && (

@@ -7,6 +7,7 @@
  * Denied/reduced claims are real losses if you bridged against them.
  */
 import { PersonalStudioState, StudioProject, StudioRebateClaim } from '../types/game';
+import { politicsPolicyEffects } from './livingFeedWorld';
 
 export interface RebateJurisdiction {
   id: string; name: string; match: string[];
@@ -88,10 +89,13 @@ export function estimateClaims(proj: StudioProject, week: number, year: number):
   }
   const claims: StudioRebateClaim[] = [...ineligible];
   for (const { j, pct, locations } of byJur.values()) {
-    const q = qualifyRebate(j, proj.totalBudget, pct, proj.localCrewPct ?? 50, proj.culturalPoints ?? 0);
+    // Roadmap 3 #1 politics: a governing Film Jobs Act lifts California's rate.
+    const bonus = j.id === 'california' ? politicsPolicyEffects(week, year).californiaRebateBonusPct : 0;
+    const effJ = bonus ? { ...j, ratePct: j.ratePct + bonus } : j;
+    const q = qualifyRebate(effJ, proj.totalBudget, pct, proj.localCrewPct ?? 50, proj.culturalPoints ?? 0);
     claims.push({
       id: `reb_${proj.id}_${j.id}`, projectId: proj.id, projectTitle: proj.title,
-      jurisdictionId: j.id, jurisdictionName: j.name, locationNames: locations, ratePct: j.ratePct,
+      jurisdictionId: j.id, jurisdictionName: j.name, locationNames: locations, ratePct: effJ.ratePct,
       eligibleSpend: q.eligibleSpend, estimatedAmount: q.estimated,
       status: q.ok ? 'ESTIMATED' : 'INELIGIBLE',
       localCrewPct: proj.localCrewPct ?? 50, culturalPoints: proj.culturalPoints ?? 0,

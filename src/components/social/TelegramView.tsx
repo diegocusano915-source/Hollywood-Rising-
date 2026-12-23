@@ -18,9 +18,10 @@ import {
   Shield, Crown, MessageCircle, Lock, Mic, BarChart3, Sparkles, Trash2,
 } from 'lucide-react';
 import { PremiumPanel, WriterSheet } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 import { SocialBankPanel } from './SocialBankPanel';
 
-type Tab = 'CHATS' | 'CHANNEL' | 'GROUP' | 'BANK' | 'PREMIUM';
+type Tab = 'CHATS' | 'FEED' | 'CHANNEL' | 'GROUP' | 'BANK' | 'PREMIUM';
 const bg = 'bg-[#0e1621]'; const panel = 'bg-[#17212b]'; const bubble = 'bg-[#182533]';
 const KINDS: Array<{ id: TgPostKind; label: string; icon: any }> = [
   { id: 'ANNOUNCEMENT', label: 'Post', icon: Megaphone },
@@ -336,20 +337,22 @@ export const TelegramView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       {msg && <div className="m-2 p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-100 text-[11px] font-bold">{msg}</div>}
       <div className="hidden sm:grid grid-cols-[300px_1fr] min-h-[560px] max-h-[720px]">
         {chatList}
-        {tab === 'GROUP' ? groupPane
+        {tab === 'FEED' ? <div className="overflow-y-auto max-h-[720px]"><FeedSection platform="telegram" playerName={myName} writerName={writerNameFor(state, 'telegram')} playerPosts={(state.playerPosts.Telegram || []).map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.shares, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} /></div>
+          : tab === 'GROUP' ? groupPane
           : tab === 'BANK' ? bankPane
           : tab === 'PREMIUM' ? <div className="p-3 overflow-y-auto"><PremiumPanel state={state} onRefresh={() => setState({ ...SocialsService.getState() })} /></div>
           : channelPane}
       </div>
       <div className="sm:hidden flex flex-col min-h-[560px]">
         {tab === 'CHATS' && chatList}
+        {tab === 'FEED' && <FeedSection platform="telegram" playerName={myName} writerName={writerNameFor(state, 'telegram')} playerPosts={(state.playerPosts.Telegram || []).map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.shares, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} />}
         {tab === 'CHANNEL' && channelPane}
         {tab === 'GROUP' && groupPane}
         {tab === 'BANK' && bankPane}
         {tab === 'PREMIUM' && <div className="p-3"><PremiumPanel state={state} onRefresh={() => setState({ ...SocialsService.getState() })} /></div>}
       </div>
-      <div className={`${panel} grid grid-cols-5 border-t border-black/40 pb-[env(safe-area-inset-bottom)]`}>
-        {([['CHATS', MessageCircle, 'Chats'], ['CHANNEL', Megaphone, 'Channel'], ['GROUP', Users, 'Group'],
+      <div className={`${panel} grid grid-cols-6 border-t border-black/40 pb-[env(safe-area-inset-bottom)]`}>
+        {([['CHATS', MessageCircle, 'Chats'], ['FEED', Sparkles, 'Feed'], ['CHANNEL', Megaphone, 'Channel'], ['GROUP', Users, 'Group'],
           ['BANK', Star, 'Bank'], ['PREMIUM', Crown, 'Premium']] as const).map(([id, Icon, label]) => (
           <button key={id} onClick={() => setTab(id)}
             className={`flex flex-col items-center py-2 cursor-pointer ${tab === id ? 'text-sky-400' : 'text-gray-500'}`}>

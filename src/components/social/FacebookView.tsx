@@ -19,6 +19,7 @@ import {
   Image as ImageIcon, Video, Smile, BadgeCheck, ChevronDown,
 } from 'lucide-react';
 import { PremiumPanel, WriterSheet } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 import { SocialBankPanel } from './SocialBankPanel';
 
 type Tab = 'HOME' | 'WATCH' | 'GROUPS' | 'MARKET' | 'MEMORIES' | 'PREMIUM' | 'BANK';
@@ -360,23 +361,15 @@ export const FacebookView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               </div>
             </section>
 
-            {(state.facebookPosts || []).slice(0, 5).map((p: any) => (
-              <article key={p.id} className={`${card} p-3`}>
-                <div className="flex gap-2.5">
-                  <img src={p.authorAvatar} alt="" className="w-10 h-10 rounded-full object-cover" />
-                  <div><p className="text-[15px] font-semibold leading-tight">{p.authorName}</p>
-                    <p className="text-[13px] text-[#b0b3b8]">{p.timestamp} · <Globe className="w-3 h-3 inline" /></p></div>
-                </div>
-                <p className="text-[15px] mt-2 break-words">{p.text}</p>
-                <p className="text-[13px] text-[#b0b3b8] mt-2">Reactions & shares land on End Week — aunties carry it.</p>
-              </article>))}
-
             {tab === 'WATCH' && watchFeed.length === 0 && (
               <p className={`${card} text-center text-[14px] text-[#b0b3b8] py-10 px-4`}>No Watch videos yet. Post a Watch/Reel — minutes count toward the 600K ads gate.</p>)}
-            {(tab === 'WATCH' ? watchFeed : feed).length === 0 && tab === 'HOME' && (
-              <p className={`${card} text-center text-[14px] text-[#b0b3b8] py-10 px-4`}>
-                {q ? `No posts match “${query}”.` : 'No posts match — clear search to see studio pages, groups and family posts.'}</p>)}
-            {(tab === 'WATCH' ? watchFeed : feed).slice(0, 20).map((p) => <PostCard key={p.id} p={p} />)}
+            {tab === 'HOME' ? (
+              <div className={`${card} overflow-hidden`}>
+                <FeedSection platform="facebook" playerName={myName}
+                  writerName={writerNameFor(state, 'facebook')}
+                  playerPosts={[...(state.facebookPosts || []), ...(state.playerPosts.Facebook || [])].map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.shares, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} />
+              </div>
+            ) : watchFeed.slice(0, 20).map((p) => <PostCard key={p.id} p={p} />)}
           </>)}
 
           {tab === 'GROUPS' && (

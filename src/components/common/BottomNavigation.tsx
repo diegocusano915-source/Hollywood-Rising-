@@ -30,13 +30,13 @@ export const BottomNavigation: React.FC = () => {
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
   const [currentTrack, setCurrentTrack] = useState<SoundtrackTrackInfo>(() => soundService.getCurrentTrack());
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(() => soundService.isPlaying());
 
   useEffect(() => {
     soundService.onTrackChange((track) => {
       setCurrentTrack(track);
-      setIsPlaying(true);
     });
+    soundService.onPlayStateChange((playing) => setIsPlaying(playing));
   }, []);
 
   const navItems = [
@@ -48,14 +48,10 @@ export const BottomNavigation: React.FC = () => {
     { id: 'REPRESENTATION' as const, label: 'REP', icon: Briefcase },
   ];
 
-  const handleTogglePlay = () => {
-    if (isPlaying) {
-      soundService.stopMusic();
-      setIsPlaying(false);
-    } else {
-      soundService.startContinuousSoundtrack();
-      setIsPlaying(true);
-    }
+  const handleTogglePlay = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    // Roadmap 3 #1: pause stays paused until play is pressed again.
+    setIsPlaying(soundService.toggleMusic());
   };
 
   const handleNext = (e: React.MouseEvent) => {

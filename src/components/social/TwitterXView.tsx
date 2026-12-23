@@ -22,6 +22,7 @@ import {
   MapPin, BadgeCheck, Crown, DollarSign, PenTool, Sparkles, Users, Zap,
 } from 'lucide-react';
 import { PremiumPanel, WritersPanel, CreatorStudioPanel } from './HubPanels';
+import { FeedSection, writerNameFor } from './LivingFeed';
 
 const TICK_STYLE: Record<string, string> = {
   BLUE: 'text-sky-500',
@@ -577,20 +578,7 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           </button>
         ))}
       </div>
-      {subView === 'HOME' && (
-        <div className="grid grid-cols-2">
-          {([['FOR_YOU', 'For you'], ['FOLLOWING', 'Following']] as const).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setTab(id)}
-              className="relative py-4 hover:bg-white/[0.03] cursor-pointer text-[15px]"
-            >
-              <span className={tab === id ? 'font-black text-[#e7e9ea]' : 'font-medium text-[#71767b]'}>{label}</span>
-              {tab === id && <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-1 rounded-full bg-[#1d9bf0]" />}
-            </button>
-          ))}
-        </div>
-      )}
+
     </div>
   );
 
@@ -633,19 +621,9 @@ export const TwitterXView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   Writer drafts
                 </button>
               </div>
-              {feedPosts.length === 0 && (
-                <div className="px-8 py-10 max-w-[400px] mx-auto">
-                  <h2 className="text-[31px] leading-tight font-black">
-                    {q ? `No results for “${query}”` : tab === 'FOR_YOU' ? 'Welcome to your timeline' : 'Following'}
-                  </h2>
-                  <p className="text-[#71767b] mt-2 text-[15px]">
-                    {q
-                      ? 'Try searching for something else. Only real posts from your save exist here.'
-                      : 'Follow some studios and actors from Who to follow, or check For you — the industry is posting.'}
-                  </p>
-                </div>
-              )}
-              {feedPosts.slice(0, 40).map((p) => <PostCard key={p.id} post={p} />)}
+              <FeedSection platform="twitter" playerName={playerName}
+                writerName={writerNameFor(state, 'twitter')}
+                playerPosts={playerPosts.map((p: any) => ({ id: p.id, text: p.text, likes: p.likes, comments: p.comments, shares: p.retweets, timestamp: p.timestamp, generatedByWriter: p.generatedByWriter, authorName: p.authorName }))} />
             </>
           )}
 
