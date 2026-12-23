@@ -84,6 +84,8 @@ import { NpcLivesState, NpcLivesSnapshot, NpcLivesWeekResult, emptyNpcLivesState
 import { IndustryState, IndustrySnapshot, emptyIndustryState, loadIndustryState, saveIndustryState, processIndustryWeek, castingIndustryDelta, boxOfficeIndustryMultiplier, genreDemandIndex } from '../services/industryCycles';
 import { FallState, FallSnapshot, FallEffects, emptyFallState, loadFallState, saveFallState, processFallWeek, resolveFallChoice, fallAbsWeek } from '../services/fallComeback';
 import { LegacyState, LegacySnapshot, emptyLegacyState, loadLegacyState, saveLegacyState, processLegacyWeek } from '../services/legacyRecords';
+import { ChallengeState, ChallengeSnapshot, emptyChallengeState, loadChallengeState, saveChallengeState, processChallengeWeek, ensureChallenges, challengeAbsWeek } from '../services/weeklyChallenges';
+import { loadEcosystemState } from '../services/interviewEcosystem';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -182,6 +184,8 @@ interface GameContextType {
   fallState: FallState;
   legacyState: LegacyState;
   legacySnapshot: LegacySnapshot;
+  challengeState: ChallengeState;
+  challengeSnapshot: ChallengeSnapshot;
   chooseFall: (choiceId: string) => { success: boolean; message: string };
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
@@ -267,6 +271,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [industryState, setIndustryState] = useState<IndustryState>(() => loadIndustryState());
   const [fallState, setFallState] = useState<FallState>(() => loadFallState());
   const [legacyState, setLegacyState] = useState<LegacyState>(() => loadLegacyState());
+  const [challengeState, setChallengeState] = useState<ChallengeState>(() => loadChallengeState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -666,6 +671,62 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
+
+  // WEEKLY CHALLENGES (Roadmap 2.9) snapshot: real save facts only.
+  // Own posts exclude writer-generated posts; auditions are the real
+  // applications on file with their submission weeks.
+  const buildChallengeSnapshot = (player: Player, rels: NpcProfile[], booked: BookedProject[], auditionsList: AuditionApplication[] = saveData.auditions || []): ChallengeSnapshot => {
+    const partnerNpc = rels.find((r) => r.id === player.activeRelationshipId)
+      || rels.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+    let ownPosts = 0;
+    try {
+      const hub: any = SocialsService.getState();
+      const own = (arr: any[]) => (arr || []).filter((x: any) => x && x.isPlayer && !x.generatedByWriter).length;
+      ownPosts = Object.values(hub?.playerPosts || {}).reduce<number>((sum, arr: any) => sum + own(arr), 0)
+        + own(hub?.facebookPosts) + own(hub?.marqueePosts)
+        + (hub?.instagramLifetimePosts || 0) + (hub?.youtubeLifetimeUploads || 0);
+    } catch { /* no socials yet */ }
+    let savings = 0, debt = 0;
+    try {
+      const bank = (NetworkService.getState() as any)?.bankAccount;
+      savings = bank?.savingsBalance || 0;
+      debt = (bank?.activeLoans || []).reduce((sum: number, l: any) => sum + (l.balanceRemaining || 0), 0)
+        + Object.values(bank?.cardBalances || {}).reduce<number>((a, b) => a + (Number(b) || 0), 0);
+    } catch { /* no bank yet */ }
+    let interviews = 0;
+    try { interviews = loadEcosystemState().records.length; } catch { /* none */ }
+    let fanClubCreated = false, fanClubMembers = 0, activeDeals = 0;
+    try {
+      const rep: any = RepresentationService.getState();
+      fanClubCreated = !!rep?.fanClub?.isCreated;
+      fanClubMembers = rep?.fanClub?.membersCount || 0;
+      activeDeals = (rep?.brandOffers || []).filter((b: any) => b.status === 'ACTIVE').length;
+    } catch { /* no representation yet */ }
+    let studioUnlocked = false, studioProjects = 0;
+    try {
+      const st: any = loadStudioState();
+      studioUnlocked = !!(st.unlocked && st.active);
+      studioProjects = (st.projects || []).length;
+    } catch { /* no studio */ }
+    const talents: any = player.talents || {};
+    return {
+      week: player.dateWeek, year: player.dateYear,
+      playerName: `${player.firstName} ${player.lastName}`,
+      ownPosts,
+      auditionAbsWeeks: (auditionsList || []).map((a) => challengeAbsWeek(a.appliedWeek || player.dateWeek, a.appliedYear || player.dateYear)),
+      enrollments: (player.activeCourses?.length || 0) + (player.completedCourseRecords?.length || player.completedCourseIds?.length || 0),
+      activeCourses: player.activeCourses?.length || 0,
+      talentTotal: Object.values(talents).reduce<number>((a, b) => a + (Number(b) || 0), 0),
+      money: player.money || 0, savings, debt,
+      partnerName: partnerNpc ? partnerNpc.name : null,
+      partnerLevel: partnerNpc ? partnerNpc.relationshipLevel : 0,
+      fans: player.fans || 0, socialFollowers: getSocialFollowers(),
+      fameXp: player.fameXp || 0, moviesCompleted: player.moviesCompleted || 0,
+      bookedCount: booked.length, interviews,
+      fanClubCreated, fanClubMembers, activeDeals, studioUnlocked, studioProjects,
+    };
+  };
+
   const chooseFall = (choiceId: string) => {
     const snap = buildFallSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
     const res = resolveFallChoice(fallState, choiceId, snap);
@@ -681,6 +742,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const current = loadNpcLivesState();
     if (current.lastProcessedKey) { setNpcLivesState(current); return; }
     stageNpcLives(saveData.player, saveData.relationships, saveData.bookedProjects, current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentScreen]);
+
+  // Stage weekly challenges on first in-game load (fresh/migrated save):
+  // baseline is the real save right now, so no retroactive credit.
+  useEffect(() => {
+    if (currentScreen !== 'game_home') return;
+    const current = loadChallengeState();
+    const snap = buildChallengeSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.auditions);
+    const staged = ensureChallenges(current, snap);
+    if (staged !== current) { saveChallengeState(staged); setChallengeState(staged); }
+    else setChallengeState(current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScreen]);
 
@@ -999,6 +1072,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Fresh character = no fall: a nobody has no career to lose yet.
     saveFallState(emptyFallState()); setFallState(emptyFallState());
     saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
+    saveChallengeState(emptyChallengeState()); setChallengeState(emptyChallengeState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -4415,6 +4489,30 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       p.fameXp = Math.max(0, p.fameXp + legRes.fameXpDelta);
     } catch (e) { console.error('Legacy Records tick error:', e); }
 
+    // WEEKLY CHALLENGES + STREAKS (Roadmap 2.9) — evaluate the ending
+    // week's real deltas, pay the modest capped reward once, stage the
+    // new week's rotated set from the real new-week baseline.
+    try {
+      const prevAbs = challengeAbsWeek(newWeek, newYear) - 1;
+      const prevWeekNum = prevAbs - Math.floor((prevAbs - 1) / 52) * 52;
+      const prevYearNum = Math.floor((prevAbs - 1) / 52);
+      const endingSnap = buildChallengeSnapshot(p, updatedRelationships, updatedBookedProjects, saveData.auditions);
+      endingSnap.week = prevWeekNum; endingSnap.year = prevYearNum;
+      const nextSnap = buildChallengeSnapshot(p, updatedRelationships, updatedBookedProjects, saveData.auditions);
+      const chRes = processChallengeWeek(loadChallengeState(), endingSnap, nextSnap);
+      saveChallengeState(chRes.state); setChallengeState(chRes.state);
+      chRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      chRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_challenges_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'CAREER', sender: 'Hollywood Insider', senderRole: 'Challenges Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      p.fans = Math.max(0, p.fans + chRes.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + chRes.fameXpDelta);
+      p.money = Math.max(0, p.money + chRes.moneyDelta);
+    } catch (e) { console.error('Weekly Challenges tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -5134,6 +5232,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stageIndustry(fresh.player, fresh.bookedProjects, fresh.releasedMovies, emptyIndustryState());
     saveFallState(emptyFallState()); setFallState(emptyFallState());
     saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
+    saveChallengeState(emptyChallengeState()); setChallengeState(emptyChallengeState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -5181,6 +5280,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         fallState,
         legacyState,
         legacySnapshot: buildLegacySnapshot(saveData.player, saveData.relationships, saveData.releasedMovies),
+        challengeState,
+        challengeSnapshot: buildChallengeSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.auditions),
         chooseFall,
         chooseChain,
         chooseDirector,

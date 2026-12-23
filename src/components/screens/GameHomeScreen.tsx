@@ -41,6 +41,7 @@ import { recentNpcLifeEvents, NPC_LIFE_KIND_META } from '../../services/npcLives
 import { INDUSTRY_GENRES, SHOCK_META, offerVolumeMultiplier, streamingIndustryMultiplier } from '../../services/industryCycles';
 import { spotlightFall, fallChoices, FALL_CAUSE_META, FALL_PHASE_META } from '../../services/fallComeback';
 import { recordProgress, nearestChase } from '../../services/legacyRecords';
+import { challengeProgress, nextMilestone, challengeAbsWeek } from '../../services/weeklyChallenges';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -65,6 +66,8 @@ export const GameHomeScreen: React.FC = () => {
     fallState,
     legacyState,
     legacySnapshot,
+    challengeState,
+    challengeSnapshot,
     chooseFall,
     chooseChain,
   } = useGame();
@@ -558,6 +561,50 @@ export const GameHomeScreen: React.FC = () => {
                     ))}
                   </div>
                   {legacyState.history[0] && <p className="text-[10px] text-amber-100 mt-2 break-words">Latest: {legacyState.history[0].text}</p>}
+                </div>
+              );
+            })()}
+
+            {/* WEEKLY CHALLENGES + STREAKS — real goals, real deltas (Roadmap 2.9) */}
+            {(() => {
+              const active = challengeState.active;
+              const milestone = nextMilestone(challengeState.streak);
+              const last = challengeState.lastResult;
+              const isCurrent = !!active && active.absWeek === challengeAbsWeek(player.dateWeek, player.dateYear);
+              const rows = active ? active.challenges.map((ch) => ({ ch, p: challengeProgress(ch, challengeSnapshot) })) : [];
+              const doneCount = rows.filter((r) => r.p.done).length;
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-orange-400/40 bg-gradient-to-b from-orange-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-orange-300 uppercase tracking-widest">🎯 Weekly Challenges</h3>
+                    <span className="text-[10px] font-black text-white bg-orange-500/20 border border-orange-400/40 px-2 py-0.5 rounded shrink-0">
+                      🔥 {challengeState.streak}-WEEK STREAK · BEST {challengeState.bestStreak}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">
+                    {active
+                      ? `${isCurrent ? `Week ${active.week} goals` : `Week ${active.week} goals close at End Week`} — ${doneCount}/${rows.length} done. Finish all ${rows.length} to grow the streak; finish ${Math.max(0, rows.length - 1)} and it holds. Progress counts only what you really do.`
+                      : 'Your first three goals stage when you enter the game — starter goals you can actually finish this week.'}
+                  </p>
+                  <div className="mt-3 space-y-2.5">
+                    {rows.map(({ ch, p: prog }) => (
+                      <div key={ch.id}>
+                        <div className="flex justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-white break-words min-w-0">{ch.icon} {ch.title}</span>
+                          <span className={prog.done ? 'text-emerald-300 font-black shrink-0' : 'text-gray-400 shrink-0'}>{prog.done ? '✅ DONE' : prog.text}</span>
+                        </div>
+                        <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden mt-1"><div className={prog.done ? 'bg-emerald-400 h-full' : 'bg-orange-400 h-full'} style={{ width: `${prog.pct}%` }} /></div>
+                        <p className="text-[10px] text-gray-500 mt-0.5 break-words">{ch.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-orange-100 mt-3 break-words">
+                    {last
+                      ? `Last week: ${last.completed}/${last.total} done${last.outcome === 'streak' ? ` — streak grew to ${last.streakAfter}` : last.outcome === 'held' ? ' — streak held' : ' — streak reset'}${last.fameXpReward || last.fansReward || last.moneyReward ? ` · reward +${last.fameXpReward} XP${last.fansReward ? `, +${last.fansReward.toLocaleString()} fans` : ''}${last.moneyReward ? `, +$${last.moneyReward.toLocaleString()}` : ''}` : ''}. `
+                      : 'No week judged yet — End Week scores these honestly. '}
+                    {milestone ? `Next milestone: ${milestone}-week streak (${milestone - challengeState.streak} more perfect week${milestone - challengeState.streak === 1 ? '' : 's'}).` : 'Every streak milestone reached. Legend consistency.'}
+                    {` Total goals completed: ${challengeState.totalCompleted}.`}
+                  </p>
                 </div>
               );
             })()}
