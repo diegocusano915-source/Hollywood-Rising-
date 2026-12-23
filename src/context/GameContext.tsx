@@ -83,6 +83,7 @@ import { EventChainState, ChainSnapshot, ChainEffects, emptyChainState, loadChai
 import { NpcLivesState, NpcLivesSnapshot, NpcLivesWeekResult, emptyNpcLivesState, loadNpcLivesState, saveNpcLivesState, processNpcLivesWeek, applyNpcLivesToLivingWorld } from '../services/npcLives';
 import { IndustryState, IndustrySnapshot, emptyIndustryState, loadIndustryState, saveIndustryState, processIndustryWeek, castingIndustryDelta, boxOfficeIndustryMultiplier, genreDemandIndex } from '../services/industryCycles';
 import { FallState, FallSnapshot, FallEffects, emptyFallState, loadFallState, saveFallState, processFallWeek, resolveFallChoice, fallAbsWeek } from '../services/fallComeback';
+import { LegacyState, LegacySnapshot, emptyLegacyState, loadLegacyState, saveLegacyState, processLegacyWeek } from '../services/legacyRecords';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -179,6 +180,8 @@ interface GameContextType {
   npcLivesState: NpcLivesState;
   industryState: IndustryState;
   fallState: FallState;
+  legacyState: LegacyState;
+  legacySnapshot: LegacySnapshot;
   chooseFall: (choiceId: string) => { success: boolean; message: string };
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
@@ -263,6 +266,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [npcLivesState, setNpcLivesState] = useState<NpcLivesState>(() => loadNpcLivesState());
   const [industryState, setIndustryState] = useState<IndustryState>(() => loadIndustryState());
   const [fallState, setFallState] = useState<FallState>(() => loadFallState());
+  const [legacyState, setLegacyState] = useState<LegacyState>(() => loadLegacyState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -644,6 +648,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ...baseSave, player, relationships, releasedMovies };
   };
 
+  const buildLegacySnapshot = (player: Player, rels: NpcProfile[], released: ReleasedMovie[], awardHist: any[] = saveData.awardHistory || []): LegacySnapshot => {
+    const oscars = (awardHist || []).filter((a: any) => a.isPlayerWinner && /oscar|academy/i.test(a.eventName || ''));
+    const firstOscar = oscars.length ? oscars.reduce((a: any, b: any) => ((b.year || 9999) < (a.year || 9999) ? b : a)) : null;
+    let studioValue = 0, studioName = '';
+    try { const st = loadStudioState(); if (st.unlocked && st.active) { studioValue = st.studioValue || 0; studioName = st.name || ''; } } catch { /* no studio */ }
+    return {
+      week: player.dateWeek, year: player.dateYear, playerName: `${player.firstName} ${player.lastName}`,
+      age: player.age, awardsWon: player.awardsWon || 0, oscarWins: oscars.length,
+      ageAtOscar: firstOscar ? Math.max(0, player.age - Math.max(0, player.dateYear - (firstOscar.year || player.dateYear))) : 0,
+      biggestOpening: released.reduce((m, x) => Math.max(m, x.openingWeekendGross || 0), 0),
+      followers: (player.fans || 0) + getSocialFollowers(),
+      netWorth: player.netWorth ?? player.money ?? 0,
+      studioValue, studioName, childrenCount: player.childrenCount || 0,
+      married: rels.some((r) => r.stage === 'Married'),
+      careerGross: released.reduce((a, x) => a + (x.worldwideGross || 0), 0),
+    };
+  };
+
   const chooseFall = (choiceId: string) => {
     const snap = buildFallSnapshot(saveData.player, saveData.relationships, saveData.bookedProjects, saveData.releasedMovies);
     const res = resolveFallChoice(fallState, choiceId, snap);
@@ -976,6 +998,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stageIndustry(newPlayer, newSave.bookedProjects, newSave.releasedMovies, emptyIndustryState());
     // Fresh character = no fall: a nobody has no career to lose yet.
     saveFallState(emptyFallState()); setFallState(emptyFallState());
+    saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -4375,6 +4398,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('Fall/Comeback tick error:', e); }
 
+    // LEGACY RECORDS (Roadmap 2.8) — town records, real player values.
+    try {
+      const legSnap = buildLegacySnapshot(p, updatedRelationships, finalReleasedMovies);
+      legSnap.week = newWeek; legSnap.year = newYear;
+      const legRes = processLegacyWeek(loadLegacyState(), legSnap);
+      saveLegacyState(legRes.state); setLegacyState(legRes.state);
+      legRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      legRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_legacy_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'CAREER', sender: 'Hollywood Insider', senderRole: 'Legacy Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      p.fans = Math.max(0, p.fans + legRes.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + legRes.fameXpDelta);
+    } catch (e) { console.error('Legacy Records tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -5093,6 +5133,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stageNpcLives(fresh.player, fresh.relationships, fresh.bookedProjects, emptyNpcLivesState());
     stageIndustry(fresh.player, fresh.bookedProjects, fresh.releasedMovies, emptyIndustryState());
     saveFallState(emptyFallState()); setFallState(emptyFallState());
+    saveLegacyState(emptyLegacyState()); setLegacyState(emptyLegacyState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -5138,6 +5179,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         npcLivesState,
         industryState,
         fallState,
+        legacyState,
+        legacySnapshot: buildLegacySnapshot(saveData.player, saveData.relationships, saveData.releasedMovies),
         chooseFall,
         chooseChain,
         chooseDirector,
