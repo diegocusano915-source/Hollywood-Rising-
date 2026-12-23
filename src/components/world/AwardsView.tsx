@@ -19,6 +19,9 @@ import {
   validateCampaign, AWARD_MOMENT_CHOICES,
 } from '../../services/awardsRealisticService';
 import { buildAwardWorks, playerAwardProfile } from '../../services/awardsService';
+import {
+  buildTrophyCabinet, buildNominationBoxes, buildSnubBoxes, buildEgot, buildAwardRecords,
+} from '../../services/awardsCabinet';
 
 interface AwardsViewProps {
   onBack: () => void;
@@ -32,6 +35,7 @@ export const AwardsView: React.FC<AwardsViewProps> = ({ onBack }) => {
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
   const [campaignMovieId, setCampaignMovieId] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
 
   const history = awardHistory || [];
   const trophyList = trophies || [];
@@ -52,6 +56,30 @@ export const AwardsView: React.FC<AwardsViewProps> = ({ onBack }) => {
     const works = buildAwardWorks(player, releasedMovies, socialFollowers);
     return works.find((w) => w.id === `player_${campaignMovieId}`) || works.find((w) => w.isPlayerWork);
   }, [player, releasedMovies, socialFollowers, campaignMovieId]);
+
+  const cabinet = useMemo(() => buildTrophyCabinet(trophyList, history), [trophyList, history]);
+  const nominationBoxes = useMemo(() => buildNominationBoxes(history), [history]);
+  const snubBoxes = useMemo(() => buildSnubBoxes(awardsSeason), [awardsSeason]);
+  const egot = useMemo(() => buildEgot(cabinet), [cabinet]);
+  const records = useMemo(
+    () => buildAwardRecords(cabinet, history, awardsSeason.results),
+    [cabinet, history, awardsSeason.results],
+  );
+  const selectedBox = cabinet.find((b) => b.id === selectedBoxId) || null;
+  // War room: the next race where the player is actually ranked.
+  const warRoom = useMemo(() => {
+    for (const entry of tracker) {
+      for (const cat of entry.categories) {
+        if (cat.playerRank != null) {
+          const mine = cat.nominees.find((n) => n.isPlayer) || cat.missed.find((n) => n.isPlayer);
+          const rivalsAhead = cat.nominees.filter((n) => !n.isPlayer && (!mine || n.score > mine.score));
+          return { entry, cat, mine, rivalsAhead };
+        }
+      }
+    }
+    return null;
+  }, [tracker]);
+  const campaignRecord = campaignWork ? awardsSeason.campaigns?.[campaignWork.id] : undefined;
 
   const pending = awardsSeason.pendingChoice && !awardsSeason.pendingChoice.resolved
     ? awardsSeason.pendingChoice : null;
@@ -140,6 +168,158 @@ export const AwardsView: React.FC<AwardsViewProps> = ({ onBack }) => {
         </div>
       </div>
 
+
+      {/* Trophy Cabinet — every real win, its own box */}
+      <div className="p-5 rounded-3xl border border-amber-500/30 bg-gradient-to-b from-amber-950/40 to-black/70 space-y-3">
+        <h3 className="text-sm font-black uppercase text-amber-200 tracking-wider flex items-center gap-2">
+          <Trophy className="w-4 h-4 text-amber-400" /> Trophy Cabinet ({cabinet.length})
+        </h3>
+        {cabinet.length === 0 ? (
+          <p className="text-xs text-gray-400">
+            The shelf is empty — it fills only with real wins. Release work, earn a nomination,
+            and take one home.
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+              {cabinet.map((box) => (
+                <button
+                  key={box.id}
+                  onClick={() => setSelectedBoxId(selectedBoxId === box.id ? null : box.id)}
+                  className={`p-3 rounded-2xl border text-center cursor-pointer transition-all hover:scale-[1.03] ${
+                    selectedBoxId === box.id
+                      ? 'border-amber-300 bg-amber-500/20'
+                      : box.major
+                        ? 'border-amber-500/50 bg-amber-500/10'
+                        : 'border-white/10 bg-black/40'
+                  }`}
+                >
+                  <div className="text-2xl mb-1">{box.icon}</div>
+                  <p className="text-[10px] font-black text-white leading-tight">{box.category}</p>
+                  <p className="text-[9px] text-amber-300/90 leading-tight mt-0.5">{box.eventName}</p>
+                  <p className="text-[9px] text-gray-400 leading-tight">{box.year} · "{box.film}"</p>
+                </button>
+              ))}
+            </div>
+            {selectedBox && (
+              <div className="p-3.5 rounded-2xl bg-black/50 border border-amber-400/40">
+                <p className="text-xs font-black text-amber-200">
+                  {selectedBox.icon} {selectedBox.category} — {selectedBox.eventName} {selectedBox.year}
+                </p>
+                <p className="text-[11px] text-gray-300 mt-1">{selectedBox.story}</p>
+              </div>
+            )}
+          </>
+        )}
+        {/* EGOT */}
+        <div className="pt-1">
+          <p className="text-[11px] font-black uppercase text-gray-300 tracking-wider mb-2">👑 EGOT Tracker</p>
+          <div className="grid grid-cols-4 gap-2">
+            {egot.map((leg) => (
+              <div
+                key={leg.letter}
+                className={`p-3 rounded-2xl border text-center ${
+                  leg.won ? 'border-amber-300 bg-amber-400 text-black' : 'border-white/10 bg-black/40 text-gray-400'
+                }`}
+              >
+                <div className="text-xl font-black">{leg.won ? '●' : '○'} {leg.letter}</div>
+                <p className="text-[9px] font-bold leading-tight mt-0.5">{leg.label}</p>
+                <p className={`text-[8px] leading-tight mt-1 ${leg.won ? 'text-black/70' : 'text-gray-500'}`}>{leg.note}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+        {/* Records */}
+        <div className="pt-1">
+          <p className="text-[11px] font-black uppercase text-gray-300 tracking-wider mb-2">📜 Your Records</p>
+          {records.totalWins === 0 && records.totalNominations === 0 ? (
+            <p className="text-[11px] text-gray-500">No records yet — first nomination starts the book.</p>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+              <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                <span className="text-gray-500 block text-[9px] uppercase font-bold">Win conversion</span>
+                <span className="text-white font-black">{records.conversionPct != null ? `${records.conversionPct}%` : '—'}</span>
+                <span className="text-gray-400"> ({records.totalWins}/{records.totalNominations} noms)</span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                <span className="text-gray-500 block text-[9px] uppercase font-bold">Major wins</span>
+                <span className="text-white font-black">{records.majorWins}</span>
+                <span className="text-gray-400"> Oscar/BAFTA/Globe/SAG/Emmy</span>
+              </div>
+              {records.mostDecoratedFilm && (
+                <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                  <span className="text-gray-500 block text-[9px] uppercase font-bold">Most decorated film</span>
+                  <span className="text-white font-black">"{records.mostDecoratedFilm.title}"</span>
+                  <span className="text-gray-400"> · {records.mostDecoratedFilm.wins} win(s)</span>
+                </div>
+              )}
+              {records.biggestYear && (
+                <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                  <span className="text-gray-500 block text-[9px] uppercase font-bold">Biggest year</span>
+                  <span className="text-white font-black">{records.biggestYear.year}</span>
+                  <span className="text-gray-400"> · {records.biggestYear.wins} win(s)</span>
+                </div>
+              )}
+              {records.sweep && (
+                <div className="p-2.5 rounded-xl bg-black/40 border border-amber-500/30">
+                  <span className="text-gray-500 block text-[9px] uppercase font-bold">Ceremony sweep</span>
+                  <span className="text-amber-200 font-black">{records.sweep.wins}× {records.sweep.eventName} {records.sweep.year}</span>
+                </div>
+              )}
+              {records.yearsToFirstWin != null && (
+                <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                  <span className="text-gray-500 block text-[9px] uppercase font-bold">First nom → first win</span>
+                  <span className="text-white font-black">{records.yearsToFirstWin} year(s)</span>
+                  <span className="text-gray-400"> ({records.firstNominationYear} → {records.firstWinYear})</span>
+                </div>
+              )}
+              {records.longestWinDroughtYears != null && records.longestWinDroughtYears > 1 && (
+                <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                  <span className="text-gray-500 block text-[9px] uppercase font-bold">Longest drought</span>
+                  <span className="text-white font-black">{records.longestWinDroughtYears} years</span>
+                  <span className="text-gray-400"> between wins</span>
+                </div>
+              )}
+              {records.recordedEraTopWinner && (
+                <div className="p-2.5 rounded-xl bg-black/40 border border-white/10">
+                  <span className="text-gray-500 block text-[9px] uppercase font-bold">Most wins, recorded era</span>
+                  <span className="text-white font-black">{records.recordedEraTopWinner.name}</span>
+                  <span className="text-gray-400"> · {records.recordedEraTopWinner.wins}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Nomination & snub boxes */}
+      {(nominationBoxes.length > 0 || snubBoxes.length > 0) && (
+        <div className="p-5 rounded-3xl border border-white/10 bg-black/60 space-y-3">
+          <h3 className="text-sm font-black uppercase text-gray-200 tracking-wider">🎟️ Nominations & Snubs</h3>
+          {nominationBoxes.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+              {nominationBoxes.map((box) => (
+                <div key={box.id} className="p-3 rounded-2xl bg-black/40 border border-white/10">
+                  <p className="text-[10px] font-black text-white leading-tight">🎟️ {box.category}</p>
+                  <p className="text-[9px] text-gray-400 leading-tight mt-0.5">{box.eventName} {box.year} · "{box.film}"</p>
+                  <p className="text-[9px] text-gray-500 leading-tight mt-1">Lost to {box.winnerName}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {snubBoxes.map((box) => (
+            <div key={box.id} className="p-3 rounded-2xl bg-rose-950/30 border border-rose-500/30">
+              <p className="text-[11px] font-black text-rose-200">
+                💔 Snubbed — {box.category}, {box.ceremonyName} {box.year}
+              </p>
+              <p className="text-[10px] text-gray-300 mt-0.5">
+                Ranked #{box.rank} ({box.score}) for "{box.film}"; last nominee scored {box.lastNomineeScore}.
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Season calendar */}
       <div className="p-5 rounded-3xl border border-white/10 bg-black/60 space-y-3">
         <h3 className="text-sm font-black uppercase text-gray-200 tracking-wider flex items-center gap-2">
@@ -206,6 +386,50 @@ export const AwardsView: React.FC<AwardsViewProps> = ({ onBack }) => {
             </div>
           </div>
         ))}
+      </div>
+
+
+      {/* Campaign War Room */}
+      <div className="p-5 rounded-3xl border border-rose-500/25 bg-gradient-to-br from-rose-950/25 via-black/70 to-black/70 space-y-3">
+        <h3 className="text-sm font-black uppercase text-rose-200 tracking-wider flex items-center gap-2">
+          <Flame className="w-4 h-4 text-rose-400" /> Campaign War Room
+        </h3>
+        {warRoom ? (
+          <>
+            <p className="text-xs text-gray-300">
+              Next battle: <strong className="text-white">{warRoom.cat.category.label}</strong> at the{' '}
+              <strong className="text-white">{warRoom.entry.def.shortName} {warRoom.entry.ceremonyYear}</strong>{' '}
+              ({warRoom.entry.weeksAway === 0 ? 'this week' : `in ${warRoom.entry.weeksAway} week(s)`}).
+              You rank <strong className="text-amber-300">#{warRoom.cat.playerRank}</strong>
+              {warRoom.cat.playerOddsPct != null ? <> · win odds <strong className="text-amber-300">{warRoom.cat.playerOddsPct}%</strong></> : ' · outside the nominees right now'}.
+            </p>
+            {warRoom.rivalsAhead.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-black uppercase text-gray-400">Rivals to beat</p>
+                {warRoom.rivalsAhead.map((r) => (
+                  <div key={r.key} className="flex items-center justify-between gap-2 text-[11px] p-2.5 rounded-xl bg-black/40 border border-white/10">
+                    <span className="text-gray-200 truncate">⚔️ {r.name} — "{r.title}"</span>
+                    <span className="shrink-0 text-rose-300 font-black">
+                      {r.score} · {r.oddsPct}%{warRoom.mine ? ` · +${Math.round((r.score - warRoom.mine.score) * 10) / 10} ahead` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-emerald-300 font-bold">You lead this race — defend it. Campaigns below protect the lead; over-campaigning risks backlash.</p>
+            )}
+            <p className="text-[10px] text-gray-400">
+              Campaign spend on selected release: ${campaignRecord?.spend?.toLocaleString() || 0}
+              {campaignRecord?.backlash ? ` · backlash ${campaignRecord.backlash}` : ' · no backlash'}
+              {campaignRecord?.placement ? ` · placement: ${campaignRecord.placement}` : ''}
+            </p>
+          </>
+        ) : (
+          <p className="text-xs text-gray-400">
+            No live race yet — release work that clears a ceremony bar and your odds, rivals and
+            campaign plan appear here.
+          </p>
+        )}
       </div>
 
       {/* Campaign */}
@@ -280,25 +504,6 @@ export const AwardsView: React.FC<AwardsViewProps> = ({ onBack }) => {
               <span className="text-gray-500 font-bold">W{h.week} {h.year} · </span>{h.text}
             </p>
           ))}
-        </div>
-      )}
-
-      {/* Trophies */}
-      {trophyList.length > 0 && (
-        <div className="p-5 rounded-3xl border border-white/10 bg-black/60 space-y-3">
-          <h3 className="text-sm font-black uppercase text-gray-200 tracking-wider flex items-center gap-2">
-            <Star className="w-4 h-4 text-amber-400" /> Your Trophies ({trophyList.length})
-          </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {trophyList.slice(0, 12).map((t) => (
-              <div key={t.id} className="p-3 rounded-2xl bg-black/40 border border-amber-500/20 text-center">
-                <Trophy className="w-6 h-6 text-amber-400 mx-auto mb-1" />
-                <p className="text-[10px] font-black text-white leading-tight">{t.awardType}</p>
-                <p className="text-[10px] text-gray-400 leading-tight">{t.category}</p>
-                <p className="text-[9px] text-gray-500 mt-0.5">{t.year} · {t.movieTitle}</p>
-              </div>
-            ))}
-          </div>
         </div>
       )}
 
