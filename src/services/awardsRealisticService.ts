@@ -1618,6 +1618,12 @@ export const AWARD_MOMENT_CHOICES = [
     text: 'Best-dressed lists everywhere. The look is the story.' },
   { id: 'redcarpet_classic', label: 'Classic red-carpet look', fameXp: 30, fansPct: 0.002, trust: 1,
     text: 'Timeless. Fashion press approves, nobody is offended.' },
+  { id: 'dedicate_family', label: 'Dedicate it to family', fameXp: 55, fansPct: 0.005, trust: 2,
+    text: 'You point at your family in the third row. The whole room feels it.' },
+  { id: 'redcarpet_vintage', label: 'Vintage archive look', fameXp: 45, fansPct: 0.004, trust: 1,
+    text: 'Archive couture, worn better than the original. Fashion historians approve.' },
+  { id: 'redcarpet_designer', label: 'Designer collab look', fameXp: 65, fansPct: 0.006, trust: 0,
+    text: 'A custom collab that breaks fashion Twitter — and starts a bidding war for your next look.' },
 ];
 
 export function resolveAwardMoment(
