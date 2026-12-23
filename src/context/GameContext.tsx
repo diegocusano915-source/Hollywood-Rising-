@@ -81,6 +81,7 @@ import { DramaState, DramaSnapshot, loadDramaState, saveDramaState, processDrama
 import { DirectorState, DirectorSnapshot, emptyDirectorState, loadDirectorState, saveDirectorState, processDirectorWeek, resolveDirectorChoice } from '../services/invisibleDirector';
 import { EventChainState, ChainSnapshot, ChainEffects, emptyChainState, loadChainState, saveChainState, processChainWeek, resolveChainChoice } from '../services/eventChains';
 import { NpcLivesState, NpcLivesSnapshot, NpcLivesWeekResult, emptyNpcLivesState, loadNpcLivesState, saveNpcLivesState, processNpcLivesWeek, applyNpcLivesToLivingWorld } from '../services/npcLives';
+import { IndustryState, IndustrySnapshot, emptyIndustryState, loadIndustryState, saveIndustryState, processIndustryWeek, castingIndustryDelta, boxOfficeIndustryMultiplier, genreDemandIndex } from '../services/industryCycles';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -175,6 +176,7 @@ interface GameContextType {
   chooseDirector: (choiceId: string) => { success: boolean; message: string };
   chainState: EventChainState;
   npcLivesState: NpcLivesState;
+  industryState: IndustryState;
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
@@ -256,6 +258,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [directorState, setDirectorState] = useState<DirectorState>(() => loadDirectorState());
   const [chainState, setChainState] = useState<EventChainState>(() => loadChainState());
   const [npcLivesState, setNpcLivesState] = useState<NpcLivesState>(() => loadNpcLivesState());
+  const [industryState, setIndustryState] = useState<IndustryState>(() => loadIndustryState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -546,6 +549,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = processNpcLivesWeek(base, buildNpcLivesSnapshot(player, rels, booked));
     saveNpcLivesState(res.state); setNpcLivesState(res.state);
     applyNpcLivesWorldSide(res, player.dateWeek, player.dateYear);
+    return res;
+  };
+
+  // INDUSTRY CYCLES (Roadmap 2.5) snapshot from real save state.
+  const buildIndustrySnapshot = (player: Player, booked: BookedProject[], released: ReleasedMovie[]): IndustrySnapshot => ({
+    week: player.dateWeek, year: player.dateYear,
+    playerName: `${player.firstName} ${player.lastName}`,
+    playerFameXp: player.fameXp || 0,
+    inCinemasGenres: released.filter((m) => m.inCinemas).map((m) => m.genre || 'Drama'),
+    released: released.map((m) => ({ genre: m.genre || 'Drama', gross: m.worldwideGross || 0, budget: m.budget || 0 })),
+    bookedGenres: booked.map((b: any) => b.genre || 'Drama'),
+  });
+  const stageIndustry = (player: Player, booked: BookedProject[], released: ReleasedMovie[], base: IndustryState) => {
+    const res = processIndustryWeek(base, buildIndustrySnapshot(player, booked, released));
+    saveIndustryState(res.state); setIndustryState(res.state);
     return res;
   };
 
@@ -870,6 +888,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Fresh character = living town from Week 1: NPCs marry/flop/feud on
     // their own; nothing about the new player is invented.
     stageNpcLives(newPlayer, newSave.relationships, newSave.bookedProjects, emptyNpcLivesState());
+    stageIndustry(newPlayer, newSave.bookedProjects, newSave.releasedMovies, emptyIndustryState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -2197,7 +2216,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const rivals = rivalPool.filter((_, i) => (String(aud.projectId).charCodeAt(0) + i) % 2 === 0).slice(0, 3);
         const pipeline = evaluateSubmission(
           { name: `${p.firstName} ${p.lastName}`, acting: p.talents.acting, talents: { [aud.genre || 'Drama']: Math.max(p.talents.drama, p.talents.comedy) }, fameXp: p.fameXp || 0, union: p.isUnionMember, quote: (p as any).quote, pastRoles: saveData.releasedMovies.map((m) => ({ genre: m.genre || '', roleType: m.roleType, gross: m.worldwideGross, budget: m.budget })) },
-          { id: aud.projectId, title: aud.movieTitle, genre: aud.genre || 'Drama', budget: aud.budget || 5000000, roleType: aud.roleType, shootStartWeek: newWeek, shootWeeks: aud.filmingWeeks },
+          { id: aud.projectId, title: aud.movieTitle, genre: aud.genre || 'Drama', budget: aud.budget || 5000000, roleType: aud.roleType, shootStartWeek: newWeek, shootWeeks: aud.filmingWeeks, industryDelta: castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0), industryNote: `Industry cycle: ${aud.genre || 'Drama'} demand ${genreDemandIndex(loadIndustryState(), aud.genre || 'Drama')}/160 bends this casting ${castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0) >= 0 ? '+' : ''}${castingIndustryDelta(loadIndustryState(), aud.genre || 'Drama', p.fameXp || 0)}.` },
           rivals,
           p.representation?.agent?.signed ? { name: p.representation.agent.name, tier: (p as any).representation?.agent?.tier || 2, negotiationBonus: (p.representation.agent as any).negotiationBonus || 0, leadFlow: 50 } : null,
           newWeek * 31 + String(aud.projectId).length
@@ -2982,7 +3001,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     // 7. Box Office Engine Weekly Processing
-    const boState = BoxOfficeEngineService.processEndWeek(newWeek, newYear, newReleasedMovies);
+    const boState = BoxOfficeEngineService.processEndWeek(newWeek, newYear, newReleasedMovies, (genres) => boxOfficeIndustryMultiplier(loadIndustryState(), genres));
 
     // Trigger Hollywood Insider weekly box office trade report
     if (boState.items && boState.items.length > 0) {
@@ -4209,6 +4228,27 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('NPC Lives tick error:', e); }
 
+    // INDUSTRY CYCLES (Roadmap 2.5) — genre booms/busts + phased macro
+    // shocks (streaming war, strike, recession, AI actors). Bends casting
+    // (above), box-office demand (above) and buzz for films in cinemas.
+    // Never invents player fame/fans/money.
+    try {
+      const indSnap = buildIndustrySnapshot(p, updatedBookedProjects, finalReleasedMovies);
+      indSnap.week = newWeek; indSnap.year = newYear;
+      const indRes = processIndustryWeek(loadIndustryState(), indSnap);
+      saveIndustryState(indRes.state); setIndustryState(indRes.state);
+      indRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      indRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_industry_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'CAREER', sender: 'Hollywood Insider', senderRole: 'Industry Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      if (indRes.boxOfficeBuzzDelta !== 0) {
+        finalReleasedMovies.forEach((m) => { if (m.inCinemas) m.audienceRating = Math.max(0, Math.min(100, m.audienceRating + indRes.boxOfficeBuzzDelta)); });
+      }
+    } catch (e) { console.error('Industry Cycles tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -4925,6 +4965,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const fresh = StorageService.resetSaveData(activeSlot);
     // Reset = fresh town too: no leftover marriages/retirements from the old save.
     stageNpcLives(fresh.player, fresh.relationships, fresh.bookedProjects, emptyNpcLivesState());
+    stageIndustry(fresh.player, fresh.bookedProjects, fresh.releasedMovies, emptyIndustryState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -4968,6 +5009,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         directorState,
         chainState,
         npcLivesState,
+        industryState,
         chooseChain,
         chooseDirector,
         chooseDrama,

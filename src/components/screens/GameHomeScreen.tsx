@@ -38,6 +38,7 @@ import { seasonProgress, episodeNumber, DirectorSnapshot } from '../../services/
 import { EmpireService } from '../../services/empireService';
 import { spotlightChain, chainChoices } from '../../services/eventChains';
 import { recentNpcLifeEvents, NPC_LIFE_KIND_META } from '../../services/npcLives';
+import { INDUSTRY_GENRES, SHOCK_META, offerVolumeMultiplier, streamingIndustryMultiplier } from '../../services/industryCycles';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -58,6 +59,7 @@ export const GameHomeScreen: React.FC = () => {
     chooseDrama,
     chainState,
     npcLivesState,
+    industryState,
     chooseChain,
   } = useGame();
 
@@ -397,6 +399,59 @@ export const GameHomeScreen: React.FC = () => {
                     </p>
                   )}
                   <p className="text-[10px] text-gray-500 mt-2">Nothing here invents your fame — player-linked lives only come from real connections: a signed agent, a booked co-star, a career that has started.</p>
+                </div>
+              );
+            })()}
+
+            {/* INDUSTRY CYCLES — genre booms + macro shocks (Roadmap 2.5) */}
+            {(() => {
+              const genres = [...INDUSTRY_GENRES].sort((a, b) => (industryState.genreDemand[b] ?? 100) - (industryState.genreDemand[a] ?? 100));
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-amber-500/40 bg-gradient-to-b from-amber-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-amber-300 uppercase tracking-widest">🌡️ Industry Cycles</h3>
+                    <span className="text-[10px] font-black text-white bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 rounded shrink-0">
+                      OFFERS ×{offerVolumeMultiplier(industryState).toFixed(2)} · STREAMING ×{streamingIndustryMultiplier(industryState).toFixed(2)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">
+                    Hollywood breathes: hot genres lift your casting, salaries and box office; cold ones drag. Shocks rumble two weeks before they bite — adapt or fall behind.
+                  </p>
+                  <div className="mt-3 space-y-1.5">
+                    {genres.map((g) => {
+                      const d = industryState.genreDemand[g] ?? 100;
+                      const prev = industryState.prevDemand[g] ?? d;
+                      const arrow = d > prev ? '▲' : d < prev ? '▼' : '—';
+                      const hot = d >= 120; const cold = d <= 80;
+                      return (
+                        <div key={g} className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold text-white w-16 shrink-0">{g}</span>
+                          <div className="flex-1 h-2 rounded bg-white/10 overflow-hidden">
+                            <div className={`h-full rounded ${hot ? 'bg-red-400' : cold ? 'bg-sky-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (d / 160) * 100)}%` }} />
+                          </div>
+                          <span className={`text-[10px] font-black w-14 text-right shrink-0 ${hot ? 'text-red-300' : cold ? 'text-sky-300' : 'text-gray-300'}`}>{arrow} {d}{hot ? ' 🔥' : cold ? ' ❄️' : ''}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {industryState.shocks.length > 0 ? (
+                    <div className="mt-3 space-y-2">
+                      {industryState.shocks.map((sh) => {
+                        const meta = SHOCK_META[sh.kind];
+                        return (
+                          <div key={sh.kind} className="p-3 rounded-xl border border-white/10 bg-black/50">
+                            <p className="text-[11px] font-bold text-white">{meta.icon} {meta.label} — {sh.phase.toUpperCase()} · intensity {sh.intensity}/3 · {sh.weeksLeft}w left</p>
+                            <p className="text-[10px] text-gray-400 mt-0.5">{meta.blurb}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-gray-500 mt-3">No macro shock right now — no streaming war, strike, recession or AI panic. That never lasts.</p>
+                  )}
+                  {industryState.events[0] && (
+                    <p className="text-[10px] text-amber-100 mt-2 break-words">Latest: {industryState.events[0].title} → {industryState.events[0].consequence}.</p>
+                  )}
                 </div>
               );
             })()}
