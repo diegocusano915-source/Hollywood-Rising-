@@ -4,6 +4,7 @@
  * Week-1 nobody: records visible to chase, zero invented player stats.
  * Breaking a record is detected weekly, remembered forever, headlines.
  */
+import { scaleFameXp } from './fameService';
 export type RecordId='youngestOscar'|'biggestOpening'|'mostFollowers'|'richest'|'biggestStudio'|'dynasty'|'mostAwards'|'careerGross';
 export interface RecordDef{id:RecordId;label:string;icon:string;holder:string;benchmark:number;unit:string;lowerBetter?:boolean;hint:string}
 export const RECORD_DEFS:RecordDef[]=[
@@ -74,7 +75,7 @@ export function processLegacyWeek(prev:LegacyState,s:LegacySnapshot):LegacyResul
    state.history.unshift({id:r.def.id,week:s.week,year:s.year,text});
    headlines.push(`🏆 RECORD BROKEN: ${text} #Legacy`);
    inbox.push({subject:`🏆 Record broken: ${r.def.label}`,body:`${text}\n\nLegacy points: ${state.legacyPoints}. The town will remember this one.`});
-   fansDelta+=Math.round(Math.max(1000,s.followers*0.02));fameXpDelta+=50;
+   fansDelta+=Math.round(Math.max(1000,s.followers*0.02));fameXpDelta+=scaleFameXp(50); // record broken, paid 10
   }
  }
  state.history=state.history.slice(0,40);

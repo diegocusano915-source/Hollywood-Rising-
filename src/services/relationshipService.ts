@@ -9,6 +9,7 @@
 
 import { NpcProfile, NpcTrait, RelationshipStage, RelationshipHistoryEvent, PrenupTerms, ChildRecord, Player } from '../types/game';
 import { Rng, seededRng, repairNpcIdentity, preferenceAllows } from './personGeneratorService';
+import { scaleFameXp } from './fameService';
 
 export const ALL_NPC_TRAITS: NpcTrait[] = [
   'Romantic',
@@ -451,7 +452,7 @@ export class RelationshipEngine {
     const shipName = npc.shipName || this.shipNameFor(player, npc);
     if (audience < 1000 || npc.publicStatus !== 'public') return { fansDelta: 0, fameDelta: 0, shipName };
     const fansDelta = Math.round(audience * 0.004 * intensity * ((npc.relationshipLevel || 50) / 100));
-    return { fansDelta, fameDelta: Math.round(fansDelta / 4000), shipName };
+    return { fansDelta, fameDelta: scaleFameXp(Math.round(fansDelta / 4000)), shipName }; // paid
   }
 
   public static paparazziSpot(player: Player, npc: NpcProfile, socialFollowers: number, rng: Rng = Math.random): { fansDelta: number; fameDelta: number; scandal: boolean } {
@@ -459,8 +460,8 @@ export class RelationshipEngine {
     const scandal = (npc.jealousy || 0) > 60 || rng() < 0.35;
     const base = Math.round(audience * 0.01);
     return scandal
-      ? { fansDelta: -Math.round(base * 0.6), fameDelta: Math.round(base / 3000), scandal: true }
-      : { fansDelta: base, fameDelta: Math.round(base / 2500), scandal: false };
+      ? { fansDelta: -Math.round(base * 0.6), fameDelta: scaleFameXp(Math.round(base / 3000)), scandal: true }
+      : { fansDelta: base, fameDelta: scaleFameXp(Math.round(base / 2500)), scandal: false }; // paid
   }
 
   /** Announce (public) or keep secret. Public = shipping buzz; secret = paparazzi risk. */
@@ -661,7 +662,7 @@ export class RelationshipEngine {
     const childSupportWeekly = kids.length ? Math.round(250 + kids.length * 180 + Math.min(1200, player.money * 0.001)) : 0;
     const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
     const fansDelta = npc.publicStatus === 'public' ? -Math.round(audience * 0.006) : 0;
-    const fameDelta = npc.publicStatus === 'public' ? Math.round(audience / 20000) : 0;
+    const fameDelta = npc.publicStatus === 'public' ? scaleFameXp(Math.round(audience / 20000)) : 0; // paid
     const children = (npc.children || []).map((c) => ({ ...c, custody: 'shared' as const }));
     const updatedNpc: NpcProfile = {
       ...npc, stage: 'Stranger', isEx: true, publicStatus: 'private', pregnancy: undefined,
@@ -742,7 +743,7 @@ export class RelationshipEngine {
     } else if (gain >= 4 && rng() < 0.35) {
       const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
       const fansDelta = Math.round(audience * 0.003);
-      event = { kind: 'COSTAR_CHEMISTRY', title: 'Co-star chemistry', description: `Your chemistry with ${npc.name} on "${projectTitle}" is electric — set photos are buzzing (+${fansDelta.toLocaleString()} fans, movie hype up).`, moneyDelta: 0, fansDelta, fameDelta: Math.round(fansDelta / 4000) };
+      event = { kind: 'COSTAR_CHEMISTRY', title: 'Co-star chemistry', description: `Your chemistry with ${npc.name} on "${projectTitle}" is electric — set photos are buzzing (+${fansDelta.toLocaleString()} fans, movie hype up).`, moneyDelta: 0, fansDelta, fameDelta: scaleFameXp(Math.round(fansDelta / 4000)) }; // paid
       next = { ...next, history: [...(next.history || []), hist(player, 'COSTAR', 'Co-star chemistry', event.description)] };
     }
     return { npc: next, buzzDelta, event };
@@ -827,8 +828,8 @@ export class RelationshipEngine {
     if (romantic && npc.stage !== 'Married' && (npc.trustLevel || 50) < 30 && weeksSince >= 5 && rng() < 0.18) {
       const broken = this.processBreakup(player, npc, 'Cheating discovered');
       npc = broken.updatedNpc;
-      events.push({ kind: 'CHEATING', title: 'Cheating discovered', description: `${npc.name} found out. It is over — and they will not rekindle.`, moneyDelta: 0, fansDelta: npc.publicStatus === 'public' ? -Math.round((player.fans || 0) * 0.01) : 0, fameDelta: 2 });
-      fansDelta += events[events.length - 1].fansDelta; fameDelta += 2;
+      events.push({ kind: 'CHEATING', title: 'Cheating discovered', description: `${npc.name} found out. It is over — and they will not rekindle.`, moneyDelta: 0, fansDelta: npc.publicStatus === 'public' ? -Math.round((player.fans || 0) * 0.01) : 0, fameDelta: scaleFameXp(2) }); // paid 1
+      fansDelta += events[events.length - 1].fansDelta; fameDelta += scaleFameXp(2);
       return { npc, events, moneyDelta, fansDelta, fameDelta, energyDelta };
     }
     if ((npc.stage === 'Married' || npc.stage === 'Family') && (npc.trustLevel || 50) < 25 && weeksSince >= 6 && rng() < 0.12) {

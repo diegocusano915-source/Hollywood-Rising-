@@ -46,7 +46,7 @@ import { useGame } from '../../context/GameContext';
 import { BookedProject, CallboardProject } from '../../types/game';
 import { THEMES } from '../../theme/colors';
 import { soundService } from '../../services/soundService';
-import { FAME_XP_MULTIPLIER } from '../../services/fameService';
+import { releaseFameRange } from '../../services/fameService';
 import { RedCarpetPremiereModal } from './RedCarpetPremiereModal';
 import { ContractNegotiationModal } from './ContractNegotiationModal';
 import { ReleaseCenterModal } from './ReleaseCenterModal';
@@ -921,8 +921,8 @@ export const BookingModal: React.FC = () => {
                     <span className="font-bold text-emerald-400">${currentProject.salary.toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Fame XP Gained:</span>
-                    <span className="font-bold text-amber-300">+{Math.max(1, Math.floor((currentProject.roleType === 'Lead' ? 45 : currentProject.roleType === 'Principal' ? 32 : 20) * FAME_XP_MULTIPLIER))} Fame XP (at release)</span>
+                    <span>Fame XP at Release:</span>
+                    <span className="font-bold text-amber-300">+{releaseFameRange(currentProject.roleType).min} to +{releaseFameRange(currentProject.roleType).max} Fame XP (flop → blockbuster, by opening performance)</span>
                   </div>
                 </div>
 

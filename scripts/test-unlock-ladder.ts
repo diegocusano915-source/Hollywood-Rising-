@@ -45,7 +45,7 @@ const n1 = processLadderWeek(emptyLadderState(), nobody);
 ok(Object.keys(n1.state.unlocked).length === 3 && n1.headlines.length === 0, 'nobody baseline = 3 starter doors silent');
 const n2 = processLadderWeek(n1.state, { ...nobody, week: 5, fameXp: 320, films: 1 });
 ok(n2.newlyOpened.includes('vip-insider') && n2.newlyOpened.includes('access-et'), 'first earned doors open week 5');
-ok(n2.fameXpDelta === 16, 'two Nobody-tier doors = 8+8 XP');
+ok(n2.fameXpDelta === 4, 'two Nobody-tier doors = paid 2+2 XP (slow-burn)');
 // migration: old/partial state shape tolerated
 const mig = processLadderWeek({ version: 1, unlocked: {}, history: [], lastProcessedKey: '', baselined: false } as any, nobody);
 ok(mig.state.baselined && Object.keys(mig.state.unlocked).length === 3, 'migration-safe');

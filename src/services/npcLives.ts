@@ -27,6 +27,7 @@
  *  - Deterministic + idempotent per week, persisted, anti-repetition
  *    (signature bench, kind rotation, per-NPC cooldown, text variants).
  */
+import { scaleFameXp } from './fameService';
 
 import { NPC_FILMS } from './livingNpcWorld';
 import type { LivingWorldState } from './livingWorldService';
@@ -685,7 +686,7 @@ export function processNpcLivesWeek(stateIn: NpcLivesState, s: NpcLivesSnapshot)
             npcName: v.name, npcHandle: v.handle, otherName: s.playerName, playerLinked: true,
             likes: 9000 + v.power * 700,
             socialPost: `Some careers you can see coming. ${s.playerName} is one. 🧭 #SetLife`,
-            playerEffects: { industryDelta: 2, fameXpDelta: 25, publicRepDelta: 1 },
+            playerEffects: { industryDelta: 2, fameXpDelta: scaleFameXp(25), publicRepDelta: 1 }, // mentor, paid 5
             mentor: { name: v.name, handle: v.handle, menteeName: s.playerName, focus: 'your next moves', untilAbsWeek: abs + 8, playerLinked: true },
           }),
         });

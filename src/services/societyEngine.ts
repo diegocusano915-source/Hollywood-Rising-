@@ -9,6 +9,7 @@
  */
 
 import { EmpireFullState, SocietyDeal, EliteEventLog } from '../types/empire';
+import { scaleFameXp } from './fameService';
 import {
   SocietyContact, EliteRealm, SOCIETY_CONTACTS, REALM_META,
   REALM_OPENERS, REALM_RESPONSES,
@@ -187,7 +188,7 @@ function dealOfferLine(d: SocietyDeal): string {
 function dealTermsLine(d: SocietyDeal): string {
   if (d.kind === 'BRAND') return `$${(d.cashOut || 0).toLocaleString()} flat + ${(d.fansBonus || 0).toLocaleString()} fans`;
   if (d.kind === 'INVEST') return `invest $${(d.cashIn || 0).toLocaleString}, payouts $${(d.weeklyPayout || 0).toLocaleString()}/wk`;
-  return `effect: +${d.fameXp || 0} fame XP, permits fast-tracked`;
+  return `effect: +${scaleFameXp(d.fameXp || 0)} fame XP, permits fast-tracked`; // paid amount
 }
 
 /** Roll a realm-appropriate deal */
@@ -317,7 +318,7 @@ export function hostSocietyEvent(
       eventTitle: evt.title,
       week: 0, year: 0, // caller stamps
       attendeesCount: attendees.length,
-      outcome: `${attendees.length} VIPs · +${relGains} REL each · +${fameXpGain} fame${pokerNet !== 0 ? ` · poker ${pokerNet > 0 ? '+' : '−'}$${Math.abs(pokerNet).toLocaleString()}` : ''}`,
+      outcome: `${attendees.length} VIPs · +${relGains} REL each · +${scaleFameXp(fameXpGain)} fame${pokerNet !== 0 ? ` · poker ${pokerNet > 0 ? '+' : '−'}$${Math.abs(pokerNet).toLocaleString()}` : ''}`,
       impactText: `Hosted ${evt.title}. ${attendees.length} contacts attended (+${relGains} relationship each).`,
     },
     relGains, attendeeIds: attendees.map((a) => a.id), fameXp: fameXpGain,

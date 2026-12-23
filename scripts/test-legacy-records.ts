@@ -18,7 +18,7 @@ const r1=processLegacyWeek(emptyLegacyState(),star);
 ok(Object.keys(r1.state.broken).length===8,'star breaks all 8');
 ok(r1.state.legacyPoints===800,'800 points');
 ok(r1.headlines.length===8&&r1.inbox.length===8,'headlines+inbox');
-ok(r1.fansDelta>0&&r1.fameXpDelta===400,'rewards');
+ok(r1.fansDelta>0&&r1.fameXpDelta===80,'rewards');
 const r2=processLegacyWeek(r1.state,star);
 ok(r2.headlines.length===0,'idempotent same week');
 const r3=processLegacyWeek(r1.state,{...star,week:11});

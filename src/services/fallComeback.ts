@@ -25,6 +25,7 @@
  *    (trigger signatures benched, headline variants, cooldown between
  *    arcs, one active fall at a time — town can only watch one crash).
  */
+import { scaleFameXp } from './fameService';
 
 export type FallCauseKind = 'flop' | 'scandal' | 'divorce' | 'debt';
 export type FallPhase = 'falling' | 'rockBottom' | 'climbing' | 'redeemed' | 'faded';
@@ -551,7 +552,7 @@ export function processFallWeek(prev: FallState, snap: FallSnapshot): FallWeekRe
         body: `Real proof landed: ${p.split(':').slice(1).join(':')}.\n\nMomentum ${arc.momentum > 0 ? '+' : ''}${arc.momentum}, depth down to ${arc.depth}/100. Keep going — the verdict stage decides the ending.`,
       });
       effects.fansDelta += Math.round(Math.max(300, snap.fans * 0.015));
-      effects.fameXpDelta += 40;
+      effects.fameXpDelta += scaleFameXp(40); // proof, paid 8
       effects.publicRepDelta += 3;
       effects.industryDelta += 3;
       effects.socialDriftPct += 0.02;
@@ -613,7 +614,7 @@ export function processFallWeek(prev: FallState, snap: FallSnapshot): FallWeekRe
       });
       if (redeemed) {
         effects.fansDelta += Math.round(Math.max(1000, snap.fans * 0.03));
-        effects.fameXpDelta += 120;
+        effects.fameXpDelta += scaleFameXp(120); // redeemed, paid 24
         effects.publicRepDelta += 5;
         effects.industryDelta += 5;
         effects.socialDriftPct += 0.03;

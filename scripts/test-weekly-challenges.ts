@@ -43,7 +43,7 @@ const next1: ChallengeSnapshot = { ...ending1, week: 2 };
 const r1 = processChallengeWeek(staged, ending1, next1);
 ok(r1.evaluated?.completed === 3 && r1.evaluated?.outcome === 'streak', 'perfect week evaluated 3/3');
 ok(r1.state.streak === 1 && r1.state.bestStreak === 1, 'streak 1');
-ok(r1.fameXpDelta === 8, 'nobody reward XP modest (3*2+2 bonus)');
+ok(r1.fameXpDelta === 3, 'nobody reward XP capped at 3/wk paid');
 ok(r1.fansDelta === 0 && r1.moneyDelta === 0, 'no invented fans/money for nobody');
 ok(r1.inbox.length === 1 && r1.headlines.length === 0, 'inbox summary, no fake headline at streak 1');
 ok(r1.state.active?.absWeek === challengeAbsWeek(2, 2026), 'week 2 set staged');
@@ -171,7 +171,7 @@ const starR = processChallengeWeek(starStaged, starEnding, { ...starEnding, week
 ok(starR.evaluated?.completed === 3, 'star perfect week completable');
 ok(starR.fansDelta > 0 && starR.fansDelta <= 5000, 'star fans reward capped');
 ok(starR.moneyDelta === 500, 'star money reward modest');
-ok(starR.fameXpDelta <= 40, 'star XP reward capped');
+ok(starR.fameXpDelta === 12, 'star XP reward capped at 12/wk paid');
 
 // --- Rotation / non-repetition over a simulated season ---
 {

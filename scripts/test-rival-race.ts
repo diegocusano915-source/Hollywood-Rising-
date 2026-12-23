@@ -103,7 +103,7 @@ console.log('== 4. CLASH RESOLUTION ==');
   const res = processRivalRaceWeek(r, p, 11, 2026, { releasedMovies: [mkMovie()], activeBrandDeals: 0 });
   check('clash won by lane leader', r.race!.clashesWon === 1);
   check('clash worth +3 points (plus weekly lane point)', r.race!.pointsYou >= before + 3);
-  check('clash pays fame/fans', res.fameXpDelta >= 120);
+  check('clash pays fame/fans (paid 24, slow-burn)', res.fameXpDelta >= 24 && res.fameXpDelta <= 40);
   check('next clash scheduled after resolution', !!r.race!.clash && !r.race!.clash.resolved && r.race!.clash.resolveWeek > raceAbsWeek(11, 2026));
   check('clash in history + timeline + headlines',
     r.race!.history.some((h) => h.includes('Awards')) &&

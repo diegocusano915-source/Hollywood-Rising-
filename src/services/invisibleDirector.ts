@@ -25,6 +25,7 @@
  *   later cliffhangers — the town remembers.
  * - Deterministic + idempotent per week, persisted in localStorage.
  */
+import { scaleFameXp } from './fameService';
 
 export type PressureKey = 'fans' | 'industry' | 'press' | 'family' | 'money';
 export type PressureMeters = Record<PressureKey, number>;
@@ -452,7 +453,7 @@ export function resolveDirectorChoice(
 
   if (bold.includes(choiceId)) {
     effects.fansDelta = Math.round(fanBase * 0.006) + 25;
-    effects.fameXpDelta = 45;
+    effects.fameXpDelta = scaleFameXp(45); // paid 9
     effects.publicRepDelta = choiceId === 'call_out' ? -2 : 1;
     effects.industryDelta = choiceId === 'call_out' || choiceId === 'method' ? -2 : 1;
     if (choiceId === 'method' || choiceId === 'press_tour') effects.partnerAffectionDelta = -4;
@@ -460,31 +461,31 @@ export function resolveDirectorChoice(
   } else if (steady.includes(choiceId)) {
     effects.industryDelta = 3;
     effects.publicRepDelta = 2;
-    effects.fameXpDelta = 20;
+    effects.fameXpDelta = scaleFameXp(20); // paid 4
     if (choiceId === 'protect_home') effects.partnerAffectionDelta = 4;
     if (choiceId === 'hold_out') effects.moneyDelta = -Math.min(3000, Math.round(s.money * 0.02));
     message = 'Steady. Not loud — but the right people saw it.';
   } else if (home.includes(choiceId)) {
     effects.partnerAffectionDelta = choiceId === 'grand_gesture' ? 8 : 6;
-    effects.fameXpDelta = 5;
+    effects.fameXpDelta = scaleFameXp(5); // paid 1
     effects.industryDelta = choiceId === 'choose_home' ? -2 : 0;
     message = 'Home felt chosen. That compounds.';
   } else if (choiceId === 'own_it' || choiceId === 'face_it') {
     effects.publicRepDelta = 3;
     effects.fansDelta = Math.round(fanBase * 0.004);
-    effects.fameXpDelta = 30;
+    effects.fameXpDelta = scaleFameXp(30); // paid 6
     message = 'Honesty read as strength. Forgiveness is real currency.';
   } else if (choiceId === 'train' || choiceId === 'prep_hard') {
-    effects.fameXpDelta = 35;
+    effects.fameXpDelta = scaleFameXp(35); // paid 7
     effects.industryDelta = 1;
     message = 'Quiet work. It shows up later, in rooms that matter.';
   } else if (choiceId === 'fan_push' || choiceId === 'share_a_little') {
     effects.fansDelta = Math.round(fanBase * 0.008) + 40;
-    effects.fameXpDelta = 25;
+    effects.fameXpDelta = scaleFameXp(25); // paid 5
     if (choiceId === 'share_a_little') effects.partnerAffectionDelta = -2;
     message = 'Your fans showed up loud. The press took notes.';
   } else {
-    effects.fameXpDelta = 15;
+    effects.fameXpDelta = scaleFameXp(15); // paid 3
     message = 'A choice was made. The season moved.';
   }
   if (moneyMoves[choiceId]) effects.moneyDelta += moneyMoves[choiceId];
@@ -556,7 +557,7 @@ export function processDirectorWeek(stateIn: DirectorState, s: DirectorSnapshot)
     state.seasonHistory = state.seasonHistory.slice(-10);
     remember(state, { key: `season:${def.season}`, week: s.week, year: s.year, kind: 'season', text: `Season ${def.season} began: ${def.title} — ${finaleText}` });
     effects.fansDelta += Math.round(Math.max(0, s.fans) * 0.02) + 100;
-    effects.fameXpDelta += 50;
+    effects.fameXpDelta += scaleFameXp(50); // season finale, paid 10
     headlines.push(`🎬 SEASON ${def.season}: ${def.title} — ${s.playerName} levels up the story`);
     inbox.push({
       subject: `🎬 Season ${def.season}: ${def.title}`,

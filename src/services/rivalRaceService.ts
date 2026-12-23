@@ -21,6 +21,7 @@
 import { Player, ReleasedMovie } from '../types/game';
 import { RivalryNPC, RivalRaceState, RivalRaceLaneKind, RivalRaceClash } from '../types/empire';
 import { SocialsService } from './socialsService';
+import { scaleFameXp } from './fameService';
 
 export interface RivalRaceContext {
   releasedMovies?: ReleasedMovie[];
@@ -274,7 +275,7 @@ export function processRivalRaceWeek(
       race.seasonTitlesYou += 1;
       pushHistory(race, `🏆 ${race.seasonYear} season champion: YOU (${race.pointsYou}-${race.pointsThem} vs ${rival.name}).`);
       res.logMessages.push(`🏁 RACE SEASON ${race.seasonYear}: you beat ${rival.name} ${race.pointsYou}-${race.pointsThem} — season title yours.`);
-      res.fameXpDelta += 150;
+      res.fameXpDelta += scaleFameXp(150); // season champion, paid 30
     } else if (race.pointsThem > race.pointsYou) {
       race.seasonTitlesThem += 1;
       pushHistory(race, `🏆 ${race.seasonYear} season champion: ${rival.name} (${race.pointsThem}-${race.pointsYou}).`);
@@ -318,9 +319,9 @@ export function processRivalRaceWeek(
   for (const lane of lanes) {
     const st = race.lanes[lane.kind];
     if (st.streakYou === 4) {
-      res.fameXpDelta += 40;
-      pushHistory(race, `🔥 4-week ${lane.label} streak vs ${rival.name} (+40 Fame XP).`);
-      res.logMessages.push(`🔥 RACE STREAK: 4 straight weeks leading ${lane.label} vs ${rival.name} (+40 Fame XP).`);
+      res.fameXpDelta += scaleFameXp(40); // streak, paid 8
+      pushHistory(race, `🔥 4-week ${lane.label} streak vs ${rival.name} (+${scaleFameXp(40)} Fame XP).`);
+      res.logMessages.push(`🔥 RACE STREAK: 4 straight weeks leading ${lane.label} vs ${rival.name} (+${scaleFameXp(40)} Fame XP).`);
     }
     if (st.streakThem === 4) {
       pushHistory(race, `⚠️ ${rival.name} has led ${lane.label} 4 straight weeks. Answer them.`);
@@ -361,7 +362,7 @@ export function processRivalRaceWeek(
       race.lanes[clash.kind].pointsYou += 3;
       const fans = Math.max(0, Math.round((player.fans || 0) * 0.01));
       res.fansDelta += fans;
-      res.fameXpDelta += 120;
+      res.fameXpDelta += scaleFameXp(120); // clash won, paid 24
       res.repDelta += 1;
       clash.note = `You won the ${label} clash (+3 race points${fans ? `, +${fmtN(fans)} fans` : ''}).`;
     } else if (lane.leader === 'them') {
@@ -378,7 +379,7 @@ export function processRivalRaceWeek(
       race.clashesDrawn += 1;
       race.pointsYou += 1;
       race.pointsThem += 1;
-      res.fameXpDelta += 40;
+      res.fameXpDelta += scaleFameXp(40); // clash draw, paid 8
       clash.note = `${label} clash dead level — 1 point each, respect grows.`;
       rival.respect = Math.min(100, (rival.respect || 0) + 3);
     }

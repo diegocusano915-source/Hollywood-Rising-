@@ -12,6 +12,7 @@
  * it cools; goodwill (apology, kept promise, hit) bends it the other way.
  * Deterministic + idempotent per week, persisted, anti-repetition bench.
  */
+import { scaleFameXp } from './fameService';
 export type MemoryKind = 'lie' | 'walkout' | 'promise' | 'apology' | 'clapback' | 'ex' | 'enemy' | 'debt' | 'ignored' | 'scandal' | 'goodwill';
 export type MemorySurface = 'INTERVIEW' | 'SOCIALS' | 'CASTING' | 'PRESS';
 export interface TownMemory {
@@ -163,7 +164,7 @@ export function processMemoryWeek(prev: MemoryState, s: MemorySnapshot): MemoryW
   const bad = m.valence < 0;
   const effects = {
     fansDelta: bad ? -Math.round(Math.min(s.fans * 0.01, 20000)) : Math.round(Math.min(s.fans * 0.01, 20000)),
-    fameXpDelta: bad ? 5 : 15,
+    fameXpDelta: scaleFameXp(bad ? 5 : 15), // callback, paid 1/3
     publicRepDelta: bad ? -2 : 2,
     industryDelta: surface === 'CASTING' ? (bad ? -2 : 2) : (bad ? -1 : 1),
     socialDriftPct: surface === 'SOCIALS' ? (bad ? -0.01 : 0.01) : 0,
