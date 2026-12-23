@@ -15,6 +15,7 @@ import { soundService } from '../../services/soundService';
 import { AwardCeremonyResult, AwardCategoryResult } from '../../types/game';
 import { useGame } from '../../context/GameContext';
 import { AWARD_MOMENT_CHOICES } from '../../services/awardsRealisticService';
+import { scaleFameXp } from '../../services/fameService';
 
 interface AwardNightModalProps {
   data: AwardCeremonyResult;
@@ -528,7 +529,7 @@ export const AwardNightModal: React.FC<AwardNightModalProps> = ({ data, onClose 
               {data.playerEligible && (
                 <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 space-y-0.5 text-left">
                   <p className="font-black uppercase tracking-wider text-[10px]">Your night</p>
-                  <p>🏆 {data.playerWins} win(s) · ✨ {data.playerNominations} nomination(s) · +{data.fameGained.toLocaleString()} Fame XP</p>
+                  <p>🏆 {data.playerWins} win(s) · ✨ {data.playerNominations} nomination(s) · +{scaleFameXp(data.fameGained).toLocaleString()} Fame XP</p>
                 </div>
               )}
 

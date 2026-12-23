@@ -18,6 +18,7 @@
  * - Deterministic seeded RNG per (week, cause): re-processing the same week
  *   is idempotent and never double-fires.
  */
+import { scaleFameXp } from './fameService';
 
 export type DramaKind =
   | 'rival_feud'
@@ -284,7 +285,7 @@ export function resolveDramaChoice(stateIn: DramaState, arcId: string, choiceId:
     case 'clapback': case 'callout': case 'fight': case 'lean': case 'brand': case 'statement':
       applyMeter(state, { fans: 4, press: 3, industry: -3 });
       effects.fansDelta = Math.round(fanBase * 0.008); effects.socialDriftPct = 0.01;
-      effects.fameXpDelta = 60; arc.heat = clamp(arc.heat + 12);
+      effects.fameXpDelta = scaleFameXp(60); arc.heat = clamp(arc.heat + 12); // loud choice, paid 12
       if (choiceId === 'fight') effects.moneyDelta = -Math.min(25000, Math.max(2000, Math.round(s.fans * 0.02)));
       if (choiceId === 'lean') effects.partnerAffectionDelta = -6;
       if (choiceId === 'brand') { effects.moneyDelta = Math.round(Math.min(100000, fanBase * 0.05)); effects.partnerAffectionDelta = -3; }
@@ -364,7 +365,7 @@ export function processDramaWeek(stateIn: DramaState, s: DramaSnapshot): DramaWe
         : `The ${arc.title.toLowerCase()} story left a mark. The town remembers how it ended.`;
       applyMeter(state, won ? { fans: 3, industry: 2, press: 2 } : { fans: -3, press: -3 });
       effects.fansDelta += Math.round(s.fans * (won ? 0.01 : -0.008));
-      effects.fameXpDelta += won ? 120 : 40;
+      effects.fameXpDelta += scaleFameXp(won ? 120 : 40); // resolution, paid 24/8
       effects.publicRepDelta += won ? 2 : -2;
       effects.socialDriftPct += won ? 0.008 : -0.006;
       if (s.released.some((r) => r.inCinemas)) effects.boxOfficeBuzzDelta += won ? 2 : -2;

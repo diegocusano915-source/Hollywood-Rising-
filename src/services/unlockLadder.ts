@@ -13,6 +13,7 @@
  * Week-1 nobody: starter doors open, everything else honestly locked
  * at 0 — nothing sprouts up.
  */
+import { scaleFameXp } from './fameService';
 export type DoorCategory = 'STATIONS' | 'STUDIOS' | 'PLACES' | 'VIP';
 export type DoorMetric = 'fameXp' | 'films' | 'fans' | 'money' | 'principalRoles';
 export interface DoorReq { metric: DoorMetric; need: number }
@@ -156,7 +157,7 @@ export function processLadderWeek(prev: LadderState, s: LadderSnapshot): LadderR
       body: `${text}\n\nRequirements met: ${d.reqs.map((r) => r.text).join(' · ') || 'open to everyone'}.\nThis door stays open — it will not close if your fans or cash dip.`,
     });
     // Modest, tier-scaled: the door itself is the reward.
-    fameXpDelta += d.def.tier === 'Legend' ? 60 : d.def.tier === 'Empire' ? 40 : d.def.tier === 'Star' ? 25 : d.def.tier === 'Breakout' ? 15 : 8;
+    fameXpDelta += scaleFameXp(d.def.tier === 'Legend' ? 60 : d.def.tier === 'Empire' ? 40 : d.def.tier === 'Star' ? 25 : d.def.tier === 'Breakout' ? 15 : 8); // paid 12/8/5/3/2
   }
   state.baselined = true;
   state.history = state.history.slice(0, 40);

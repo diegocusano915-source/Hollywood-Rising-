@@ -4,7 +4,7 @@
  */
 
 import { Player } from '../types/game';
-import { FAME_XP_MULTIPLIER } from './fameService';
+import { scaleFameXp } from './fameService';
 import { processRivalriesWeek } from './rivalryService';
 import { processRoadmap13Week, hubStaffFactor } from './roadmap13Engine';
 import {
@@ -1187,7 +1187,7 @@ export class EmpireService {
       });
       (state as any).achievementPayoutVersion = 2;
       if (achievementsCash > 0) {
-        logMessages.push(`🏆 ACHIEVEMENT BACKPAY: ${(state.achievements || []).filter((a) => a?.isUnlocked).length} unlocked achievement rewards paid out (+$${Math.floor(achievementsCash * 0.5).toLocaleString()} / +${Math.max(1, Math.floor(achievementsXp * FAME_XP_MULTIPLIER))} XP).`);
+        logMessages.push(`🏆 ACHIEVEMENT BACKPAY: ${(state.achievements || []).filter((a) => a?.isUnlocked).length} unlocked achievement rewards paid out (+$${Math.floor(achievementsCash * 0.5).toLocaleString()} / +${scaleFameXp(achievementsXp)} XP).`);
       }
     }
 
@@ -1289,7 +1289,7 @@ export class EmpireService {
       }
 
       if (shouldUnlock) {
-        logMessages.push(`🏆 ACHIEVEMENT UNLOCKED: "${ach.title}"! (+ $${Math.floor(ach.rewardCash * 0.5).toLocaleString()} / +${Math.max(1, Math.floor(ach.rewardFameXp * FAME_XP_MULTIPLIER))} XP)`);
+        logMessages.push(`🏆 ACHIEVEMENT UNLOCKED: "${ach.title}"! (+ $${Math.floor(ach.rewardCash * 0.5).toLocaleString()} / +${scaleFameXp(ach.rewardFameXp)} XP)`);
         // REAL PAYOUT: cash + XP returned via achievementsCash/achievementsXp and
         // paid out by GameContext at the end of the week (single source of truth —
         // direct mutation here would be overwritten by the weekly reconciliation)

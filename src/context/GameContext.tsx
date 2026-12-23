@@ -68,7 +68,7 @@ import { evaluateSubmission, quoteSalary, shootConflict, flopQuoteDecay, default
 import { AwardsService, playerAwardProfile } from '../services/awardsService';
 import { AwardsSeasonState, ensureAwardsState, resolveAwardMoment } from '../services/awardsRealisticService';
 import { AwardCeremonyResult } from '../types/game';
-import { FameService, FAME_XP_MULTIPLIER } from '../services/fameService';
+import { FameService, scaleFameXp, releaseFameXpPaid } from '../services/fameService';
 import { HollywoodInsiderService } from '../services/hollywoodInsiderService';
 import { notificationService } from '../services/notificationService';
 import { processTaxWeek, charityDeltaThisWeek, studioExpenseDeltaThisWeek, ensureTaxBaselines, loadTaxState, getTaxRecord } from '../services/taxEngine';
@@ -244,7 +244,7 @@ interface GameContextType {
   manualSave: () => void;
 
   // Centralized Fame XP System
-  addFameXp: (amount: number, reason: string) => void;
+  addFameXp: (amount: number, reason: string, opts?: { alreadyPaid?: boolean }) => void;
 
   // Movie Release Pipeline
   releaseMovie: (projectId: string, config: ReleaseConfig) => { success: boolean; message: string };
@@ -897,11 +897,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Centralized XP & Level Progression Engine
-  const addFameXp = useCallback((amount: number, reason: string) => {
+  const addFameXp = useCallback((amount: number, reason: string, opts?: { alreadyPaid?: boolean }) => {
     if (!amount || amount <= 0) return;
-    // SLOW BURN: ALL instant XP (releases, red carpet, level-ups, signings)
-    // pays the same global fraction — no source bypasses the rule
-    const scaledAmount = Math.max(1, Math.floor(amount * FAME_XP_MULTIPLIER));
+    // SLOW BURN: instant XP (red carpet, awards moments, signings) pays the
+    // global fraction — no source bypasses the rule. alreadyPaid is only
+    // for amounts that are already paid-tier values (release fame).
+    const scaledAmount = opts?.alreadyPaid ? Math.round(amount) : scaleFameXp(amount);
 
     setSaveData((prevSave) => {
       const currentXp = prevSave.player.fameXp || 0;
@@ -1679,7 +1680,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let taxesPaidThisWeek = 0;
     let taxFilingAdjustment = 0;
 
-    let fameGainedThisWeek = 0;
+    let fameGainedThisWeek = 0; // RAW pool (courses, awards) — slow-burn scaled once below
+    let famePaidThisWeek = 0; // PAID amounts (release fame) — never re-scaled
 
     const socialPosts: string[] = [];
     const socialTrending: string[] = [];
@@ -2285,7 +2287,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if ((empireResult as any).achievementsCash > 0) {
       achievementRewardCash = (empireResult as any).achievementsCash || 0;
       achievementRewardXp = (empireResult as any).achievementsXp || 0;
-      empireBusinesses.push(`🏆 ACHIEVEMENT REWARDS: +$${Math.floor(achievementRewardCash * 0.5).toLocaleString()} cash & +${Math.max(1, Math.floor(achievementRewardXp * FAME_XP_MULTIPLIER))} Fame XP`);
+      empireBusinesses.push(`🏆 ACHIEVEMENT REWARDS: +$${Math.floor(achievementRewardCash * 0.5).toLocaleString()} cash & +${scaleFameXp(achievementRewardXp)} Fame XP`);
     }
     // Empire weekly yield is ONE real number covering businesses + commercial
     // real estate + acting academy net. It always counts — owning only a film
@@ -2337,7 +2339,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // REAL GRADUATION XP: halved course payouts — fame XP scales by
           // talent gain + course length, capped at 60 then cut 50%
           const courseXp = Math.floor(Math.min(60, Math.floor((course.talentReward?.amount || 5) * 3 + (course.totalWeeks || 2) * 5)) * 0.5);
-          const courseXpApplied = Math.max(1, Math.floor(courseXp * FAME_XP_MULTIPLIER));
+          const courseXpApplied = scaleFameXp(courseXp);
           fameGainedThisWeek += courseXp;
 
           completedCourseIds.push(course.courseId);
@@ -2963,17 +2965,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const domesticGross = runState.cumulativeDomestic;
       const worldwideGross = runState.cumulativeWorldwide;
 
-      // RELEASE FAME (slow burn): raw pool value, still subject to the global
-      // slow-burn multiplier at the end of the week. Sequels/seasons DIVIDE
-      // the fame by their part number — Part 2 pays 1/2, Part 3 pays 1/3...
+      // RELEASE FAME (paid tiers, by opening performance vs budget +
+      // ratings — final gross is not known at debut). Sequels/seasons
+      // DIVIDE by installment number: Part 2 pays 1/2, Part 3 pays 1/3...
       // the fame curve must come from NEW stories, not re-releases.
       const currentPart = book.franchisePart || 1;
       const currentSeason = book.tvSeason || 1;
       const isTv = book.isTvSeries || book.category === 'TV Series';
       const installmentNo = isTv ? currentSeason : currentPart;
-      const baseReleaseFame = book.roleType === 'Lead' ? 22 : book.roleType === 'Principal' ? 16 : 10;
-      const releaseFame = Math.max(2, Math.floor(baseReleaseFame / installmentNo));
-      fameGainedThisWeek += releaseFame;
+      const releaseFame = releaseFameXpPaid({
+        roleType: book.roleType, budget: baseBudget, openingGross,
+        criticRating, audienceRating, installmentNo,
+      });
+      famePaidThisWeek += releaseFame;
 
       const newReleasedMovie: ReleasedMovie = {
         id: `rel_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -3023,7 +3027,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       newReleasedMovies.unshift(newReleasedMovie);
 
       careerMovies.push(`THEATRICAL DEBUT: '${book.movieTitle}' opened at $${(openingGross / 1000000).toFixed(1)}M Box Office! (Star Rating: ${starRatingPct}%)`);
-      careerTraining.push(`🌟 +${Math.max(1, Math.floor(releaseFame * FAME_XP_MULTIPLIER))} Fame XP - Theatrical Release of '${book.movieTitle}'`);
+      careerTraining.push(`🌟 +${releaseFame} Fame XP - Theatrical Release of '${book.movieTitle}'`);
 
       newTimelineEvents.push({
         id: `tl_rel_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -4290,10 +4294,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const netWeeklyChange = totalWeeklyIncome - endOfWeekExpensesThisWeek;
 
-    // SLOW BURN: ALL weekly fame sources (courses, releases, interviews,
-    // awards, appearances) pay the same global fraction, floor 1 XP.
-    const rawWeeklyFame = fameGainedThisWeek || 0;
-    fameGainedThisWeek = rawWeeklyFame > 0 ? Math.max(1, Math.floor(rawWeeklyFame * FAME_XP_MULTIPLIER)) : 0;
+    // SLOW BURN: the raw weekly pool (courses, awards) pays the global
+    // fraction once; paid-tier release fame lands on top, unscaled.
+    // Engine fameXpDeltas applied below are already paid amounts.
+    fameGainedThisWeek = scaleFameXp(fameGainedThisWeek || 0) + famePaidThisWeek;
 
     fansGainedThisWeek += relFansDelta;
     if (relFameDelta > 0) fameGainedThisWeek += relFameDelta;
@@ -4616,7 +4620,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Achievement rewards are REAL income — paid on top of the weekly total,
     // at reduced rates: fame at the global slow-burn fraction, cash at half
     if (achievementRewardCash > 0) p.money = (p.money || 0) + Math.floor(achievementRewardCash * 0.5);
-    if (achievementRewardXp > 0) p.fameXp = (p.fameXp || 0) + Math.max(1, Math.floor(achievementRewardXp * FAME_XP_MULTIPLIER));
+    if (achievementRewardXp > 0) p.fameXp = (p.fameXp || 0) + scaleFameXp(achievementRewardXp);
 
     // Year-end tax filing settles (refund deposited / balance due + audit penalty collected)
     if (taxFilingAdjustment !== 0) {
@@ -5043,9 +5047,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     (newReleasedMovie as any).runState = runState;
     const updatedReleased = [newReleasedMovie, ...(saveData.releasedMovies || [])];
 
-    // Award Fame XP - unified base values with the weekly auto-release path
-    // (Lead 22 / Principal 16 / Supporting 10, then global slow-burn applies)
-    const releaseFame = proj.roleType === 'Lead' ? 22 : proj.roleType === 'Principal' ? 16 : 10;
+    // Award Fame XP - same paid performance tiers as the weekly
+    // auto-release path (flop 5 / indie 15-25 / hit 50-80 / blockbuster
+    // 120-180 for a Lead, role share + sequel diminishing applied).
+    const releaseFame = releaseFameXpPaid({
+      roleType: proj.roleType, budget: baseBudget, openingGross,
+      criticRating, audienceRating,
+      installmentNo: (proj.isTvSeries || proj.category === 'TV Series') ? (proj.tvSeason || 1) : (proj.franchisePart || 1),
+    });
 
     // Timeline event & inbox message
     const dateInfo = formatCalendarDate(saveData.player.dateYear, saveData.player.dateWeek);
@@ -5073,7 +5082,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updatedTimeline = [releaseTimelineEvent, ...(saveData.careerTimeline || [])];
     const updatedInbox = [releaseInboxMessage, ...saveData.inbox];
 
-    addFameXp(releaseFame, `Theatrical Release: ${proj.movieTitle}`);
     addToast(
       'Success',
       `THEATRICAL RELEASE: ${proj.movieTitle}`,
@@ -5095,6 +5103,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       careerTimeline: updatedTimeline,
       inbox: updatedInbox,
     });
+    // After updateSave so the functional fame update lands on top of it
+    // (previously it was overwritten by the direct save). Paid amount.
+    addFameXp(releaseFame, `Theatrical Release: ${proj.movieTitle}`, { alreadyPaid: true });
 
     return {
       success: true,

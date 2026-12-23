@@ -9,6 +9,7 @@ import React, { useState, useMemo } from 'react';
 import { useGame } from '../../context/GameContext';
 import { EmpireFullState, SocietyDeal } from '../../types/empire';
 import { EmpireService, ELITE_EVENT_CATALOG } from '../../services/empireService';
+import { scaleFameXp } from '../../services/fameService';
 import {
   SOCIETY_CONTACTS, SOCIETY_STATS, REALM_META, SocietyContact, EliteRealm,
 } from '../../database/eliteClubDatabase';
@@ -92,7 +93,7 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
     const p = { ...player };
     p.money = Math.max(0, (p.money || 0) + res.cashOut - res.cashIn);
     p.fans = (p.fans || 0) + res.fansBonus;
-    p.fameXp = (p.fameXp || 0) + Math.max(1, Math.floor(res.fameXp * 0.2)); // global slow-burn multiplier
+    p.fameXp = (p.fameXp || 0) + scaleFameXp(res.fameXp); // global slow-burn, paid amount
     updateSave({ ...saveData, player: p });
     commit(next);
     showFb(res.message);
@@ -113,12 +114,12 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
     const p = { ...player };
     p.money = Math.max(0, (p.money || 0) - evt.cost + o.pokerNet);
     p.fans = (p.fans || 0) + o.fans;
-    p.fameXp = (p.fameXp || 0) + Math.max(1, Math.floor(o.fameXp * 0.2));
+    p.fameXp = (p.fameXp || 0) + scaleFameXp(o.fameXp); // paid amount
     o.log.week = player.dateWeek; o.log.year = player.dateYear;
     next.eliteClub.eventHistory = [o.log, ...ec.eventHistory];
     updateSave({ ...saveData, player: p });
     commit(next);
-    showFb(`${evt.title} hosted — ${o.attendeeIds.length} contacts +${o.relGains} REL · +${o.fameXp} fame${o.pokerNet !== 0 ? ` · poker ${o.pokerNet > 0 ? '+' : '−'}$${Math.abs(o.pokerNet).toLocaleString()}` : ''}${o.taxDeductible > 0 ? ` · $${o.taxDeductible.toLocaleString()} tax-deductible` : ''}${o.unlockedRealm ? ` · ${o.unlockedRealm} realm UNLOCKED` : ''}`);
+    showFb(`${evt.title} hosted — ${o.attendeeIds.length} contacts +${o.relGains} REL · +${scaleFameXp(o.fameXp)} fame${o.pokerNet !== 0 ? ` · poker ${o.pokerNet > 0 ? '+' : '−'}$${Math.abs(o.pokerNet).toLocaleString()}` : ''}${o.taxDeductible > 0 ? ` · $${o.taxDeductible.toLocaleString()} tax-deductible` : ''}${o.unlockedRealm ? ` · ${o.unlockedRealm} realm UNLOCKED` : ''}`);
   };
 
   // ============================================================
@@ -203,7 +204,7 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
                   <div className="mt-2 rounded-lg border-l-2 border-[#3ddc97] bg-[#3ddc97]/5 px-2.5 py-2">
                     <b className="text-[9px] text-[#5fd6a4] block">{deal.title}</b>
                     <span className="text-[8px] text-[#a8d8c2]">
-                      {deal.kind === 'BRAND' ? `$${(deal.cashOut || 0).toLocaleString()} flat · +${(deal.fansBonus || 0).toLocaleString()} fans` : deal.kind === 'INVEST' ? `invest $${(deal.cashIn || 0).toLocaleString()} · $${(deal.weeklyPayout || 0).toLocaleString()}/wk payout` : `favor · +${deal.fameXp} fame`}
+                      {deal.kind === 'BRAND' ? `$${(deal.cashOut || 0).toLocaleString()} flat · +${(deal.fansBonus || 0).toLocaleString()} fans` : deal.kind === 'INVEST' ? `invest $${(deal.cashIn || 0).toLocaleString()} · $${(deal.weeklyPayout || 0).toLocaleString()}/wk payout` : `favor · +${scaleFameXp(deal.fameXp || 0)} fame`}
                     </span>
                     {deal.status === 'PENDING' && (
                       <div className="flex gap-1.5 mt-1.5">
@@ -435,7 +436,7 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
                   }`}>{d.status}</span>
                 </div>
                 <p className="text-[8.5px] text-gray-400 mt-1">
-                  {d.kind === 'BRAND' ? `$${(d.cashOut || 0).toLocaleString()} flat · +${(d.fansBonus || 0).toLocaleString()} fans` : d.kind === 'INVEST' ? `$${(d.cashIn || 0).toLocaleString()} in · $${(d.weeklyPayout || 0).toLocaleString()}/wk · ${d.weeksRemaining || 0} wks left` : `favor · +${d.fameXp} fame`}
+                  {d.kind === 'BRAND' ? `$${(d.cashOut || 0).toLocaleString()} flat · +${(d.fansBonus || 0).toLocaleString()} fans` : d.kind === 'INVEST' ? `$${(d.cashIn || 0).toLocaleString()} in · $${(d.weeklyPayout || 0).toLocaleString()}/wk · ${d.weeksRemaining || 0} wks left` : `favor · +${scaleFameXp(d.fameXp || 0)} fame`}
                 </p>
                 {d.status === 'PENDING' && (
                   <div className="flex gap-1.5 mt-2">

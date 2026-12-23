@@ -145,7 +145,7 @@ export const AwardCeremonyCinematicModal: React.FC<AwardCeremonyCinematicModalPr
 
                 <div className="pt-2 flex items-center justify-center gap-2 text-xs text-emerald-400 font-bold">
                   <Sparkles className="w-4 h-4" />
-                  <span>+5,000 Fame XP • +100 Industry Prestige</span>
+                  <span>Fame XP and industry prestige updated — see the ceremony report</span>
                 </div>
               </div>
             ) : (

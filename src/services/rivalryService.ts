@@ -14,6 +14,7 @@
 import { Player } from '../types/game';
 import { EmpireFullState, RivalryNPC, RivalPower, RivalryLevel, RivalPersonality, RivalPersonalityKind, RivalRespectArc, RivalLegacyVerdict } from '../types/empire';
 import { SocialsService } from './socialsService';
+import { scaleFameXp } from './fameService';
 import { HollywoodInsiderService } from './hollywoodInsiderService';
 import { portraitForName } from './personGeneratorService';
 import { ensureRace, processRivalRaceWeek, RivalRaceContext } from './rivalRaceService';
@@ -846,7 +847,8 @@ function fameReward(action: RivalryActionType, rival: RivalryNPC): number {
   };
   const hi = heatIndex(rival.heatLevel);
   const mult = 0.6 + 0.2 * Math.max(0, hi); // Tension 0.6x \u2192 Legendary 1.6x
-  return Math.round(base[action] * mult * rand(0.85, 1.2));
+  // Slow-burn: returned value is PAID fame (labels quote it verbatim).
+  return scaleFameXp(Math.round(base[action] * mult * rand(0.85, 1.2)));
 }
 
 function fanGain(player: Player, rival: RivalryNPC): number {
@@ -1310,7 +1312,7 @@ function resolveShowdownWeek(
     sd.winner = 'draw';
     rival.draws = (rival.draws || 0) + 1;
     rival.respect = Math.min(100, (rival.respect || 0) + 6);
-    res.fameXpDelta += 80;
+    res.fameXpDelta += scaleFameXp(80); // showdown draw, paid 16
     eventText = `${sd.kind} showdown with ${rival.name} ended ${playerScore}-${rivalScore} — a classic. Respect grows.`;
     res.logMessages.push(`🏟️ SHOWDOWN DRAW vs ${rival.name} (${playerScore}-${rivalScore}) — respect arc up.`);
   } else if (playerScore > rivalScore) {
@@ -1319,7 +1321,7 @@ function resolveShowdownWeek(
     rival.showdownsWon = (rival.showdownsWon || 0) + 1;
     const fans = fanGain(player, rival);
     res.fansDelta += fans;
-    res.fameXpDelta += 200;
+    res.fameXpDelta += scaleFameXp(200); // showdown won, paid 40
     res.repDelta += 1;
     rival.careerSim!.momentum = Math.max(-50, rival.careerSim!.momentum - 10);
     eventText = `${sd.kind} showdown WON ${playerScore}-${rivalScore} against ${rival.name} — +${fmtN(fans)} fans.`;
@@ -1472,8 +1474,8 @@ export function processRivalriesWeek(
         finalizeLegacy(player, rival, bestGross);
         rival.heatLevel = 'Calm';
         rival.relationshipLevel = 'Calm';
-        res.fameXpDelta += 40;
-        res.logMessages.push(`\u{1F3F0} Feud with ${rival.name} faded peacefully (+40 Fame XP).`);
+        res.fameXpDelta += scaleFameXp(40); // faded feud, paid 8
+        res.logMessages.push(`\u{1F3F0} Feud with ${rival.name} faded peacefully (+${scaleFameXp(40)} Fame XP).`);
       }
     }
 
@@ -1486,8 +1488,8 @@ export function processRivalriesWeek(
       rival.heatLevel = 'Calm';
       rival.relationshipLevel = 'Calm';
       rival.socialMediaActivity = { ...rival.socialMediaActivity, sentiment: 'Respectful' };
-      res.fameXpDelta += 150;
-      res.logMessages.push(`\u{1F3C6} RIVALRY WON: ${rival.name} conceded ${rival.playerWins}-${rival.rivalWins} (+150 Fame XP).`);
+      res.fameXpDelta += scaleFameXp(150); // rivalry won, paid 30
+      res.logMessages.push(`\u{1F3C6} RIVALRY WON: ${rival.name} conceded ${rival.playerWins}-${rival.rivalWins} (+${scaleFameXp(150)} Fame XP).`);
       fileInsiderStory(player, rival, 'Industry News',
         `Industry News: ${rival.name} concedes the long feud to ${player.firstName} ${player.lastName}`,
         `A ${rival.playerWins}-${rival.rivalWins} head-to-head record ended the war of attrition.`,

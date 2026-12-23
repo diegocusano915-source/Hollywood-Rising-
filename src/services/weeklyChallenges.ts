@@ -437,18 +437,23 @@ function strip(c: Candidate): Omit<WeeklyChallenge, 'id' | 'absWeek'> {
 export function weekRewards(s: ChallengeSnapshot, completed: number, streakAfter: number, milestone: number | null) {
   const stage = careerStage(s);
   const audience = s.fans + s.socialFollowers;
-  const perChallengeXp = stage === 'nobody' ? 2 : stage === 'rising' ? 4 : stage === 'star' ? 8 : 12;
-  let fameXpReward = completed * perChallengeXp;
+  // PAID fame table (slow-burn era): weekly cap by stage, all-three and
+  // milestone fame included in the cap — nobody 3/wk max, rising 6,
+  // star 12, superstar 18. Challenges are a drip, never a fame engine.
+  const weeklyCap = stage === 'nobody' ? 3 : stage === 'rising' ? 6 : stage === 'star' ? 12 : 18;
+  const perChallengeXp = weeklyCap / 3;
+  let fameXpReward = Math.min(weeklyCap, Math.max(0, completed) * perChallengeXp);
   let fansReward = 0;
   let moneyReward = 0;
   if (completed >= 3) {
-    fameXpReward += perChallengeXp; // all-three bonus
     // Fans only scale off a real audience; a nobody gets XP, not invented fans.
     fansReward = audience >= 100 ? Math.min(5_000, Math.max(5, Math.round(audience * 0.002))) : 0;
     moneyReward = stage === 'nobody' ? 0 : stage === 'rising' ? 100 : stage === 'star' ? 500 : 2_000;
   }
   if (milestone) {
-    fameXpReward += milestone * 2;
+    // Milestone fame stays inside the weekly cap (a milestone week is an
+    // all-three week, so it is already at cap); fans/money still celebrate.
+    fameXpReward = Math.min(weeklyCap, fameXpReward + 1);
     fansReward += audience >= 100 ? Math.min(10_000, milestone * Math.max(10, Math.round(audience * 0.001))) : 0;
     moneyReward += stage === 'nobody' ? 0 : Math.min(5_000, milestone * 100);
   }

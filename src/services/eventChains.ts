@@ -29,6 +29,7 @@
  *  - Memory ledger + anti-repetition (signature bench 8 weeks, kind
  *    rotation), deterministic + idempotent per week, persisted.
  */
+import { scaleFameXp } from './fameService';
 
 export type ChainKind =
   | 'interview_fallout' | 'scandal_spiral' | 'rival_war' | 'film_campaign'
@@ -406,7 +407,7 @@ function choiceEffects(chain: EventChain, stage: ChainStage, choiceId: string, s
   if (choiceId === 'amplify') {
     heatDelta = 12; momentumDelta = chain.heat >= 75 ? -6 : 10;
     effects.fansDelta = Math.round(fanBase * 0.008) + 30;
-    effects.fameXpDelta = 55;
+    effects.fameXpDelta = scaleFameXp(55); // amplify, paid 11
     effects.socialDriftPct = 0.01;
     effects.publicRepDelta = stage.domain === 'Scandal' || stage.domain === 'Rival' ? -2 : 1;
     effects.industryDelta = stage.domain === 'Brand' || stage.domain === 'Press' ? -2 : 1;
@@ -416,7 +417,7 @@ function choiceEffects(chain: EventChain, stage: ChainStage, choiceId: string, s
     message = 'Loud. The chain got hotter — and so did your numbers.';
   } else if (choiceId === 'steady') {
     heatDelta = -10; momentumDelta = 12;
-    effects.industryDelta = 3; effects.publicRepDelta = 2; effects.fameXpDelta = 30;
+    effects.industryDelta = 3; effects.publicRepDelta = 2; effects.fameXpDelta = scaleFameXp(30); // steady, paid 6
     effects.fansDelta = Math.round(fanBase * 0.003);
     effects.socialDriftPct = 0.004;
     if (stage.domain === 'Partner') effects.partnerAffectionDelta = 4;
@@ -426,7 +427,7 @@ function choiceEffects(chain: EventChain, stage: ChainStage, choiceId: string, s
   } else { // contain
     heatDelta = -16; momentumDelta = chain.heat >= 70 ? -10 : 4;
     effects.publicRepDelta = stage.domain === 'Scandal' ? -2 : 1;
-    effects.industryDelta = 1; effects.fameXpDelta = 12;
+    effects.industryDelta = 1; effects.fameXpDelta = scaleFameXp(12); // contain, paid 2
     effects.socialDriftPct = -0.003;
     if (stage.domain === 'Partner') effects.partnerAffectionDelta = 6;
     if (stage.domain === 'Scandal' || stage.domain === 'Press') {
@@ -506,7 +507,7 @@ export function processChainWeek(stateIn: EventChainState, s: ChainSnapshot): Ch
     // Knock-on: momentum/heat from every previous choice lands here.
     const knockFans = Math.round(fanBase * (chain.momentum / 100) * 0.006);
     effects.fansDelta += knockFans;
-    effects.fameXpDelta += chain.momentum >= 0 ? 25 : 8;
+    effects.fameXpDelta += scaleFameXp(chain.momentum >= 0 ? 25 : 8); // knock-on, paid 5/2
     effects.socialDriftPct += chain.momentum / 100 * 0.006;
     if (inCinemas) effects.boxOfficeBuzzDelta += chain.momentum >= 15 ? 2 : chain.momentum <= -15 ? -2 : 0;
     if (chain.heat >= 80) { effects.publicRepDelta -= 1; effects.industryDelta -= 1; }
@@ -522,7 +523,7 @@ export function processChainWeek(stateIn: EventChainState, s: ChainSnapshot): Ch
           ? `The chain ran you: ${chain.domains.join(' → ')}. It left a mark on fans, brands and home — and the town remembers.`
           : `A mixed chain: ${chain.domains.join(' → ')}. You survived every spill-over, richer in scars than headlines.`;
       effects.fansDelta += Math.round(fanBase * (verdict === 'triumph' ? 0.015 : verdict === 'fallout' ? -0.01 : 0.004));
-      effects.fameXpDelta += verdict === 'triumph' ? 150 : verdict === 'fallout' ? 50 : 90;
+      effects.fameXpDelta += scaleFameXp(verdict === 'triumph' ? 150 : verdict === 'fallout' ? 50 : 90); // verdict, paid 30/10/18
       effects.publicRepDelta += verdict === 'triumph' ? 3 : verdict === 'fallout' ? -3 : 0;
       effects.industryDelta += verdict === 'triumph' ? 2 : verdict === 'fallout' ? -2 : 1;
       effects.socialDriftPct += verdict === 'triumph' ? 0.012 : verdict === 'fallout' ? -0.008 : 0.003;

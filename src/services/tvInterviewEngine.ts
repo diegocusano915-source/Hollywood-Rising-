@@ -325,7 +325,8 @@ export function computeInterviewResult(
   // ~60% cut vs old engine
   const fansBase = Math.floor(160 + Math.sqrt(fame) * 4);
   const cash = Math.floor(audienceBase * 0.0005 + Math.sqrt(fame) * 24);
-  const fameTotalRaw = Math.max(1, Math.floor((8 + fame * 0.004) * FAME_XP_MULTIPLIER));
+  // Paid 2-5 fame for a full interview (was 1 for a nobody): small press drip.
+  const fameTotalRaw = Math.min(5, Math.max(2, Math.floor((12 + fame * 0.003) * FAME_XP_MULTIPLIER)));
 
   let fans = 0, rep = 0, fameTotal = 0, scandal = false, cashFinal = cash;
   let press = 0, industry = 0, partner = 0, bestViral = 0, bestQuote = '', walkedOut = false;

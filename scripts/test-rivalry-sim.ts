@@ -108,7 +108,7 @@ console.log('== 3. ACTION LOCKS + ODDS ARE REAL ==');
   check('cooldown locks next action for 2 weeks', getActionLock(rvAfter, 'LEAKED_SCOOP', pp, 11) !== null && getActionLock(rvAfter, 'LEAKED_SCOOP', pp, 13) === null);
   const before = p.fameXp;
   if (res.fameXpDelta > 0) { p.fameXp += res.fameXpDelta; }
-  check('win pays real fame xp (slow-burn scaled)', res.fameXpDelta === 0 || (p.fameXp - before === res.fameXpDelta && res.fameXpDelta <= 400));
+  check('win pays real fame xp (slow-burn scaled)', res.fameXpDelta === 0 || (p.fameXp - before === res.fameXpDelta && res.fameXpDelta <= 25));
 
   const resTruce = executeRivalryAction(st, p, r.id, 'TRUCE_SUMMIT', 180_000_000);
   check('truce blocked during cooldown', !resTruce.ok);

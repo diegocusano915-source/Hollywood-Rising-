@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { EmpireFullState, EmpireAchievement } from '../../types/empire';
-import { FAME_XP_MULTIPLIER } from '../../services/fameService';
+import { scaleFameXp } from '../../services/fameService';
 import { Award, Trophy, Lock, CheckCircle2, Sparkles, Star, Search, Filter } from 'lucide-react';
 
 interface Props {
@@ -50,7 +50,7 @@ export const AchievementsView: React.FC<Props> = ({ empireState, onBack }) => {
 
   const totalFameXpEarned = allAchievements
     .filter((a) => a.isUnlocked)
-    .reduce((acc, a) => acc + Math.floor((a.rewardFameXp || 0) * FAME_XP_MULTIPLIER), 0);
+    .reduce((acc, a) => acc + scaleFameXp(a.rewardFameXp || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -207,7 +207,7 @@ export const AchievementsView: React.FC<Props> = ({ empireState, onBack }) => {
 
                 <div className="flex items-center justify-between text-[10px] font-bold text-amber-300 mt-3 pt-2 border-t border-white/5">
                   <span>Reward: +${Math.floor(ach.rewardCash * 0.5).toLocaleString()}</span>
-                  <span>+{Math.max(1, Math.floor(ach.rewardFameXp * FAME_XP_MULTIPLIER))} Fame XP</span>
+                  <span>+{scaleFameXp(ach.rewardFameXp)} Fame XP</span>
                 </div>
               </div>
             );
