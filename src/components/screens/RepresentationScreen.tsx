@@ -24,6 +24,7 @@ import { OfficialWebsiteView } from '../representation/OfficialWebsiteView';
 import { MediaGalleryView } from '../representation/MediaGalleryView';
 import { CharityCausesView } from '../representation/CharityCausesView';
 import { Roadmap12Panel } from '../representation/Roadmap12Panel';
+import { FallComebackPanel, LegacyRecordsPanel, UnlockLadderPanel } from '../common/LifePanels';
 
 import { HollywoodInsiderView } from '../representation/HollywoodInsiderView';
 import { AgentsManagersView } from '../representation/AgentsManagersView';
@@ -353,6 +354,14 @@ export const RepresentationScreen: React.FC = () => {
             </button>
           );
         })}
+      </div>
+
+      {/* Roadmap 3 #2 — moved off Home: Fall/Comeback, Legacy Records, Unlock Ladder */}
+      <div className="mt-6">
+        <h2 className="text-xs font-extrabold text-amber-300 uppercase tracking-widest mb-3">🏆 Your Standing</h2>
+        <FallComebackPanel />
+        <LegacyRecordsPanel />
+        <UnlockLadderPanel />
       </div>
     </div>
   );

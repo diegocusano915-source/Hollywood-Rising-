@@ -51,6 +51,7 @@ import { StarStocksView } from '../world/StarStocksView';
 import { FilmingLocationsView } from '../world/FilmingLocationsView';
 import { EndorsementsView } from '../world/EndorsementsView';
 import { StudioRelationshipsView } from '../world/StudioRelationshipsView';
+import { SeasonPanel, EventChainsPanel, IndustryCyclesPanel, PlacesPanel, TownMemoryPanel } from '../common/LifePanels';
 
 // ---------------------------------------------------------------------------
 // INDUSTRY BULLETINS — derived from live game state only (no static filler).
@@ -511,6 +512,16 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
           </div>
         </div>
       )}
+
+      {/* Roadmap 3 #2 — moved off Home: Season, Event Chains, Industry Cycles, Places, Town Memory */}
+      <div>
+        <h2 className="text-xs font-extrabold text-amber-300 uppercase tracking-widest mb-3">🌍 The Living World</h2>
+        <SeasonPanel />
+        <EventChainsPanel />
+        <IndustryCyclesPanel />
+        <PlacesPanel />
+        <TownMemoryPanel />
+      </div>
 
       {/* COMMAND DECK GRID VIEW - 3 CARDS PER ROW IN PORTRAIT */}
       <div className="space-y-3">
