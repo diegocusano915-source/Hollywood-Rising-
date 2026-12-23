@@ -42,8 +42,7 @@ import { BoxOfficeView } from '../world/BoxOfficeView';
 import { RepresentationView } from '../world/RepresentationView';
 import { StreamingView } from '../world/StreamingView';
 import { BankrollView } from '../world/BankrollView';
-import { TvStationsView } from '../world/TvStationsView';
-import { RadioStationsView } from '../world/RadioStationsView';
+import { RadioTvInterviewsView } from '../world/RadioTvInterviewsView';
 import { PersonalStudioView } from '../world/PersonalStudioView';
 import { SocialsView } from '../world/SocialsView';
 import { AwardsView } from '../world/AwardsView';
@@ -175,8 +174,8 @@ export const WorldScreen: React.FC = () => {
   if (activeFeature === 'REPRESENTATION') return <RepresentationView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'STREAMING') return <StreamingView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'BANKROLL') return <BankrollView onBack={() => setActiveFeature(null)} />;
-  if (activeFeature === 'TV_STATIONS') return <TvStationsView onBack={() => setActiveFeature(null)} />;
-  if (activeFeature === 'RADIO_STATIONS') return <RadioStationsView onBack={() => setActiveFeature(null)} />;
+  if (activeFeature === 'TV_STATIONS') return <RadioTvInterviewsView initialTab="TV" onBack={() => setActiveFeature(null)} />;
+  if (activeFeature === 'RADIO_STATIONS') return <RadioTvInterviewsView initialTab="RADIO" onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'PERSONAL_STUDIO') return <PersonalStudioView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'SOCIALS') return <SocialsView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'AWARDS') return <AwardsView onBack={() => setActiveFeature(null)} />;
@@ -232,8 +231,8 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       },
       {
         id: 'RADIO_STATIONS' as const,
-        name: 'RADIO',
-        desc: 'Airwave Media',
+        name: 'RADIO & TV',
+        desc: 'Interviews',
         icon: Radio,
         badge: 'BBC & KIIS',
         color: 'from-indigo-500/20 via-indigo-950/40 to-black',
@@ -246,8 +245,8 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
     [
       {
         id: 'TV_STATIONS' as const,
-        name: 'TV STATIONS',
-        desc: 'Talk Shows',
+        name: 'INTERVIEWS',
+        desc: 'TV · Radio · Podcasts',
         icon: Tv,
         badge: 'Live Air',
         color: 'from-sky-500/20 via-sky-950/40 to-black',

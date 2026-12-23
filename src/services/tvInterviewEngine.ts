@@ -373,9 +373,9 @@ export function computeInterviewResult(
     anchorName: anchor.name,
     headline: walkedOut
       ? `${p?.firstName || 'Star'} walks out on ${anchor.name} live`
-      : viralViews > 0 ? `"${bestQuote.slice(0, 60)}" — the ${anchor.name} moment everyone is clipping`
+      : viralViews > 0 ? `"${bestQuote.length > 72 ? bestQuote.slice(0, bestQuote.lastIndexOf(' ', 72)).trim() + '…' : bestQuote}" — the ${anchor.name} moment everyone is clipping`
       : `${anchor.name} gets a straight answer, for once`,
-    viralClip: viralViews > 0 ? { title: bestQuote.slice(0, 80), views: viralViews, platform: medium === 'RADIO' ? 'TikTok' : 'X / TikTok' } : null,
+    viralClip: viralViews > 0 ? { title: bestQuote.length > 92 ? bestQuote.slice(0, bestQuote.lastIndexOf(' ', 92)).trim() + '…' : bestQuote, views: viralViews, platform: medium === 'RADIO' ? 'TikTok' : 'X / TikTok' } : null,
     pressChange: press, industryChange: industry, partnerChange: partner,
     walkedOut,
     memoryNote: `${anchor.name} will remember this (visit #${memory.visits}, rapport ${memory.rapport >= 0 ? '+' : ''}${memory.rapport}).`,
@@ -476,7 +476,7 @@ export function processTvOffersWeekly(player: any, newWeek: number, newYear: num
       const st = INITIAL_TV_STATIONS.find((s) => s.id === entry.stationId);
       msgs.push({
         subject: `🔴 ON AIR NOW: ${st?.name || 'TV interview'} is ready to go live`,
-        body: `${st?.name || 'Your show'} is waiting — open World → TV Stations and hit GO LIVE. Up to 5 questions; your answers shape fans, reputation and your appearance fee.`,
+        body: `${st?.name || 'Your show'} is waiting — open World → Radio & TV (Interviews) and hit GO LIVE. Up to 5 questions; your answers shape fans, reputation and your appearance fee.`,
         date: `Week ${newWeek}, ${newYear}`,
         read: false,
       });
@@ -636,7 +636,7 @@ export function processRadioOffersWeekly(player: any, newWeek: number, newYear: 
       const st = INITIAL_RADIO_STATIONS.find((s) => s.id === entry.stationId);
       msgs.push({
         subject: `🔴 ON AIR NOW: ${st?.name || 'Radio interview'} is live`,
-        body: `${st?.name || 'Your station'} is waiting — open World → Radio Stations and hit GO LIVE.`,
+        body: `${st?.name || 'Your station'} is waiting — open World → Radio & TV (Interviews) and hit GO LIVE.`,
         date: `Week ${newWeek}, ${newYear}`,
         read: false,
       });
@@ -953,6 +953,40 @@ export function buildInterviewQuestions(
         ans('Play it. Then I will tell you what the clip leaves out.', 'BOLD', 'honest', 2, 1.6, 0.08, 'Fearless. Ratings spike.', { viralScore: 88, pressChange: 2, memoryTag: 'played-clip' }),
         ans('My side is boring: people working, people tired, people human.', 'HUMBLE', 'confess', 3, 1.3, 0, 'Defuses it beautifully.', { pressChange: 3, memoryTag: 'defused-drama' }),
         ans('You play that clip, I leave. Your move.', 'BOLD', 'walkout', -3, 1.8, 0.25, 'Standoff. The audience gasps.', { viralScore: 96, pressChange: -3, memoryTag: 'clip-standoff' }),
+      ],
+    });
+  }
+
+  // LIVE AUDIENCE QUESTION — fan / hater / trap, earned only by a real
+  // audience or a real storyline. Unknowns with no following never get one.
+  const liveFollowers = ctx.socialFollowers || 0;
+  if (liveFollowers >= 1000 || ctx.rivalName || ctx.hasScandal) {
+    const liveKind = ctx.hasScandal || (ctx.rivalName && anchor.trapChance >= 0.5)
+      ? 'trap' : liveFollowers >= 500000 ? 'fan-war' : 'fan';
+    qs.push({
+      id: `live_${anchor.kind}_${liveKind}`, context: 'career', anchorKind: anchor.kind, topicKey: 'live-audience',
+      isTrap: liveKind === 'trap',
+      cause: liveKind === 'fan-war'
+        ? `${liveFollowers.toLocaleString()} followers — your fans and your rival's are both in the live chat`
+        : liveKind === 'trap' ? 'A live caller/chat question the producers did not vet'
+        : `${liveFollowers.toLocaleString()} followers watching live`,
+      question: liveKind === 'trap'
+        ? `${open} live ${medium === 'RADIO' ? 'caller' : 'chat'} question, unvetted: "Be honest — is the person we see in interviews the real you, or is this all an act?"`
+        : liveKind === 'fan-war'
+          ? `${open} the live chat is a war zone — your fans versus ${ctx.rivalName ? ctx.rivalName + "'s" : 'the haters'}. Say something to BOTH sides, right now.`
+          : `${open} a fan in the live ${medium === 'RADIO' ? 'caller queue' : 'chat'} asks: "What do you want to say to the people who believed in you before anyone else did?"`,
+      answers: liveKind === 'trap' ? [
+        ans('What you see is me on my best behaviour. The real me is quieter, and my people know him/her.', 'CANDID', 'confess', 3, 1.5, 0.03, 'The chat respects the honesty.', { pressChange: 2, viralScore: 80, memoryTag: 'live-real-me', followUp: 'So which version showed up today?' }),
+        ans('If this were an act, I would have picked an easier character.', 'WITTY', 'joke', 2, 1.8, 0.04, 'Live chat explodes. Clip!', { viralScore: 88, memoryTag: 'live-act-joke' }),
+        ans('Next caller. I do not audition for strangers.', 'BLUNT', 'clapback', -2, 1.6, 0.15, 'Half the chat cheers, half turns.', { viralScore: 84, pressChange: -2, memoryTag: 'live-dismissed' }),
+      ] : liveKind === 'fan-war' ? [
+        ans('To my fans: we move with class. To the other side: watch the work, then talk.', 'POLISHED', 'honest', 3, 1.6, 0.02, 'Your side erupts. Their side screenshots it.', { pressChange: 2, viralScore: 86, memoryTag: 'live-fanwar-class' }),
+        ans('Scoreboard. That is all I have for the other side. Scoreboard.', 'BOLD', 'clapback', -1, 2.0, 0.16, 'FAN WAR IGNITES LIVE.', { viralScore: 96, memoryTag: 'live-scoreboard', followUp: 'You just declared war on live television. Sure about that?' }),
+        ans('Both sides, go touch grass and buy a ticket. Everybody wins.', 'PLAYFUL', 'joke', 2, 1.7, 0.03, 'The chat loses it laughing.', { viralScore: 82, memoryTag: 'live-touch-grass' }),
+      ] : [
+        ans('You saw it before the posters did. I carry that into every room.', 'SINCERE', 'confess', 4, 1.5, 0, 'The fan chat is in tears.', { pressChange: 2, viralScore: 78, memoryTag: 'live-day-ones' }),
+        ans('Day ones get the first invite to everything. That is a promise, screenshot it.', 'PLAYFUL', 'joke', 2, 1.7, 0.02, 'Screenshots everywhere. Clip!', { viralScore: 84, memoryTag: 'live-first-invite' }),
+        ans('Thank you is not enough, so I will just keep making things worth believing in.', 'HUMBLE', 'honest', 3, 1.4, 0, 'Warm applause, live and in studio.', { industryChange: 1, memoryTag: 'live-keep-making' }),
       ],
     });
   }

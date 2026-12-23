@@ -46,6 +46,7 @@ import { EmpireService } from '../services/empireService';
 import { personalPropertyWeek, type ScandalSeverity } from '../services/empireRealisticService';
 import { getAgentById, getManagerById } from '../database/representationDatabase';
 import { scheduleTvInterview, processTvOffersWeekly, scheduleRadioInterview, processRadioOffersWeekly } from '../services/tvInterviewEngine';
+import { processInterviewEcosystemWeek } from '../services/interviewEcosystem';
 import { ensureSocietyState, processSocietyWeek } from '../services/societyEngine';
 import { processStudioWeek, loadStudioState, saveStudioState } from '../services/personalStudioEngine';
 import { loadAcqState, saveAcqState, processAcquisitionsWeek } from '../services/acquisitionsEngine';
@@ -3172,7 +3173,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           senderAvatar: p.representation?.manager?.avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100',
         }));
         if (tvMsgs.length > 0) {
-          mgrActivity.push('🎙️ Booked a real TV interview — check TV Stations for the countdown');
+          mgrActivity.push('🎙️ Booked a real TV interview — check World → Radio & TV for the countdown');
         }
       }
 
@@ -3207,6 +3208,31 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }));
     } catch (e) {
       console.error('TV/Radio interview weekly processing error:', e);
+    }
+
+    // 7e2. INTERVIEW ECOSYSTEM AFTERMATH — clip bonus/brand money lands via
+    // the interview-fee bucket (weekly reconciliation), replay fans via the
+    // fan ledger, reputation direct. Idempotent per aftermath stage.
+    try {
+      const eco = processInterviewEcosystemWeek(p, newWeek, newYear);
+      if (eco.moneyDelta > 0) interviewFeeIncomeThisWeek += eco.moneyDelta;
+      if (eco.fansDelta !== 0) fansGainedThisWeek += eco.fansDelta;
+      if (eco.reputationDelta) p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + eco.reputationDelta));
+      eco.logs.forEach((l) => { worldTv.push(l); worldRadio.push(l); });
+      eco.messages.forEach((m) => newInboxMessages.unshift({
+        ...m,
+        id: `msg_eco_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+        category: 'MEDIA',
+        sender: 'Interview Aftermath Desk',
+        senderRole: 'Clips & Follow-Ups',
+        senderAvatar: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=100',
+        date: dateInfo.fullDateText,
+        read: false,
+        dateWeek: newWeek,
+        dateYear: newYear,
+      } as InboxMessage));
+    } catch (e) {
+      console.error('Interview ecosystem weekly processing error:', e);
     }
 
     // 7f2. STREAMING PLATFORM WEEKLY ROYALTIES (real viewership-based) + BID WINDOWS
