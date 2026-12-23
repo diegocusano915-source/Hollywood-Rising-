@@ -80,6 +80,7 @@ import { ScandalItem } from '../types/representation';
 import { DramaState, DramaSnapshot, loadDramaState, saveDramaState, processDramaWeek, resolveDramaChoice } from '../services/npcDramaService';
 import { DirectorState, DirectorSnapshot, emptyDirectorState, loadDirectorState, saveDirectorState, processDirectorWeek, resolveDirectorChoice } from '../services/invisibleDirector';
 import { EventChainState, ChainSnapshot, ChainEffects, emptyChainState, loadChainState, saveChainState, processChainWeek, resolveChainChoice } from '../services/eventChains';
+import { NpcLivesState, NpcLivesSnapshot, NpcLivesWeekResult, emptyNpcLivesState, loadNpcLivesState, saveNpcLivesState, processNpcLivesWeek, applyNpcLivesToLivingWorld } from '../services/npcLives';
 
 
 type MainTab = 'HOME' | 'TALENT' | 'WORLD' | 'NETWORK' | 'EMPIRE' | 'REPRESENTATION';
@@ -173,6 +174,7 @@ interface GameContextType {
   directorState: DirectorState;
   chooseDirector: (choiceId: string) => { success: boolean; message: string };
   chainState: EventChainState;
+  npcLivesState: NpcLivesState;
   chooseChain: (chainId: string, choiceId: string) => { success: boolean; message: string };
   chooseDrama: (arcId: string, choiceId: string) => { success: boolean; message: string };
   launchAwardCampaign: (movieId: string, actionId: string) => { success: boolean; message: string };
@@ -253,6 +255,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [dramaState, setDramaState] = useState<DramaState>(() => loadDramaState());
   const [directorState, setDirectorState] = useState<DirectorState>(() => loadDirectorState());
   const [chainState, setChainState] = useState<EventChainState>(() => loadChainState());
+  const [npcLivesState, setNpcLivesState] = useState<NpcLivesState>(() => loadNpcLivesState());
 
   // Notification Toast System State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -466,6 +469,95 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updateSave(applyChainEffectsToSave(res.effects, saveData));
     return { success: true, message: res.message };
   };
+
+  // NPC LIVES (Roadmap 2.4) snapshot: the real living-world roster, rivals,
+  // relationship pool and player connections. Drama/chain subjects benched.
+  const buildNpcLivesSnapshot = (player: Player, rels: NpcProfile[], booked: BookedProject[]): NpcLivesSnapshot => {
+    const world = LivingWorldService.getState();
+    let rivals: NpcLivesSnapshot['rivals'] = [];
+    try { rivals = (EmpireService.getState(player).rivalries || []).map((r: any) => ({ name: r.name, rivalryScore: r.rivalryScore, heatLevel: r.heatLevel, resolved: r.resolved })); } catch { /* no rivals yet */ }
+    const partnerNpc = rels.find((r) => r.id === player.activeRelationshipId)
+      || rels.find((r) => ['Exclusive', 'Engaged', 'Married'].includes(r.stage));
+    const drama = loadDramaState();
+    const benchedNames = [
+      ...drama.arcs.filter((a) => !a.resolved).map((a) => a.npcName),
+      ...loadChainState().chains.filter((c) => !c.resolved).map((c) => c.subject),
+    ];
+    return {
+      week: player.dateWeek, year: player.dateYear,
+      playerName: `${player.firstName} ${player.lastName}`,
+      playerFans: player.fans || 0, playerFameXp: player.fameXp || 0,
+      moviesCompleted: player.moviesCompleted || 0,
+      actors: (world.actors || []).map((a) => ({
+        id: a.id, name: a.name, handle: a.handle, fame: a.fame, talent: a.talent,
+        popularity: a.popularity, age: a.age, studio: a.studio, agency: a.agency,
+        currentProjects: a.currentProjects || [], relationshipStatus: a.relationshipStatus,
+        partnerName: a.partnerName, awardsCount: a.awardsCount, isRetired: a.isRetired,
+      })),
+      directors: (world.directors || []).map((d) => ({
+        id: d.id, name: d.name, handle: d.handle, reputation: d.reputation, age: d.age,
+        studio: d.studio, specialty: d.specialty, awardsCount: d.awardsCount, status: d.status, isRetired: d.isRetired,
+        currentProject: d.currentProject, hitsCount: d.hitsCount, flopsCount: d.flopsCount,
+      })),
+      studios: (world.studios || []).map((st) => ({
+        id: st.id, name: st.name, handle: st.handle, marketSharePct: st.marketSharePct,
+        activeProjectsCount: st.activeProjectsCount, status: st.status, isPlayerOwned: st.isPlayerOwned,
+      })),
+      rivals,
+      relationships: rels.map((r) => ({ id: r.id, name: r.name, stage: r.stage, relationshipLevel: r.relationshipLevel, occupation: r.occupation, age: r.age })),
+      partnerName: partnerNpc?.name || null,
+      agentName: player.representation?.agent?.signed ? player.representation.agent.name : null,
+      managerName: player.representation?.manager?.signed ? player.representation.manager.name : null,
+      booked: booked.map((b: any) => ({ title: b.movieTitle, studio: b.studio, coStars: b.coStars || b.cast || [] })),
+      benchedNames,
+      dramaKinds: drama.arcs.filter((a) => !a.resolved).map((a) => a.kind),
+    };
+  };
+
+  // Town-life consequences that land outside the save: living-world roster /
+  // studio slate, and NPC social posts (marquee feed, @tags intact).
+  const applyNpcLivesWorldSide = (res: NpcLivesWeekResult, week: number, year: number) => {
+    try {
+      LivingWorldService.saveState(applyNpcLivesToLivingWorld(LivingWorldService.getState(), res));
+    } catch (e) { console.error('NPC lives living-world apply error:', e); }
+    try {
+      const hub = SocialsService.getState();
+      if (hub && res.socialPosts.length) {
+        const existing = new Set((hub.marqueePosts || []).map((x: any) => x.id));
+        const posts = res.socialPosts.filter((x) => !existing.has(x.id)).map((x) => ({
+          id: x.id, authorName: x.authorName, authorHandle: x.authorHandle, authorAvatar: '',
+          platform: 'Twitter' as const, tab: 'NPC_FEED' as const, text: x.text,
+          likes: x.likes, comments: Math.round(x.likes * 0.06), retweets: Math.round(x.likes * 0.2),
+          shares: Math.round(x.likes * 0.12), views: x.likes * 14,
+          badge: 'GOLD' as const, timestamp: `Week ${week}, ${year}`,
+          isPlayer: false, isNpc: true,
+          sentiment: (x.kind === 'flop' || x.kind === 'feud' || x.kind === 'betrayal' ? 'Criticism' : 'Positive') as 'Positive' | 'Criticism',
+        }));
+        hub.marqueePosts = [...posts, ...(hub.marqueePosts || [])].slice(0, 60);
+        SocialsService.saveState(hub);
+      }
+    } catch (e) { console.error('NPC lives social apply error:', e); }
+  };
+
+  // Stage the town on first load / fresh character: NPC lives are already
+  // happening in Week 1. Player effects/inbox are NOT applied here — those
+  // only land on a real End Week tick.
+  const stageNpcLives = (player: Player, rels: NpcProfile[], booked: BookedProject[], base: NpcLivesState) => {
+    const res = processNpcLivesWeek(base, buildNpcLivesSnapshot(player, rels, booked));
+    saveNpcLivesState(res.state); setNpcLivesState(res.state);
+    applyNpcLivesWorldSide(res, player.dateWeek, player.dateYear);
+    return res;
+  };
+
+  // Only stage once actually in-game: staging on the splash screen would
+  // mutate the living world before a fresh character is even created.
+  useEffect(() => {
+    if (currentScreen !== 'game_home') return;
+    const current = loadNpcLivesState();
+    if (current.lastProcessedKey) { setNpcLivesState(current); return; }
+    stageNpcLives(saveData.player, saveData.relationships, saveData.bookedProjects, current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentScreen]);
 
   // Stage the Director on first load so even a Week-1 nobody sees their
   // season, pressure meters and first pause decision immediately.
@@ -775,6 +867,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const chainRes = processChainWeek(emptyChainState(),
       buildChainSnapshot(newPlayer, newSave.relationships, newSave.bookedProjects, newSave.releasedMovies));
     saveChainState(chainRes.state); setChainState(chainRes.state);
+    // Fresh character = living town from Week 1: NPCs marry/flop/feud on
+    // their own; nothing about the new player is invented.
+    stageNpcLives(newPlayer, newSave.relationships, newSave.bookedProjects, emptyNpcLivesState());
     updateSave(newSave);
     setCurrentScreen('game_home');
 
@@ -4058,6 +4153,62 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('Event Chains tick error:', e); }
 
+    // NPC LIVES CONTINUE (Roadmap 2.4) — the town lives its own life every
+    // End Week: marry/partner, flop, hit, award, retire, feud, mentor,
+    // betray. Runs after drama + chains and benches their subjects, so it
+    // links the town instead of duplicating their stories. Player effects
+    // only from real connections (signed rep, booked co-star, earned mentor).
+    try {
+      const livesSnap = buildNpcLivesSnapshot(p, updatedRelationships, updatedBookedProjects);
+      const livesRes = processNpcLivesWeek(loadNpcLivesState(), livesSnap);
+      saveNpcLivesState(livesRes.state); setNpcLivesState(livesRes.state);
+      livesRes.headlines.forEach((h) => { worldNews.push(h); socialTrending.push(h); });
+      livesRes.inbox.forEach((m) => updatedInbox.unshift({
+        id: `msg_npclives_${newYear}_${newWeek}_${Math.random().toString(36).slice(2, 6)}`,
+        category: 'SOCIAL', sender: 'Hollywood Insider', senderRole: 'Town Lives Desk',
+        senderAvatar: '', subject: m.subject, body: m.body,
+        date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage));
+      applyNpcLivesWorldSide(livesRes, newWeek, newYear);
+      const le = livesRes.playerEffects;
+      p.fans = Math.max(0, p.fans + le.fansDelta);
+      p.fameXp = Math.max(0, p.fameXp + le.fameXpDelta);
+      p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + le.publicRepDelta));
+      p.industryRespect = Math.max(0, Math.min(100, (p.industryRespect ?? 50) + le.industryDelta));
+      if (le.boxOfficeBuzzDelta !== 0) {
+        finalReleasedMovies.forEach((m) => { if (m.inCinemas) m.audienceRating = Math.max(0, Math.min(100, m.audienceRating + le.boxOfficeBuzzDelta)); });
+      }
+      if (livesRes.relationshipUpdates.length) {
+        updatedRelationships = updatedRelationships.map((r) => {
+          const u = livesRes.relationshipUpdates.find((x) => x.id === r.id);
+          if (!u) return r;
+          return {
+            ...r,
+            relationshipLevel: Math.max(0, Math.min(100, r.relationshipLevel + u.levelDelta)),
+            ...(u.unavailableReason ? { matchStatus: 'BUSY' as const, matchDeclineReason: `${u.unavailableReason} (Town Lives, Week ${newWeek})` } : {}),
+          };
+        });
+      }
+      if (livesRes.rivalUpdates.length) {
+        try {
+          const empire = EmpireService.getState(p);
+          let touched = false;
+          empire.rivalries = (empire.rivalries || []).map((r: any) => {
+            const u = livesRes.rivalUpdates.find((x) => x.name === r.name);
+            if (!u || r.resolved) return r;
+            touched = true;
+            return {
+              ...r,
+              rivalryScore: Math.max(0, Math.min(100, (r.rivalryScore || 0) + u.rivalryScoreDelta)),
+              lastEventDescription: u.note,
+              mediaHeadlines: [u.note, ...(r.mediaHeadlines || [])].slice(0, 12),
+            };
+          });
+          if (touched) EmpireService.saveState(empire);
+        } catch { /* rivals not spawned yet */ }
+      }
+    } catch (e) { console.error('NPC Lives tick error:', e); }
+
     // Birthday announcement on the week the year rolls over
     if (birthdayThisWeek) {
       worldNews.push(`🎂 HAPPY BIRTHDAY, ${p.firstName}! You turned ${p.age} this week.`);
@@ -4772,6 +4923,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const resetGame = () => {
     soundService.playClick();
     const fresh = StorageService.resetSaveData(activeSlot);
+    // Reset = fresh town too: no leftover marriages/retirements from the old save.
+    stageNpcLives(fresh.player, fresh.relationships, fresh.bookedProjects, emptyNpcLivesState());
     setSaveData(fresh);
     setCurrentScreen('main_menu');
     setActiveModal('none');
@@ -4814,6 +4967,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         dramaState,
         directorState,
         chainState,
+        npcLivesState,
         chooseChain,
         chooseDirector,
         chooseDrama,
