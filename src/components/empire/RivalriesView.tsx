@@ -27,6 +27,8 @@ import {
   absWeekOf,
   playerQuote,
 } from '../../services/rivalryService';
+import { getRaceBoard } from '../../services/rivalRaceService';
+import { RepresentationService } from '../../services/representationService';
 import {
   Swords,
   Flame,
@@ -357,6 +359,10 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                           </span>
                           <span className="text-gray-500">since W{rival.weekStarted} Y{rival.yearStarted}</span>
                         </div>
+                        <div className="flex items-center justify-between text-[9px] font-mono font-bold">
+                          <span className="text-amber-300">🏁 RACE {rival.race ? `${rival.race.pointsYou}-${rival.race.pointsThem}` : '0-0'}</span>
+                          <span className="text-gray-500">{rival.race?.clash && !rival.race.clash.resolved ? rival.race.clash.title.split(' vs ')[0] : 'clash pending'}</span>
+                        </div>
                       </div>
                     )}
                     {rival.resolved && (
@@ -452,6 +458,68 @@ export const RivalriesView: React.FC<Props> = ({ empireState, onUpdateState, onB
                   </div>
                 </div>
 
+
+                {/* ROADMAP 2.2 RIVAL RACE — always-on lanes + clash */}
+                {(() => {
+                  ensureRivalry14(selectedRival, player, bestGross);
+                  let activeBrandDeals = 0;
+                  try { activeBrandDeals = (RepresentationService.getState().brandOffers || []).filter((b: any) => b.status === 'ACTIVE').length; } catch { /* none */ }
+                  const board = getRaceBoard(player, selectedRival, { releasedMovies, activeBrandDeals });
+                  const race = board.race;
+                  return (
+                    <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/30 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-black uppercase text-amber-300 tracking-wider">🏁 Rival Race — {race.seasonYear} Season</h4>
+                        <span className="text-[10px] font-black px-2.5 py-1 rounded-lg bg-black/60 border border-amber-500/40 text-white font-mono">
+                          YOU {race.pointsYou} — {race.pointsThem} {selectedRival.name.split(' ')[0].toUpperCase()}
+                          {board.leader === 'you' ? ' • YOU LEAD' : board.leader === 'them' ? ' • THEY LEAD' : ' • DEAD LEVEL'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-gray-400">Every End Week the lane leader banks a point. Clashes are worth 3. Season titles: you {race.seasonTitlesYou} • them {race.seasonTitlesThem} • Clashes {race.clashesWon}W-{race.clashesLost}L-{race.clashesDrawn}D</p>
+                      {race.clash && !race.clash.resolved && (
+                        <div className={`p-3 rounded-xl border ${race.clash.sameWeekend ? 'border-red-500/50 bg-red-950/40' : 'border-amber-500/30 bg-black/50'}`}>
+                          <p className="text-[11px] font-black text-white">{race.clash.sameWeekend ? '🍿 ' : '⚔️ '}{race.clash.title}</p>
+                          <p className="text-[10px] text-amber-200 font-bold mt-0.5">Resolves in {board.clashInWeeks} week{board.clashInWeeks === 1 ? '' : 's'} on real numbers — win it for +3 race points.</p>
+                        </div>
+                      )}
+                      {board.sameWeekendThreat && !race.clash?.sameWeekend && (
+                        <p className="text-[10px] font-bold text-red-300">🍿 Warning: their next release lands while your film is in cinemas — same-weekend war brewing.</p>
+                      )}
+                      <div className="space-y-2">
+                        {board.lanes.map((lane) => {
+                          const total = Math.max(lane.you + lane.them, 1);
+                          const youPct = lane.you === 0 && lane.them === 0 ? 50 : Math.max(4, Math.round((lane.you / total) * 100));
+                          return (
+                            <div key={lane.kind} className="p-3 rounded-xl bg-black/60 border border-white/5 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[10px] font-black uppercase text-gray-300 tracking-wider">{lane.icon} {lane.label}</span>
+                                <span className={`text-[9px] font-black uppercase ${lane.leader === 'you' ? 'text-emerald-400' : lane.leader === 'them' ? 'text-red-400' : 'text-gray-400'}`}>
+                                  {lane.leader === 'you' ? '▲ You lead' : lane.leader === 'them' ? '▼ They lead' : 'Dead level'} • pts {lane.pointsYou}-{lane.pointsThem}
+                                  {lane.streakYou >= 2 ? ` • 🔥 ${lane.streakYou}wk streak` : lane.streakThem >= 2 ? ` • ⚠️ their ${lane.streakThem}wk streak` : ''}
+                                </span>
+                              </div>
+                              <div className="flex h-2 rounded-full overflow-hidden bg-red-500/40">
+                                <div className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400" style={{ width: `${youPct}%` }} />
+                              </div>
+                              <div className="flex justify-between gap-2 text-[9px] text-gray-400">
+                                <span className="truncate">YOU: {lane.youNote}</span>
+                                <span className="truncate text-right">THEM: {lane.themNote}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {race.history.length > 0 && (
+                        <div className="space-y-1">
+                          <p className="text-[9px] font-black uppercase text-gray-500 tracking-wider">Race history</p>
+                          {race.history.slice(0, 4).map((h, i) => (
+                            <p key={i} className="text-[10px] text-gray-400">{h}</p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* ROADMAP 14: personality / respect arc / career / showdown / legacy */}
                 {(() => {

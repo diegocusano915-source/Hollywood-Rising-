@@ -35,6 +35,7 @@ import { EmpireScreen } from './EmpireScreen';
 import { RepresentationScreen } from './RepresentationScreen';
 import { AnimatedCounter } from '../common/AnimatedCounter';
 import { seasonProgress, episodeNumber, DirectorSnapshot } from '../../services/invisibleDirector';
+import { EmpireService } from '../../services/empireService';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -261,6 +262,31 @@ export const GameHomeScreen: React.FC = () => {
                     <p className="text-[11px] text-gray-400 mt-3">Decision made. End the week — the next cliffhanger is already being staged from your real career.</p>
                   )}
                   {latestMemory && <p className="text-[10px] text-gray-500 mt-2">🧠 The town remembers: {latestMemory.text}</p>}
+                </div>
+              );
+            })()}
+
+            {/* RIVAL RACE — hottest feud, always-on lanes (Roadmap 2.2) */}
+            {(() => {
+              let rivals: any[] = [];
+              try { rivals = (EmpireService.getState(player).rivalries || []).filter((r: any) => !r.resolved); } catch { rivals = []; }
+              if (!rivals.length) return null;
+              const rival = [...rivals].sort((a, b) => (b.rivalryScore || 0) - (a.rivalryScore || 0))[0];
+              const race = rival.race;
+              const clash = race?.clash && !race.clash.resolved ? race.clash : null;
+              const clashIn = clash ? Math.max(0, clash.resolveWeek - ((player.dateYear || 0) * 52 + (player.dateWeek || 0))) : null;
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-red-500/40 bg-gradient-to-b from-red-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-red-300 uppercase tracking-widest">🏁 Rival Race vs {rival.name}</h3>
+                    <span className="text-[10px] font-black text-white bg-red-500/20 border border-red-500/40 px-2 py-0.5 rounded shrink-0 font-mono">
+                      YOU {race?.pointsYou ?? 0} — {race?.pointsThem ?? 0} THEM
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">
+                    {clash ? `${clash.sameWeekend ? '🍿' : '⚔️'} ${clash.title} — resolves in ${clashIn} week${clashIn === 1 ? '' : 's'}.` : 'Lanes score every End Week: opening, roles, brands, awards, followers.'}
+                  </p>
+                  <p className="text-[10px] text-gray-500 mt-1">Full race board in Empire → Rivalries (War Room). Heat {rival.rivalryScore}/100 • {rival.heatLevel}</p>
                 </div>
               );
             })()}

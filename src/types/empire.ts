@@ -426,6 +426,46 @@ export interface RivalLegacyVerdict {
   year?: number;
 }
 
+// --- Roadmap 2.2: Rival Race (always-on lanes + scheduled clashes) ---
+export type RivalRaceLaneKind = 'OPENING' | 'ROLE' | 'BRAND' | 'AWARDS' | 'FOLLOWERS';
+
+export interface RivalRaceLaneState {
+  pointsYou: number;
+  pointsThem: number;
+  streakYou: number;
+  streakThem: number;
+  lastLeader?: 'you' | 'them' | 'tied';
+  lastNote?: string;
+}
+
+export interface RivalRaceClash {
+  kind: RivalRaceLaneKind;
+  title: string;
+  scheduledWeek: number; // absolute week
+  resolveWeek: number;   // absolute week
+  sameWeekend?: boolean; // rival release lands on your opening weekend
+  resolved?: boolean;
+  winner?: 'player' | 'rival' | 'draw';
+  note?: string;
+}
+
+export interface RivalRaceState {
+  seasonYear: number;
+  pointsYou: number;
+  pointsThem: number;
+  lanes: Record<RivalRaceLaneKind, RivalRaceLaneState>;
+  clash: RivalRaceClash | null;
+  clashIndex: number;
+  clashesWon: number;
+  clashesLost: number;
+  clashesDrawn: number;
+  lastTickWeek?: number; // absolute week idempotency guard
+  lastClashWeek?: number;
+  history: string[];     // newest first, capped
+  seasonTitlesYou: number;
+  seasonTitlesThem: number;
+}
+
 export interface RivalryNPC {
   id: string;
   name: string;
@@ -482,6 +522,7 @@ export interface RivalryNPC {
   showdownsLost?: number;
   legacyVerdict?: RivalLegacyVerdict;
   saidLines?: string[];           // anti-repetition memory for trash/respect lines
+  race?: RivalRaceState;          // Roadmap 2.2 rival race (optional: old saves migrate)
 }
 
 export type EliteCategory =
