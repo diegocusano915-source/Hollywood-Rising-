@@ -1540,7 +1540,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       : activeScandals.some((sc) => sc.severity === 'MODERATE')
         ? 'MODERATE'
         : activeScandals.length > 0 ? 'MINOR' : 'NONE';
-    const empireResult = EmpireService.processEndWeek(p, undefined, { bestBoxOfficeGross: bestGrossSoFar, lifetimeBoxOfficeGross: lifetimeGrossSoFar, scandal: scandalSeverity });
+    let activeBrandDealsSoFar = 0;
+    try { activeBrandDealsSoFar = (RepresentationService.getState().brandOffers || []).filter((b: any) => b.status === 'ACTIVE').length; } catch { /* no deals yet */ }
+    const empireResult = EmpireService.processEndWeek(p, undefined, { bestBoxOfficeGross: bestGrossSoFar, lifetimeBoxOfficeGross: lifetimeGrossSoFar, scandal: scandalSeverity, releasedMovies: saveData.releasedMovies || [], activeBrandDeals: activeBrandDealsSoFar });
 
     // BLACK CARD SOCIETY weekly tick — annual dues + co-investment payouts.
     // All amounts are real and hit the wallet immediately.

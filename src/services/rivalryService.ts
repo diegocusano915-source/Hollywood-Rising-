@@ -16,6 +16,7 @@ import { EmpireFullState, RivalryNPC, RivalPower, RivalryLevel, RivalPersonality
 import { SocialsService } from './socialsService';
 import { HollywoodInsiderService } from './hollywoodInsiderService';
 import { portraitForName } from './personGeneratorService';
+import { ensureRace, processRivalRaceWeek, RivalRaceContext } from './rivalRaceService';
 
 // ---------------------------------------------------------------------------
 // POOLS — endless combinatorial rival generation
@@ -342,6 +343,7 @@ export function spawnRival(player: Player, existing: RivalryNPC[], bestGross: nu
     showdown: null, showdownsWon: 0, showdownsLost: 0, saidLines: [],
   };
   ensureRivalry14(rival, player, bestGross);
+  ensureRace(rival, player);
   return rival;
 }
 
@@ -499,6 +501,7 @@ export function ensureRivalry14(rival: RivalryNPC, player: Player, bestGross: nu
       nextReleaseWeek: abs + Math.max(6, Math.round(30 - rival.personality.workEthic / 4)),
     };
   }
+  ensureRace(rival, player);
   return rival;
 }
 
@@ -1391,7 +1394,8 @@ export function processRivalriesWeek(
   player: Player,
   bestGross: number,
   week: number,
-  year: number
+  year: number,
+  raceCtx: RivalRaceContext = {}
 ): RivalryWeekResult {
   const res: RivalryWeekResult = { logMessages: [], fansDelta: 0, fameXpDelta: 0, repDelta: 0, spawned: false };
   if (!Array.isArray(state.rivalries)) state.rivalries = [];
@@ -1402,6 +1406,15 @@ export function processRivalriesWeek(
     simulateRivalCareerWeek(rival, player, bestGross, week, year, res);
     if (rival.resolved) continue;
     ensureRivalry14(rival, player, bestGross);
+    // ROADMAP 2.2 RIVAL RACE — always-on lanes + rotating/same-weekend clashes,
+    // scored after their career moved this week, from real state only.
+    try {
+      const race = processRivalRaceWeek(rival, player, week, year, raceCtx);
+      for (const m of race.logMessages) res.logMessages.push(m);
+      res.fansDelta += race.fansDelta;
+      res.fameXpDelta += race.fameXpDelta;
+      res.repDelta += race.repDelta;
+    } catch (e) { console.warn('Rival race tick error:', e); }
     resolveShowdownWeek(rival, player, bestGross, week, year, res);
     rivalStealAttemptWeek(rival, player, bestGross, week, year, res);
     // Quiet respect growth: classy rivals thaw when nothing is burning

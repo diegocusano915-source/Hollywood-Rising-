@@ -905,7 +905,7 @@ export class EmpireService {
     return { ok: true, message: `${prop.name} renovated to Tier ${prop.tierLevel + 1} — valuation +${Math.round(valueAddPct * 100)}%.`, state: next, cost };
   }
 
-  public static processEndWeek(player: Player, currentState?: EmpireFullState, opts?: { bestBoxOfficeGross?: number; lifetimeBoxOfficeGross?: number; scandal?: ScandalSeverity }): { updatedState: EmpireFullState; weeklyCashYield: number; logMessages: string[]; achievementsCash: number; achievementsXp: number } {
+  public static processEndWeek(player: Player, currentState?: EmpireFullState, opts?: { bestBoxOfficeGross?: number; lifetimeBoxOfficeGross?: number; scandal?: ScandalSeverity; releasedMovies?: any[]; activeBrandDeals?: number }): { updatedState: EmpireFullState; weeklyCashYield: number; logMessages: string[]; achievementsCash: number; achievementsXp: number } {
     const loadedState = currentState || EmpireService.loadState(player);
     let state: EmpireFullState = JSON.parse(JSON.stringify(loadedState));
     const logMessages: string[] = [];
@@ -1358,7 +1358,7 @@ export class EmpireService {
     // All outcomes resolve against the player's real career stats; effects are
     // applied straight to the live player object the same tick.
     try {
-      const rivalTick = processRivalriesWeek(state, player, opts?.bestBoxOfficeGross || 0, week, year);
+      const rivalTick = processRivalriesWeek(state, player, opts?.bestBoxOfficeGross || 0, week, year, { releasedMovies: opts?.releasedMovies || [], activeBrandDeals: opts?.activeBrandDeals || 0 });
       for (const m of rivalTick.logMessages) logMessages.push(m);
       if (rivalTick.fansDelta !== 0) player.fans = Math.max(0, (player.fans || 0) + rivalTick.fansDelta);
       if (rivalTick.fameXpDelta !== 0) player.fameXp = Math.max(0, (player.fameXp || 0) + rivalTick.fameXpDelta);
