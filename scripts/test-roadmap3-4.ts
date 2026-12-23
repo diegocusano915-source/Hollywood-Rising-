@@ -30,7 +30,13 @@ console.log('— NPC pictures exist on disk, gender-matched —');
   const dir = path.join(process.cwd(), 'public/assets/relationships');
   const files = fs.readdirSync(dir);
   check('24 portrait files', files.length === 24, files.join(','));
-  check('all non-trivial SVG', files.every((f) => fs.statSync(path.join(dir, f)).size > 800 && fs.readFileSync(path.join(dir, f), 'utf8').includes('<svg')));
+  check('all real Pexels photos embedded (JPEG data URI, offline)', files.every((f) => {
+    const s = fs.readFileSync(path.join(dir, f), 'utf8');
+    return fs.statSync(path.join(dir, f)).size > 15000 && s.includes('<svg')
+      && s.includes('data:image/jpeg;base64,') && s.includes('Pexels License');
+  }));
+  const credits = fs.readFileSync(path.join(process.cwd(), 'NPC-PHOTO-CREDITS.md'), 'utf8');
+  check('photo credits list all 24 Pexels sources', files.every((f) => credits.includes(f)) && (credits.match(/pexels\.com\/photo\//g) || []).length === 24);
   const people = Array.from({ length: 200 }, (_, i) => generatePerson({ rng: seededRng(`pic-${i}`) }));
   check('generated portraits exist + identity consistent', people.every((p) => isIdentityConsistent(p) && fs.existsSync(path.join(process.cwd(), 'public', p.avatar))));
 }
