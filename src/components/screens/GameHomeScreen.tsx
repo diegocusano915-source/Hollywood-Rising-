@@ -40,6 +40,7 @@ import { spotlightChain, chainChoices } from '../../services/eventChains';
 import { recentNpcLifeEvents, NPC_LIFE_KIND_META } from '../../services/npcLives';
 import { INDUSTRY_GENRES, SHOCK_META, offerVolumeMultiplier, streamingIndustryMultiplier } from '../../services/industryCycles';
 import { spotlightFall, fallChoices, FALL_CAUSE_META, FALL_PHASE_META } from '../../services/fallComeback';
+import { recordProgress, nearestChase } from '../../services/legacyRecords';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -62,6 +63,8 @@ export const GameHomeScreen: React.FC = () => {
     npcLivesState,
     industryState,
     fallState,
+    legacyState,
+    legacySnapshot,
     chooseFall,
     chooseChain,
   } = useGame();
@@ -526,6 +529,35 @@ export const GameHomeScreen: React.FC = () => {
                     <p className="text-[11px] text-gray-300 mt-3">Decided. End the week — proof events (hit, award, viral interview, fan campaign) are what actually lift you out.</p>
                   )}
                   <p className="text-[10px] text-gray-500 mt-2">Falls survived {fallState.fallsSurvived} · Comebacks {fallState.comebacks} · Peak before the fall: {arc.peakFans.toLocaleString()} fans</p>
+                </div>
+              );
+            })()}
+
+            {/* LEGACY RECORDS — town records to chase (Roadmap 2.8) */}
+            {(() => {
+              const recs = recordProgress(legacySnapshot, legacyState);
+              const chase = nearestChase(legacySnapshot, legacyState);
+              const brokenCount = recs.filter((r) => r.broken).length;
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-amber-400/40 bg-gradient-to-b from-amber-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-amber-300 uppercase tracking-widest">🏆 Legacy Records</h3>
+                    <span className="text-[10px] font-black text-white bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 rounded shrink-0">{brokenCount}/{recs.length} YOURS · {legacyState.legacyPoints} PTS</span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">{chase ? `Nearest chase: ${chase.def.icon} ${chase.def.label} — you ${chase.valueText}, ${chase.def.holder} ${chase.benchmarkText} (${chase.gapText}).` : 'Every record on the board is yours. Legend status.'}</p>
+                  <div className="mt-3 space-y-2.5">
+                    {recs.map((r) => (
+                      <div key={r.def.id}>
+                        <div className="flex justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-white truncate">{r.def.icon} {r.def.label}</span>
+                          <span className={r.broken ? 'text-emerald-300 font-black shrink-0' : 'text-gray-400 shrink-0'}>{r.broken ? '👑 YOURS' : `${r.progressPct}%`}</span>
+                        </div>
+                        <div className="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden mt-1"><div className={r.broken ? 'bg-emerald-400 h-full' : 'bg-amber-400 h-full'} style={{ width: `${r.progressPct}%` }} /></div>
+                        <p className="text-[10px] text-gray-500 mt-0.5 break-words">You: {r.valueText} · Holder: {r.def.holder} {r.benchmarkText} · {r.gapText}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {legacyState.history[0] && <p className="text-[10px] text-amber-100 mt-2 break-words">Latest: {legacyState.history[0].text}</p>}
                 </div>
               );
             })()}
