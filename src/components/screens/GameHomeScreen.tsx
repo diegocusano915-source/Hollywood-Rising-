@@ -37,6 +37,7 @@ import { AnimatedCounter } from '../common/AnimatedCounter';
 import { seasonProgress, episodeNumber, DirectorSnapshot } from '../../services/invisibleDirector';
 import { EmpireService } from '../../services/empireService';
 import { spotlightChain, chainChoices } from '../../services/eventChains';
+import { recentNpcLifeEvents, NPC_LIFE_KIND_META } from '../../services/npcLives';
 
 export const GameHomeScreen: React.FC = () => {
   const {
@@ -56,6 +57,7 @@ export const GameHomeScreen: React.FC = () => {
     addToast,
     chooseDrama,
     chainState,
+    npcLivesState,
     chooseChain,
   } = useGame();
 
@@ -339,6 +341,62 @@ export const GameHomeScreen: React.FC = () => {
                     <p className="text-[11px] text-gray-300 mt-3">Stage decided. End the week — it spills into {stage?.leadsTo} next, with knock-on effects on fans, money, reputation and followers.</p>
                   )}
                   <p className="text-[10px] text-gray-500 mt-2">Chains completed {chainState.chainsCompleted} · the town remembers {chainState.memory.length} chain moment(s)</p>
+                </div>
+              );
+            })()}
+
+            {/* TOWN LIVES — NPCs live their own lives (Roadmap 2.4) */}
+            {(() => {
+              const events = recentNpcLifeEvents(npcLivesState, 5);
+              const mentors = npcLivesState.mentors || [];
+              const unavailable = npcLivesState.unavailable || [];
+              return (
+                <div className="mb-5 p-4 rounded-2xl border border-fuchsia-500/40 bg-gradient-to-b from-fuchsia-950/40 to-black/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-fuchsia-300 uppercase tracking-widest">🌆 Town Lives</h3>
+                    <span className="text-[10px] font-black text-white bg-fuchsia-500/20 border border-fuchsia-500/40 px-2 py-0.5 rounded shrink-0">
+                      {npcLivesState.totalEvents} LIVES LIVED
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 mt-1">
+                    Hollywood doesn't wait for you: NPCs marry, flop, win, retire, feud, mentor and betray each other every End Week — from their real careers.
+                  </p>
+                  {events.length === 0 ? (
+                    <p className="text-[11px] text-gray-400 mt-3">The town is quiet this week. End the week — somebody's life is about to change.</p>
+                  ) : (
+                    <div className="mt-3 space-y-2.5">
+                      {events.map((e) => {
+                        const meta = NPC_LIFE_KIND_META[e.kind];
+                        return (
+                          <div key={e.id} className="p-3 rounded-xl border border-white/10 bg-black/50">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-[11px] font-bold text-white min-w-0">{meta.icon} {e.title}</p>
+                              <span className="text-[9px] font-black text-fuchsia-200 bg-fuchsia-500/20 px-1.5 py-0.5 rounded shrink-0 uppercase">
+                                {meta.label} · W{e.week} {e.year}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-gray-400 mt-1">Cause: {e.cause}.</p>
+                            <p className="text-[10px] text-fuchsia-100 mt-0.5">→ {e.consequence}.</p>
+                            <p className="text-[10px] text-gray-500 mt-1 break-words">
+                              {e.npcHandle || e.npcName}{e.otherHandle ? ` · ${e.otherHandle}` : e.otherName ? ` · ${e.otherName}` : ''}
+                              {e.playerLinked && <span className="ml-2 text-amber-300 font-black">★ YOUR STORY</span>}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {mentors.length > 0 && (
+                    <p className="text-[10px] text-emerald-200 mt-3 break-words">
+                      🧭 Mentors in town: {mentors.slice(0, 3).map((m) => `${m.name} → ${m.menteeName}${m.playerLinked ? ' (you)' : ''}`).join(' · ')}
+                    </p>
+                  )}
+                  {unavailable.length > 0 && (
+                    <p className="text-[10px] text-gray-400 mt-1 break-words">
+                      Off the board: {unavailable.slice(0, 3).map((u) => `${u.name} (${u.reason.toLowerCase()})`).join(' · ')}
+                    </p>
+                  )}
+                  <p className="text-[10px] text-gray-500 mt-2">Nothing here invents your fame — player-linked lives only come from real connections: a signed agent, a booked co-star, a career that has started.</p>
                 </div>
               );
             })()}
