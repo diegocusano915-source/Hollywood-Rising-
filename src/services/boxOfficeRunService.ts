@@ -112,6 +112,8 @@ export interface AdvanceContext {
   holiday?: boolean;
   awardBump?: boolean;
   pvodActive?: boolean;
+  /** Industry Cycles (Roadmap 2.5): genre/macro demand multiplier. */
+  demandMultiplier?: number;
 }
 
 export interface ChartEntryInput {
@@ -329,6 +331,7 @@ export function advanceRunWeek(state: RunState, ctx: AdvanceContext = {}): RunSt
     let pta = openingPta(state) * variance;
     if (ctx.holiday) pta *= 1.15;
     pta *= 1 - 0.20 * competition;
+    pta *= clamp(ctx.demandMultiplier ?? 1, 0.6, 1.4);
     state.pta = round$(pta);
     domestic = round$(state.screens * state.pta);
     state.opening.actuals = domestic;
@@ -350,6 +353,7 @@ export function advanceRunWeek(state: RunState, ctx: AdvanceContext = {}): RunSt
       retention = clamp(retention, 0.60, 0.75); // -25..-40%
     }
     retention *= 1 - 0.25 * competition;
+    retention *= clamp(ctx.demandMultiplier ?? 1, 0.6, 1.4);
     if (ctx.holiday) retention *= 1.18;
     if (ctx.awardBump) {
       // Award bump scales with the gross it lands on, never a flat amount.

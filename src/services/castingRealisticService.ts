@@ -64,6 +64,9 @@ export interface CastingProject {
   /** 0-100. A demanding director raises the acting bar slightly. */
   directorQuality?: number;
   franchise?: boolean;
+  /** Industry Cycles (Roadmap 2.5): genre demand / strike / AI delta. */
+  industryDelta?: number;
+  industryNote?: string;
 }
 
 export interface Rival {
@@ -365,6 +368,9 @@ function evaluateCore(
 
   let playerScore = scoreFor(fit, player.acting, player.fameXp, required, noise());
   const specialtyMatch = !!agent?.specialtyGenre && eq(agent.specialtyGenre, project.genre);
+  if (project.industryDelta) {
+    playerScore = round1(clamp(playerScore + project.industryDelta, 0, 100));
+  }
   if (agent) {
     // Access + specialty are real, small, and stated in the reasons.
     playerScore = round1(clamp(
@@ -406,6 +412,8 @@ function evaluateCore(
       ? `Age ${project.playerAge} sits inside the character's ${lo}-${hi} range.`
       : `Age ${project.playerAge} is outside the character's ${lo}-${hi} range.`);
   }
+  if (project.industryDelta) reasons.push(
+    project.industryNote || `Industry cycle: ${project.genre} demand ${project.industryDelta > 0 ? '+' : ''}${project.industryDelta} submission score.`);
   if (specialtyMatch && agent) reasons.push(
     `${agent.name} specialises in ${agent.specialtyGenre}: +4 submission score.`);
   if (topRival) reasons.push(

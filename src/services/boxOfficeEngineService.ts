@@ -711,7 +711,9 @@ export class BoxOfficeEngineService {
   public static processEndWeek(
     currentWeek: number,
     currentYear: number,
-    playerReleasedMovies: ReleasedMovie[] = []
+    playerReleasedMovies: ReleasedMovie[] = [],
+    // Industry Cycles (Roadmap 2.5): genre/macro demand per film.
+    industryMultiplier?: (genres: string[]) => number
   ): BoxOfficeState {
     const state = this.getState();
     if (state.lastProcessedWeek === currentWeek && state.lastProcessedYear === currentYear && (state as any).processedOnce) {
@@ -801,7 +803,7 @@ export class BoxOfficeEngineService {
       if ((item as any).isFirstWeek === true) {
         (item as any).isFirstWeek = false;
         item.movement = 'NEW';
-        if (!(item as any).runState) applyRun(item, advanceRunWeek(ensureRun(item, currentWeek, currentYear), { holiday, competition }));
+        if (!(item as any).runState) applyRun(item, advanceRunWeek(ensureRun(item, currentWeek, currentYear), { holiday, competition, demandMultiplier: industryMultiplier ? industryMultiplier(item.genres || []) : 1 }));
         return;
       }
       if (!item.inTheaters && awardBoost <= 0) { item.weeklyGross = 0; return; }
@@ -810,7 +812,7 @@ export class BoxOfficeEngineService {
       (item as any).previousWeeklyGross = item.weeklyGross || 0;
       const expansion = (item as any).expansionWeeksLeft > 0;
       if (expansion) (item as any).expansionWeeksLeft -= 1;
-      advanceRunWeek(run, { holiday, competition, awardBump: awardBoost > 0, pvodActive: run.pvodActive });
+      advanceRunWeek(run, { holiday, competition, awardBump: awardBoost > 0, pvodActive: run.pvodActive, demandMultiplier: industryMultiplier ? industryMultiplier(item.genres || []) : 1 });
       if (expansion && run.weeklyLog.length) {
         // Theater expansion: extra screens bought real extra gross this week
         const last = run.weeklyLog[run.weeklyLog.length - 1];
