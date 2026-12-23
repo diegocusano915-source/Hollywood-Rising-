@@ -194,6 +194,42 @@ export interface Player {
   sequelLeverage?: number;
   publicReputation?: number; // 0-100
   criticReputation?: number; // 0-100
+  /** Roadmap 3 #4 dynasty: family tree, will, invisible lifespan, heir. */
+  dynasty?: DynastyState;
+}
+
+export interface DynastyState {
+  generation: number;
+  /** Invisible lifespan endpoint (80-95) — never shown in UI. */
+  deathAge: number;
+  willFinalized?: boolean;
+  willFinalizedWeek?: number;
+  willFinalizedYear?: number;
+  heirChildId?: string;
+  /** childId -> percent of estate (should total 100 when finalized). */
+  shares?: Record<string, number>;
+  ancestors?: Array<{ name: string; generation: number; ageAtDeath: number; year: number }>;
+  siblings?: string[];
+  ended?: boolean;
+}
+
+export interface WeddingPlan {
+  hall: string;
+  reception: string;
+  guestsInvited: number;
+  ringStyle: string;
+  dressStyle: string;
+  giftRegistry: string;
+  guestsAttended?: number;
+  giftsReceived?: number;
+  totalCost?: number;
+}
+
+export interface RelationshipMessage {
+  id: string;
+  from: 'player' | 'npc';
+  text: string;
+  absWeek: number;
 }
 
 export interface DatingProfile {
@@ -684,6 +720,16 @@ export interface NpcProfile {
   childSupportWeekly?: number;
   divorceSettlementPaid?: number;
   coStarProjectTitle?: string;
+  // --- Roadmap 3 #4 relationship rebuild ---
+  /** Abs week the match happened — drives ~1yr engagement / ~2yr marriage. */
+  togetherSinceAbsWeek?: number;
+  engagedAbsWeek?: number;
+  marriedAbsWeek?: number;
+  superLiked?: boolean;
+  messages?: RelationshipMessage[];
+  weddingPlan?: WeddingPlan;
+  /** Partner career headline from the weekly tick. */
+  careerHeadline?: string;
 }
 
 export interface GiftItem {

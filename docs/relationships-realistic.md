@@ -11,10 +11,12 @@ always cloned Aria Vance. Interested guaranteed a match in a corrupted
 Identity is generated once, in order: **gender → name from that gender's pool
 → portrait from that gender's pool**, plus age, career, personality, traits,
 values, fame tier, orientation, career level and weekly income.
-Portraits are original fictional SVG illustrations in
-`public/assets/relationships/` (`female-01..12.svg`, `male-01..12.svg`) —
-licensing-safe and replaceable by filename; the filename encodes portrait
-gender so consistency is machine-checkable. Invariant test: 10,000
+Portraits are real photos from Pexels (Pexels License, free commercial
+use, attribution not required — see `NPC-PHOTO-CREDITS.md`), cropped/
+resized to 600x750, JPEG-optimized and embedded base64 inside
+`public/assets/relationships/` (`female-01..12.svg`, `male-01..12.svg`)
+so the game stays fully offline (~1.1 MB total); the filename encodes
+portrait gender so consistency is machine-checkable. Invariant test: 10,000
 generations, 0 name/gender/avatar mismatches. The same generator/portrait
 registry fixes agents, managers, the celebrity pool and the award actor pool.
 Player dating preference filters the pool; refresh excludes existing names.
