@@ -11,7 +11,8 @@ import { useGame } from '../../context/GameContext';
 import { X, Heart, XCircle, Gift, Scale, Crown, Baby, ChevronLeft } from 'lucide-react';
 import { GIFT_ITEMS, generateNpcProfiles } from '../../database/storageService';
 import { Gender, GiftItem, NpcProfile, PrenupTerms } from '../../types/game';
-import { RelationshipEngine, RELATIONSHIP_ACTIVITIES, CONVERSATION_TOPICS, SCHOOL_WEEKLY_COST, SCHOOL_EFFECT, WEDDING_VENUES } from '../../services/relationshipService';
+import { RelationshipEngine, RELATIONSHIP_ACTIVITIES, CONVERSATION_TOPICS, SCHOOL_WEEKLY_COST, SCHOOL_EFFECT, WEDDING_VENUES, WEDDING_HALLS, WEDDING_RECEPTIONS, RING_STYLES, DRESS_STYLES, GIFT_REGISTRIES, ENGAGEMENT_WEEKS, MARRIAGE_WEEKS, KIDS_AFTER_MARRIAGE_WEEKS, MAX_CHILDREN } from '../../services/relationshipService';
+import { NetworkService, getWealthBreakdown } from '../../services/networkService';
 
 const STAGE_LADDER = ['Acquaintance', 'Friend', 'Close Friend', 'Dating', 'Exclusive', 'Partner', 'Engaged', 'Married'] as const;
 
@@ -50,6 +51,11 @@ export const RelationshipsModal: React.FC = () => {
     status: 'NOT_STARTED',
   });
 
+  const [chatText, setChatText] = useState('');
+  const [plan, setPlan] = useState({ hall: 'Beverly Ballroom', reception: 'Classic Banquet', guestsInvited: 120, ringStyle: 'Diamond Solitaire', dressStyle: 'Designer Couture', giftRegistry: 'Home & Living' });
+  const [heirId, setHeirId] = useState('');
+  const [equalShares, setEqualShares] = useState(true);
+
   // pregnancy form
   const [babyName, setBabyName] = useState('');
   const [babyGender, setBabyGender] = useState<'Male' | 'Female' | 'Non-Binary'>('Female');
@@ -70,11 +76,17 @@ export const RelationshipsModal: React.FC = () => {
   };
 
   // ---------- actions ----------
-  const handleMatch = (c: NpcProfile) => {
+  const handleMatch = (c: NpcProfile, superLike = false) => {
+    if (superLike && (player.energy || 0) < 10) { showFb('Super Like costs 10⚡ — rest first.', false); return; }
     const res = RelationshipEngine.processMatchAttempt(player, c, {
       hasSpouse: relationships.some((r) => r.stage === 'Married' || r.stage === 'Family'),
       hasPartner: relationships.some((r) => ['Exclusive', 'Partner', 'Engaged'].includes(r.stage)),
+      superLike,
     });
+    if (superLike && res.status === 'ACCEPTED') {
+      updateNpc(res.updatedNpc, { energy: Math.max(0, (player.energy || 0) - 10) });
+      setSelectedNpcId(c.id); setTab('TALK'); showFb(res.message); return;
+    }
     if (res.status === 'ACCEPTED') { updateNpc(res.updatedNpc); setSelectedNpcId(c.id); }
     else {
       const fresh = generateNpcProfiles(1, { preference: player.datingProfile?.preference, excludeNames: relationships.map((r) => r.name) })[0];
@@ -157,6 +169,7 @@ export const RelationshipsModal: React.FC = () => {
     const res = RelationshipEngine.hostWedding(player, selectedNpc, venue, {
       hasSpouse: relationships.some((r) => r.id !== selectedNpc.id && (r.stage === 'Married' || r.stage === 'Family')),
       socialFollowers: game.socialFollowers || 0,
+      plan,
     });
     showFb(res.message, res.success);
     if (res.success && res.updatedNpc) updateNpc(res.updatedNpc, res.updatedPlayer);
@@ -172,7 +185,9 @@ export const RelationshipsModal: React.FC = () => {
   const handleDivorce = () => {
     if (!selectedNpc) return;
     if (!window.confirm(`Divorce ${selectedNpc.name}? Settlement honours your prenup (${selectedNpc.prenupTerms?.status || 'none'}); custody/support apply if you have kids.`)) return;
-    const res = RelationshipEngine.processDivorce(player, selectedNpc, { socialFollowers: game.socialFollowers || 0 });
+    let assets = player.money;
+    try { assets = Math.max(player.money, getWealthBreakdown(NetworkService.getState(), player.money).total); } catch { /* cash only */ }
+    const res = RelationshipEngine.processDivorce(player, selectedNpc, { socialFollowers: game.socialFollowers || 0, assets });
     showFb(res.message, res.success);
     if (res.success && res.updatedNpc) updateNpc(res.updatedNpc, res.updatedPlayer);
   };
@@ -196,7 +211,7 @@ export const RelationshipsModal: React.FC = () => {
   if (!player.datingProfile?.created) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/90 backdrop-blur-md">
-        <div className="w-full max-w-sm rounded-3xl border border-rose-500/30 p-6 text-center space-y-4" style={{ background: 'linear-gradient(170deg,#1a0f18,#0d0710)' }}>
+        <div className="w-full max-w-2xl rounded-3xl border border-rose-500/30 p-6 text-center space-y-4" style={{ background: 'linear-gradient(170deg,#1a0f18,#0d0710)' }}>
           <div className="w-16 h-16 mx-auto rounded-3xl bg-rose-500/15 border-2 border-rose-500/40 flex items-center justify-center">
             <Heart className="w-8 h-8 text-rose-400 fill-current animate-bounce" />
           </div>
@@ -255,7 +270,7 @@ export const RelationshipsModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 md:p-4 bg-black/90 backdrop-blur-md">
-      <div className="w-full max-w-md max-h-[94vh] rounded-3xl overflow-hidden flex flex-col border border-rose-500/25" style={{ background: 'linear-gradient(170deg,#1a0f18,#0d0710)' }}>
+      <div className="w-full max-w-3xl h-[96vh] max-h-[96vh] rounded-3xl overflow-hidden flex flex-col border border-rose-500/25" style={{ background: 'linear-gradient(170deg,#1a0f18,#0d0710)' }}>
         {/* header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-black/40">
           <div className="flex items-center gap-2.5">
@@ -308,7 +323,7 @@ export const RelationshipsModal: React.FC = () => {
                 const comp = breakdown.score;
                 return (
                   <div className="rounded-2xl overflow-hidden border border-white/12">
-                    <div className="h-64 relative" style={{ background: 'linear-gradient(150deg,#2d1a26,#140a10)' }}>
+                    <div className="h-[52vh] min-h-80 relative" style={{ background: 'linear-gradient(150deg,#2d1a26,#140a10)' }}>
                       <img src={prep.avatar} alt="" className="w-full h-full object-cover opacity-80" />
                       <div className="absolute top-3 right-3 w-14 h-14 rounded-full flex items-center justify-center" style={{ background: `conic-gradient(#f43f5e 0deg ${Math.round((comp / 100) * 360)}deg, rgba(255,255,255,0.15) ${Math.round((comp / 100) * 360)}deg 360deg)` }}>
                         <span className="w-11 h-11 rounded-full bg-[#1a0f18] flex flex-col items-center justify-center">
@@ -350,11 +365,12 @@ export const RelationshipsModal: React.FC = () => {
                         <button onClick={() => handlePass(prep)} className="w-12 h-12 rounded-full bg-white/8 border border-white/15 flex items-center justify-center cursor-pointer hover:bg-white/15">
                           <XCircle className="w-5 h-5 text-gray-400" />
                         </button>
+                        <button onClick={() => handleMatch(prep, true)} title="Super Like (10⚡, +25% match chance)" className="w-12 h-12 rounded-full bg-amber-400 flex items-center justify-center cursor-pointer hover:scale-110 transition-transform text-black text-lg font-black shadow-lg shadow-amber-500/40">★</button>
                         <button onClick={() => handleMatch(prep)} className="h-12 px-6 rounded-full flex items-center gap-2 cursor-pointer bg-rose-400 shadow-lg shadow-rose-500/40 hover:scale-105 transition-transform text-white text-xs font-black">
                           <Heart className="w-5 h-5 fill-current" /> Ask on a date
                         </button>
                       </div>
-                      <p className="text-[6.5px] text-gray-600 text-center">TRAITS + FIT FIXED PER PERSON — SAME VALUES INSIDE THE MATCH ROLL · DECLINES ARE REAL</p>
+                      <p className="text-[6.5px] text-gray-600 text-center">★ SUPER LIKE = 10⚡, +25% MATCH CHANCE · DECLINES ARE REAL · PORTRAIT, NAME & GENDER ALWAYS MATCH</p>
                       <p className="text-[8px] text-gray-400 bg-white/[0.03] border border-white/10 rounded-xl px-2.5 py-2">Family: {partner&&partner.stage==='Married'?`married to ${partner.name}`:'single'} · {partner?.children?.length?`${partner.children.length} kid(s)`:'no kids yet'} · prenup available before marriage</p>
                     </div>
                   </div>
@@ -388,7 +404,7 @@ export const RelationshipsModal: React.FC = () => {
                             {npc.pregnancy && <span className="text-[6px] font-black bg-amber-400/15 text-amber-300 border border-amber-400/30 px-1.5 py-0.5 rounded-full shrink-0">🤰 {npc.pregnancy.weeksUntilBirth}WK</span>}
                           </div>
                           <span className="text-[6.5px] font-black uppercase tracking-wider block" style={{ color: npc.stage === 'Married' ? '#f5b942' : '#fb7185' }}>
-                            {npc.stage} · {npc.weeksInCurrentStage || 0} WKS{npc.children?.length ? ` · ${npc.children.length} kid${npc.children.length > 1 ? 's' : ''}` : ''}
+                            {RelationshipEngine.stageLabel(npc)} · together {RelationshipEngine.weeksTogether(player, npc)} wks · {npc.weeksInCurrentStage || 0} WKS in stage{npc.children?.length ? ` · ${npc.children.length} kid${npc.children.length > 1 ? 's' : ''}` : ''}
                           </span>
                           <div className="flex gap-2 mt-1">
                             <span className="flex-1 h-[3px] rounded-full bg-white/10 overflow-hidden"><i className="block h-full bg-rose-500" style={{ width: `${npc.relationshipLevel || 0}%` }} /></span>
@@ -496,6 +512,34 @@ export const RelationshipsModal: React.FC = () => {
           {tab === 'TALK' && (
             !selectedNpc ? <p className="text-center text-[10px] text-gray-500 py-10">Select a person in My People first.</p> : (
               <div className="space-y-2">
+                <div className="rounded-2xl border border-white/10 bg-black/50 p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <img src={selectedNpc.avatar} alt="" className="w-10 h-10 rounded-full object-cover border-2 border-rose-400/60" />
+                    <div><b className="text-[11px] text-white block">{selectedNpc.name}</b>
+                    <span className="text-[7px] text-gray-500">{RelationshipEngine.stageLabel(selectedNpc)} · {selectedNpc.occupation}</span></div>
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                    {(selectedNpc.messages || []).length === 0 && <p className="text-[8.5px] text-gray-500 text-center py-3">Say hello — messages are saved in this thread.</p>}
+                    {(selectedNpc.messages || []).map((m) => (
+                      <div key={m.id} className={`flex ${m.from === 'player' ? 'justify-end' : 'justify-start'}`}>
+                        <span className={`max-w-[80%] px-3 py-2 rounded-2xl text-[9.5px] leading-snug ${m.from === 'player' ? 'bg-rose-500 text-white rounded-br-sm' : 'bg-white/10 text-gray-100 rounded-bl-sm'}`}>{m.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder={`Message ${selectedNpc.name.split(' ')[0]}…`}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && chatText.trim()) { const r = RelationshipEngine.sendMessage(player, selectedNpc, chatText); updateNpc(r.updatedNpc); setChatText(''); } }}
+                      className="flex-1 p-2.5 rounded-full bg-black/60 border border-white/15 text-white text-[10px] outline-none" />
+                    <button onClick={() => { if (!chatText.trim()) return; const r = RelationshipEngine.sendMessage(player, selectedNpc, chatText); updateNpc(r.updatedNpc); setChatText(''); }}
+                      className="px-4 rounded-full bg-rose-500 text-white text-[10px] font-black cursor-pointer">SEND</button>
+                  </div>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {['Coffee this week?', 'You were amazing in your last project', 'Sorry, filming ate my week', 'Dinner Friday?'].map((q) => (
+                      <button key={q} onClick={() => { const r = RelationshipEngine.sendMessage(player, selectedNpc, q); updateNpc(r.updatedNpc); }}
+                        className="px-2.5 py-1.5 rounded-full bg-white/5 border border-white/15 text-gray-300 text-[8px] font-bold cursor-pointer">{q}</button>
+                    ))}
+                  </div>
+                </div>
                 <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-3">
                   <div className="flex justify-between items-center mb-1.5">
                     <b className="text-[10px] text-rose-300">💬 TALKING TO {selectedNpc.name.toUpperCase()}</b>
@@ -578,17 +622,23 @@ export const RelationshipsModal: React.FC = () => {
                     { label: `Weeks together (8+ as Partner / 12+ as Exclusive)`, ok: (selectedNpc.weeksInCurrentStage || 0) >= (selectedNpc.stage === 'Partner' ? 8 : 12), val: `${selectedNpc.weeksInCurrentStage || 0}` },
                     { label: 'Affinity 80+', ok: (selectedNpc.relationshipLevel || 0) >= 80, val: `${selectedNpc.relationshipLevel || 0}` },
                     { label: 'Trust 75+', ok: (selectedNpc.trustLevel || 0) >= 75, val: `${selectedNpc.trustLevel || 0}` },
-                    { label: 'Prenup agreed', ok: selectedNpc.prenupTerms?.status === 'AGREED' },
+                    { label: `Together ~1 year (${ENGAGEMENT_WEEKS} wks)`, ok: RelationshipEngine.weeksTogether(player, selectedNpc) >= ENGAGEMENT_WEEKS, val: `${RelationshipEngine.weeksTogether(player, selectedNpc)}/${ENGAGEMENT_WEEKS}` },
+                    { label: 'Prenup agreed or skipped', ok: ['AGREED', 'SKIPPED'].includes(selectedNpc.prenupTerms?.status || '') },
                   ].map((g) => (
                     <div key={g.label} className="flex justify-between text-[8.5px]">
                       <span className="text-gray-400">{g.label}</span>
                       <b className={`font-mono ${g.ok ? 'text-emerald-400' : 'text-rose-400'}`}>{g.ok ? '✓' : '✕'} {g.val || ''}</b>
                     </div>
                   ))}
-                  <div>
-                    <input type="range" min={10000} max={250000} step={5000} value={ringCost} onChange={(e) => setRingCost(Number(e.target.value))} className="w-full accent-rose-400" />
-                    <p className="text-[8px] text-amber-300 font-black text-center">💍 ${ringCost.toLocaleString()} ring</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {Object.entries(RING_STYLES).map(([style, price]) => (
+                      <button key={style} onClick={() => { setRingCost(price); setPlan({ ...plan, ringStyle: style }); }}
+                        className={`py-2 rounded-lg text-[8px] font-black cursor-pointer border ${plan.ringStyle === style ? 'bg-amber-400 text-black border-amber-300' : 'bg-white/5 text-gray-300 border-white/15'}`}>
+                        💍 {style}<br />${price.toLocaleString()}
+                      </button>
+                    ))}
                   </div>
+                  <p className="text-[8px] text-amber-300 font-black text-center">{plan.ringStyle} — ${ringCost.toLocaleString()}</p>
                   <button onClick={handlePropose} className="w-full py-2.5 rounded-lg bg-gradient-to-r from-rose-500 to-rose-700 text-white text-[9px] font-black cursor-pointer">PROPOSE</button>
                 </div>
 
@@ -603,12 +653,29 @@ export const RelationshipsModal: React.FC = () => {
                     <span className="text-gray-400">Weeks engaged (4+)</span>
                     <b className={`font-mono ${(selectedNpc.weeksInCurrentStage || 0) >= 4 && selectedNpc.stage === 'Engaged' ? 'text-emerald-400' : 'text-rose-400'}`}>{selectedNpc.stage === 'Engaged' ? `${selectedNpc.weeksInCurrentStage || 0}/4` : '—'}</b>
                   </div>
-                  <select value={venue} onChange={(e) => setVenue(e.target.value as any)} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
-                    <option value="Church">Church ($10,000)</option>
-                    <option value="Beach">Malibu Beach ($25,000)</option>
-                    <option value="Luxury Hotel">Ritz-Carlton Gala ($50,000)</option>
-                    <option value="Private Estate">Bel-Air Mansion ($100,000)</option>
+                  <div className="flex justify-between text-[8.5px]">
+                    <span className="text-gray-400">Together ~2 years ({MARRIAGE_WEEKS} wks)</span>
+                    <b className={`font-mono ${RelationshipEngine.weeksTogether(player, selectedNpc) >= MARRIAGE_WEEKS ? 'text-emerald-400' : 'text-rose-400'}`}>{RelationshipEngine.weeksTogether(player, selectedNpc)}/{MARRIAGE_WEEKS}</b>
+                  </div>
+                  <label className="text-[7px] font-black text-gray-500 block">WEDDING HALL</label>
+                  <select value={plan.hall} onChange={(e) => setPlan({ ...plan, hall: e.target.value })} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
+                    {Object.entries(WEDDING_HALLS).map(([h, v]) => <option key={h} value={h}>{h} — ${v.cost.toLocaleString()} · holds {v.capacity}</option>)}
                   </select>
+                  <label className="text-[7px] font-black text-gray-500 block">RECEPTION</label>
+                  <select value={plan.reception} onChange={(e) => setPlan({ ...plan, reception: e.target.value })} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
+                    {Object.entries(WEDDING_RECEPTIONS).map(([r, v]) => <option key={r} value={r}>{r} — ${v.perGuest}/guest</option>)}
+                  </select>
+                  <label className="text-[7px] font-black text-gray-500 block">GUESTS INVITED: {plan.guestsInvited}</label>
+                  <input type="range" min={20} max={WEDDING_HALLS[plan.hall]?.capacity || 250} step={10} value={plan.guestsInvited} onChange={(e) => setPlan({ ...plan, guestsInvited: Number(e.target.value) })} className="w-full accent-amber-400" />
+                  <label className="text-[7px] font-black text-gray-500 block">DRESS / SUIT</label>
+                  <select value={plan.dressStyle} onChange={(e) => setPlan({ ...plan, dressStyle: e.target.value })} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
+                    {Object.entries(DRESS_STYLES).map(([d, v]) => <option key={d} value={d}>{d} — ${v.toLocaleString()}</option>)}
+                  </select>
+                  <label className="text-[7px] font-black text-gray-500 block">GIFT REGISTRY</label>
+                  <select value={plan.giftRegistry} onChange={(e) => setPlan({ ...plan, giftRegistry: e.target.value })} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
+                    {GIFT_REGISTRIES.map((g) => <option key={g} value={g}>{g}</option>)}
+                  </select>
+                  <p className="text-[9px] text-amber-300 font-black text-center">Total plan: ${RelationshipEngine.weddingPlanCost(plan).toLocaleString()} · guests bring gifts back</p>
                   <button onClick={handleWedding} className="w-full py-2.5 rounded-lg bg-amber-400 text-black text-[9px] font-black cursor-pointer">HOST WEDDING</button>
                 </div>
               </div>
@@ -639,7 +706,7 @@ export const RelationshipsModal: React.FC = () => {
                 ) : (
                   <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-3 space-y-2">
                     <b className="text-[10px] text-rose-300 block">🍼 TRY FOR A BABY — {partner.name}</b>
-                    <p className="text-[7.5px] text-gray-500 leading-relaxed">Conception is a real roll (higher affinity = higher odds). Pregnancy lasts 36-40 weeks, then the birth happens automatically.</p>
+                    <p className="text-[7.5px] text-gray-500 leading-relaxed">Conception is a real roll (higher affinity = higher odds). Kids unlock after ~1 year of marriage, max 5. Pregnancy lasts 36-40 weeks, then the birth happens automatically.</p>
                     <input value={babyName} onChange={(e) => setBabyName(e.target.value)} placeholder="Baby name (optional — auto-named if blank)"
                       className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] outline-none" />
                     <select value={babyGender} onChange={(e) => setBabyGender(e.target.value as any)} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
@@ -656,9 +723,55 @@ export const RelationshipsModal: React.FC = () => {
                     Net {RelationshipEngine.familyWeeklyEconomics(partner).moneyDelta >= 0 ? '+' : ''}${RelationshipEngine.familyWeeklyEconomics(partner).moneyDelta.toLocaleString()}/week · {partner.name} still works as {partner.occupation}
                   </p>
                 </div>
+                {/* family tree + will / dynasty */}
+                <div className="rounded-2xl border border-amber-400/25 bg-black/40 p-3 space-y-2">
+                  <b className="text-[9px] font-black text-amber-300 tracking-wider block">🌳 FAMILY TREE — GENERATION {player.dynasty?.generation || 1}</b>
+                  {(player.dynasty?.ancestors || []).map((a) => (
+                    <p key={a.generation} className="text-[8px] text-gray-500 text-center">🕊️ {a.name} (gen {a.generation}, passed at {a.ageAtDeath}, {a.year})</p>
+                  ))}
+                  <div className="flex justify-center gap-3 items-center">
+                    <div className="text-center"><img src={player.avatarUrl || partner.avatar} alt="" className="w-12 h-12 rounded-full object-cover border-2 border-amber-400/60 mx-auto" /><b className="text-[8px] text-white block">{player.firstName} {player.lastName}</b><span className="text-[6.5px] text-gray-500">age {player.age}</span></div>
+                    <span className="text-rose-400">♥</span>
+                    <div className="text-center"><img src={partner.avatar} alt="" className="w-12 h-12 rounded-full object-cover border-2 border-rose-400/60 mx-auto" /><b className="text-[8px] text-white block">{partner.name}</b><span className="text-[6.5px] text-gray-500">{partner.occupation}</span></div>
+                  </div>
+                  {(partner.children || []).length > 0 && <div className="w-px h-4 bg-amber-400/50 mx-auto" />}
+                  <div className="flex justify-center gap-2 flex-wrap">
+                    {(partner.children || []).map((c) => (
+                      <div key={c.id} className="text-center px-2 py-1.5 rounded-xl bg-white/[0.04] border border-white/10">
+                        <b className="text-[8.5px] text-white block">{c.name}</b>
+                        <span className="text-[6.5px] text-gray-500">age {c.age} · {c.schoolType}</span>
+                        {player.dynasty?.heirChildId === c.id && <span className="text-[6.5px] text-amber-300 font-black block">👑 HEIR</span>}
+                      </div>
+                    ))}
+                  </div>
+                  {(partner.children || []).length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <b className="text-[8px] font-black text-gray-400 block">📜 WILL {player.dynasty?.willFinalized ? '— FINALIZED ✓' : '— NOT FINALIZED (kids may fight over property)'}</b>
+                      <select value={heirId || player.dynasty?.heirChildId || ''} onChange={(e) => setHeirId(e.target.value)} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
+                        <option value="">Choose heir…</option>
+                        {(partner.children || []).map((c) => <option key={c.id} value={c.id}>{c.name} (age {c.age})</option>)}
+                      </select>
+                      <label className="flex items-center gap-2 text-[8.5px] text-gray-300 cursor-pointer">
+                        <input type="checkbox" checked={equalShares} onChange={(e) => setEqualShares(e.target.checked)} className="accent-amber-400" />
+                        Equal shares for all kids {equalShares ? '' : '(heir gets 60%, rest split)'}
+                      </label>
+                      <button onClick={() => {
+                        const kids = partner.children || [];
+                        const heir = heirId || player.dynasty?.heirChildId || kids[0]?.id;
+                        const shares: Record<string, number> = {};
+                        kids.forEach((c) => { shares[c.id] = equalShares ? 100 / kids.length : (c.id === heir ? 60 : 40 / Math.max(1, kids.length - 1)); });
+                        const res = RelationshipEngine.finalizeWill(player, heir, shares);
+                        showFb(res.message, res.success);
+                        if (res.success && res.updatedPlayer) updateSave({ ...saveData, player: { ...saveData.player, ...res.updatedPlayer } });
+                      }} className="w-full py-2.5 rounded-lg bg-amber-400 text-black text-[9px] font-black cursor-pointer">FINALIZE WILL WITH LAWYER ($5,000)</button>
+                      <p className="text-[7px] text-gray-600">When your time comes, your heir takes over the family tree and continues the dynasty.</p>
+                    </div>
+                  )}
+                </div>
+
                 {/* children list */}
                 <div className="rounded-2xl border border-white/10 bg-black/40 p-3 space-y-1.5">
-                  <b className="text-[9px] font-black text-gray-400 tracking-wider block">YOUR CHILDREN ({partner.children?.length || 0})</b>
+                  <b className="text-[9px] font-black text-gray-400 tracking-wider block">YOUR CHILDREN ({partner.children?.length || 0}/{MAX_CHILDREN}) — kids after ~1yr married</b>
                   {(partner.children || []).length === 0 ? <p className="text-[8px] text-gray-600">No children yet.</p> :
                     (partner.children || []).map((child) => (
                       <div key={child.id} className="flex justify-between items-center rounded-lg bg-white/[0.03] border border-white/8 px-2.5 py-2">

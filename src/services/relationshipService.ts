@@ -7,7 +7,7 @@
  * Dynamic Conversations, Events, Arguments, Breakups, Engagement, Prenup, Marriage, Family & History.
  */
 
-import { NpcProfile, NpcTrait, RelationshipStage, RelationshipHistoryEvent, PrenupTerms, ChildRecord, Player } from '../types/game';
+import { NpcProfile, NpcTrait, RelationshipStage, RelationshipHistoryEvent, PrenupTerms, ChildRecord, Player, WeddingPlan, DynastyState } from '../types/game';
 import { Rng, seededRng, repairNpcIdentity, preferenceAllows } from './personGeneratorService';
 import { scaleFameXp } from './fameService';
 
@@ -187,6 +187,30 @@ export const WEDDING_VENUES = {
 } as const;
 export type WeddingVenue = keyof typeof WEDDING_VENUES;
 
+/** Roadmap 3 #4 wedding planner — hall, reception, rings, dress, registry. */
+export const WEDDING_HALLS: Record<string, { cost: number; capacity: number; buzz: number }> = {
+  'Garden Chapel': { cost: 8000, capacity: 80, buzz: 0.4 },
+  'Beverly Ballroom': { cost: 35000, capacity: 250, buzz: 0.9 },
+  'Malibu Cliff Estate': { cost: 75000, capacity: 400, buzz: 1.3 },
+  'Studio Backlot Premiere Hall': { cost: 120000, capacity: 800, buzz: 1.7 },
+};
+export const WEDDING_RECEPTIONS: Record<string, { perGuest: number; buzz: number }> = {
+  'Intimate Dinner': { perGuest: 120, buzz: 0.3 },
+  'Classic Banquet': { perGuest: 280, buzz: 0.7 },
+  'Hollywood Gala Reception': { perGuest: 650, buzz: 1.2 },
+};
+export const RING_STYLES: Record<string, number> = {
+  'Classic Gold Band': 10000, 'Diamond Solitaire': 50000, 'Vintage Emerald': 85000, 'Red-Carpet Statement': 200000,
+};
+export const DRESS_STYLES: Record<string, number> = {
+  'Elegant Classic': 5000, 'Designer Couture': 40000, 'Custom Atelier Gown': 110000, 'Sharp Tailored Suit': 15000,
+};
+export const GIFT_REGISTRIES = ['Home & Living', 'Luxury Travel Fund', 'Charity Gala Fund', 'Studio Equipment Fund'] as const;
+export const MAX_CHILDREN = 5;
+export const ENGAGEMENT_WEEKS = 52;   // ~1 year together before engagement
+export const MARRIAGE_WEEKS = 104;    // ~2 years together before marriage
+export const KIDS_AFTER_MARRIAGE_WEEKS = 52; // kids after ~1 year married
+
 export const SCHOOL_WEEKLY_COST: Record<ChildRecord['schoolType'], number> = {
   'Public School': 60, 'Private School': 650, 'Boarding School': 1400, University: 1100,
 };
@@ -223,6 +247,24 @@ export class RelationshipEngine {
   public static chemistry(player: Player, npc: NpcProfile): number {
     const rng = seededRng(`chem:${player.id || player.firstName}:${npc.id}:${npc.name}`);
     return clamp(15 + rng() * 80);
+  }
+
+  /** Weeks together from match date; legacy saves fall back to history/stage. */
+  public static weeksTogether(player: Player, npc: NpcProfile): number {
+    const now = absWeek(player);
+    if (npc.togetherSinceAbsWeek !== undefined) return Math.max(0, now - npc.togetherSinceAbsWeek);
+    const first = (npc.history || [])[0]?.timestamp?.match(/Week (\d+), Year (\d+)/);
+    if (first) return Math.max(0, now - (Number(first[2]) * 52 + Number(first[1])));
+    return npc.weeksInCurrentStage || 0;
+  }
+
+  /** Player-facing stage label — Exclusive/Partner read boyfriend/girlfriend. */
+  public static stageLabel(npc: NpcProfile): string {
+    if (npc.stage === 'Exclusive' || npc.stage === 'Partner') {
+      return npc.gender === 'Female' ? 'Girlfriend' : npc.gender === 'Male' ? 'Boyfriend' : 'Partner';
+    }
+    if (npc.stage === 'Family') return 'Married · Family';
+    return npc.stage;
   }
 
   public static compatibilityBreakdown(player: Player, rawNpc: NpcProfile): CompatibilityBreakdown {
@@ -274,7 +316,7 @@ export class RelationshipEngine {
    */
   public static processMatchAttempt(
     player: Player, rawNpc: NpcProfile,
-    opts: { rng?: Rng; hasPartner?: boolean; hasSpouse?: boolean } = {},
+    opts: { rng?: Rng; hasPartner?: boolean; hasSpouse?: boolean; superLike?: boolean } = {},
   ): { updatedNpc: NpcProfile; status: NonNullable<NpcProfile['matchStatus']>; message: string } {
     const rng = opts.rng || Math.random;
     const npc = this.ensureNpcTraits(rawNpc);
@@ -294,7 +336,7 @@ export class RelationshipEngine {
       status = 'LOW_COMPATIBILITY'; message = `${npc.name} passed: "${reasons.slice(0, 2).join('; ')}."`;
     } else {
       const roll = rng() * 100;
-      const acceptChance = clamp(18 + score * 0.75 + (chemistry - 50) * 0.2 - (opts.hasPartner ? 45 : 0), 3, 92);
+      const acceptChance = clamp(18 + score * 0.75 + (chemistry - 50) * 0.2 - (opts.hasPartner ? 45 : 0) + (opts.superLike ? 25 : 0), 3, 96);
       if ((npc.personalityTraits || []).includes('Career-Focused') && roll < 26) {
         status = 'CAREER_FOCUSED'; message = `${npc.name} is deep in a project as a ${npc.occupation.toLowerCase()} and not dating right now.`;
       } else if (roll < 34 && roll >= 26) {
@@ -302,7 +344,7 @@ export class RelationshipEngine {
       } else if (roll < 42 && roll >= 34) {
         status = 'ALREADY_DATING'; message = `${npc.name} is seeing someone exclusively.`;
       } else if (roll < acceptChance) {
-        status = 'ACCEPTED'; message = `It's a match! ${npc.name} accepted. ${reasons[0]}.`;
+        status = 'ACCEPTED'; message = opts.superLike ? `⭐ Super Like worked — ${npc.name} noticed you first. It's a match! ${reasons[0]}.` : `It's a match! ${npc.name} accepted. ${reasons[0]}.`;
       } else if ((npc.personalityTraits || []).includes('Private') && roll > 88) {
         status = 'IGNORED'; message = `${npc.name} never replied.`;
       } else {
@@ -323,6 +365,9 @@ export class RelationshipEngine {
       relationshipLevel: accepted ? Math.max(25, Math.round(score * 0.4)) : npc.relationshipLevel,
       trustLevel: accepted ? 30 : npc.trustLevel,
       weeksInCurrentStage: accepted ? 0 : npc.weeksInCurrentStage,
+      togetherSinceAbsWeek: accepted ? absWeek(player) : npc.togetherSinceAbsWeek,
+      superLiked: opts.superLike ? true : npc.superLiked,
+      messages: accepted ? [{ id: `msg_match_${Date.now().toString(36)}`, from: 'npc' as const, text: opts.superLike ? `Okay, the Super Like got my attention 😏 I'm ${npc.name.split(' ')[0]}. Tell me something real.` : `Hi! I'm ${npc.name.split(' ')[0]}. Your profile stood out — what are you working on?`, absWeek: absWeek(player) }] : npc.messages,
       lastInteractionAbsWeek: absWeek(player),
       history: accepted
         ? [...(npc.history || []), hist(player, 'MEETING', npc.exMemory ? 'Rekindled contact' : 'Matched & Met', `Matched (${score}% fit). ${reasons.join('; ')}.`)]
@@ -398,10 +443,137 @@ export class RelationshipEngine {
         ...npc,
         relationshipLevel: clamp((npc.relationshipLevel || 0) + affinityDelta),
         trustLevel: clamp((npc.trustLevel || 50) + trustDelta),
+        messages: [...(npc.messages || []),
+          { id: `msg_p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`, from: 'player' as const, text: option.text, absWeek: absWeek(player) },
+          { id: `msg_n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`, from: 'npc' as const, text: option.npcReaction.replace(/^"|"$/g, ''), absWeek: absWeek(player) }].slice(-60),
         lastInteractionAbsWeek: absWeek(player), lastTopicId: option.topicId || npc.lastTopicId,
         history: [...(npc.history || []), hist(player, 'DATE', 'Conversation', option.text, option.npcReaction)],
       },
       message: repeat ? `${option.npcReaction} (You have had this exact talk before — it lands flatter.)` : option.npcReaction,
+    };
+  }
+
+  /** Free-text / quick message with a trait-aware reply. Real chat thread. */
+  public static sendMessage(player: Player, rawNpc: NpcProfile, text: string): { updatedNpc: NpcProfile; reply: string } {
+    const npc = this.ensureNpcTraits(rawNpc);
+    const clean = text.trim().slice(0, 240);
+    const traits = npc.personalityTraits || [];
+    const first = npc.name.split(' ')[0];
+    let reply: string;
+    if (/date|dinner|coffee|meet/i.test(clean)) reply = traits.includes('Private') ? `Somewhere quiet, please. I like you — I just don't like cameras.` : `Yes. Pick a place and a day — I'm in.`;
+    else if (/movie|film|set|shoot/i.test(clean)) reply = `Tell me everything. Set stories are my weakness.`;
+    else if (/love|beautiful|gorgeous|handsome/i.test(clean)) reply = traits.includes('Romantic') ? `Okay… that landed. Keep talking like that.` : `Smooth. Careful, I might start believing you.`;
+    else if (/sorry|busy|filming/i.test(clean)) reply = `I get it, this town eats schedules. Just don't disappear on me.`;
+    else reply = traits.includes('Funny') ? `Ha! Okay ${player.firstName}, you have my attention.` : `I like hearing from you. What else is going on in your world?`;
+    const now = absWeek(player);
+    return {
+      reply,
+      updatedNpc: {
+        ...npc,
+        relationshipLevel: clamp((npc.relationshipLevel || 0) + 2),
+        trustLevel: clamp((npc.trustLevel || 50) + 1),
+        lastInteractionAbsWeek: now,
+        messages: [...(npc.messages || []),
+          { id: `msg_p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`, from: 'player' as const, text: clean, absWeek: now },
+          { id: `msg_n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`, from: 'npc' as const, text: reply, absWeek: now }].slice(-60),
+      },
+    };
+    void first;
+  }
+
+  /** Total wedding cost from planner choices (hall+reception+dress; ring paid at proposal). */
+  public static weddingPlanCost(plan: WeddingPlan): number {
+    const hall = WEDDING_HALLS[plan.hall] || WEDDING_HALLS['Garden Chapel'];
+    const reception = WEDDING_RECEPTIONS[plan.reception] || WEDDING_RECEPTIONS['Intimate Dinner'];
+    const dress = DRESS_STYLES[plan.dressStyle] || 5000;
+    return hall.cost + reception.perGuest * Math.max(0, plan.guestsInvited) + dress;
+  }
+
+  /** Invisible lifespan: seeded 80-95, stable per player+generation, never displayed. */
+  public static ensureDynasty(player: Player): DynastyState {
+    if (player.dynasty?.deathAge) return player.dynasty;
+    const rng = seededRng(`dynasty:${player.id || player.firstName}:${player.dynasty?.generation || 1}`);
+    return { generation: player.dynasty?.generation || 1, deathAge: 80 + Math.floor(rng() * 16), ...player.dynasty };
+  }
+
+  public static finalizeWill(player: Player, heirChildId: string, shares: Record<string, number>): { success: boolean; message: string; updatedPlayer?: Player } {
+    const total = Object.values(shares).reduce((a, b) => a + b, 0);
+    if (!heirChildId) return { success: false, message: 'Choose an heir first.' };
+    if (Math.abs(total - 100) > 1) return { success: false, message: `Shares must total 100% (now ${Math.round(total)}%).` };
+    const fee = 5000;
+    if (player.money < fee) return { success: false, message: `Lawyer fee to finalize the will is $${fee.toLocaleString()}.` };
+    return {
+      success: true,
+      message: '📜 Will finalized with your lawyer. Your heir and shares are locked — no probate fight.',
+      updatedPlayer: { ...player, money: player.money - fee, dynasty: { ...this.ensureDynasty(player), willFinalized: true, willFinalizedWeek: player.dateWeek, willFinalizedYear: player.dateYear, heirChildId, shares } },
+    };
+  }
+
+  /**
+   * Succession when the invisible lifespan ends: heir takes over the family
+   * tree. Unfinalized will + multiple kids = property fight (legal costs).
+   * Returns null while the player is alive.
+   */
+  public static checkSuccession(player: Player, relationships: NpcProfile[]): {
+    updatedPlayer: Player; updatedRelationships: NpcProfile[]; message: string; heirName: string;
+  } | null {
+    const dynasty = this.ensureDynasty(player);
+    if (dynasty.ended || (player.age || 0) < dynasty.deathAge) return null;
+    const allKids = relationships.flatMap((r) => (r.children || []).map((c) => ({ child: c, parent: r })));
+    if (!allKids.length) {
+      return {
+        heirName: '',
+        message: `🕊️ ${player.firstName} ${player.lastName} passed away at ${player.age} with no heir. The dynasty ends — the legacy is the films.`,
+        updatedPlayer: { ...player, dynasty: { ...dynasty, ended: true } },
+        updatedRelationships: relationships,
+      };
+    }
+    const chosen = allKids.find((k) => k.child.id === dynasty.heirChildId)
+      || [...allKids].sort((a, b) => this.childAge(b.child, player) - this.childAge(a.child, player))[0];
+    const heir = chosen.child;
+    const heirAge = this.childAge(heir, player);
+    const yearsSkipped = Math.max(0, 18 - heirAge);
+    const fight = allKids.length > 1 && !dynasty.willFinalized;
+    const disputeCost = fight ? Math.round(player.money * 0.15) : 0;
+    const estateTax = Math.round(player.money * (dynasty.willFinalized ? 0.03 : 0.1));
+    const inherited = Math.max(0, player.money - disputeCost - estateTax);
+    const heirShare = dynasty.shares?.[heir.id] ?? Math.round(100 / allKids.length);
+    const heirMoney = Math.round(inherited * (heirShare / 100)) + Math.round(inherited * 0.25); // heir controls estate + own share
+    const generation = (dynasty.generation || 1) + 1;
+    const rng = seededRng(`dynasty:${player.id || player.firstName}:${generation}`);
+    const updatedPlayer: Player = {
+      ...player,
+      firstName: heir.name.split(' ')[0],
+      gender: heir.gender,
+      age: Math.max(18, heirAge),
+      dateYear: (player.dateYear || 2026) + yearsSkipped,
+      money: Math.max(heirMoney, 2500),
+      fans: Math.round((player.fans || 0) * 0.5),
+      fameXp: Math.round((player.fameXp || 0) * (0.3 + Math.min(0.3, (heir.nepoAdvantage || 0) / 200))),
+      energy: player.maxEnergy || 100,
+      activeRelationshipId: undefined,
+      hasPrenup: false,
+      childrenCount: 0,
+      dynasty: {
+        generation,
+        deathAge: 80 + Math.floor(rng() * 16),
+        ancestors: [...(dynasty.ancestors || []), { name: `${player.firstName} ${player.lastName}`, generation: dynasty.generation || 1, ageAtDeath: player.age, year: player.dateYear }],
+        siblings: allKids.filter((k) => k.child.id !== heir.id).map((k) => k.child.name),
+      },
+    };
+    const updatedRelationships = relationships.map((r) => ({
+      ...r,
+      stage: (['Married', 'Family', 'Engaged', 'Partner', 'Exclusive'].includes(r.stage) ? 'Close Friend' : r.stage) as NpcProfile['stage'],
+      publicStatus: 'private' as const,
+      children: [],
+      pregnancy: undefined,
+      history: [...(r.history || []), hist(player, 'EVENT', 'Succession', `${player.firstName} passed at ${player.age}. ${heir.name} inherited the family name${fight ? ' after a property fight among the kids' : ' under the finalized will'}.`)],
+    }));
+    return {
+      heirName: heir.name,
+      message: `🕊️ ${player.firstName} ${player.lastName} passed away at ${player.age}. ${fight ? `With no finalized will, the kids fought over the property (-$${disputeCost.toLocaleString()} legal costs). ` : 'The finalized will was honoured. '}${heir.name} (generation ${generation}) now carries the family tree${yearsSkipped ? ` — time jumps ${yearsSkipped} year(s) until they come of age` : ''}. Inherited $${updatedPlayer.money.toLocaleString()} after estate tax.`,
+      updatedPlayer,
+      updatedRelationships,
     };
   }
 
@@ -521,6 +693,10 @@ export class RelationshipEngine {
     if (prenupStatus !== 'AGREED' && prenupStatus !== 'SKIPPED') {
       return { accepted: false, status: 'DELAYED', message: 'Decide the prenup first — agree terms or explicitly skip (skipping risks half your assets in a divorce).' };
     }
+    const together = this.weeksTogether(player, npc);
+    if (together < ENGAGEMENT_WEEKS) {
+      return { accepted: false, status: 'DELAYED', message: `${npc.name}: "We've been together ${together} weeks — engagement comes after about a year (${ENGAGEMENT_WEEKS} weeks)."` };
+    }
     const weeksNeeded = npc.stage === 'Partner' ? 8 : 12;
     if ((npc.weeksInCurrentStage || 0) < weeksNeeded) {
       return { accepted: false, status: 'DELAYED', message: `${npc.name}: "Only ${npc.weeksInCurrentStage || 0} weeks as ${npc.stage.toLowerCase()} — I need ${weeksNeeded}+ before forever."` };
@@ -535,27 +711,37 @@ export class RelationshipEngine {
   }
 
   /** Wedding: engaged 4+ weeks, venue costs real money, one spouse, public buzz. */
-  public static hostWedding(player: Player, rawNpc: NpcProfile, venue: WeddingVenue, opts: { hasSpouse?: boolean; socialFollowers?: number } = {}): {
+  public static hostWedding(player: Player, rawNpc: NpcProfile, venue: WeddingVenue, opts: { hasSpouse?: boolean; socialFollowers?: number; plan?: WeddingPlan; rng?: Rng } = {}): {
     success: boolean; message: string; updatedPlayer?: Player; updatedNpc?: NpcProfile; fansDelta: number;
   } {
     const npc = this.ensureNpcTraits(rawNpc);
     if (opts.hasSpouse) return { success: false, message: 'You already have a spouse.', fansDelta: 0 };
     if (npc.stage !== 'Engaged') return { success: false, message: 'Propose first — wedding follows engagement.', fansDelta: 0 };
     if ((npc.weeksInCurrentStage || 0) < 4) return { success: false, message: `Weddings need planning — ${4 - (npc.weeksInCurrentStage || 0)} more week(s) engaged.`, fansDelta: 0 };
-    const { cost, buzz } = WEDDING_VENUES[venue];
-    if (player.money < cost) return { success: false, message: `${venue} wedding costs $${cost.toLocaleString()}.`, fansDelta: 0 };
+    const together = this.weeksTogether(player, npc);
+    if (together < MARRIAGE_WEEKS) return { success: false, message: `Marriage comes after about two years together — you are at ${together}/${MARRIAGE_WEEKS} weeks. Enjoy the engagement.`, fansDelta: 0 };
+    const plan = opts.plan;
+    const venueCost = WEDDING_VENUES[venue];
+    const cost = plan ? this.weddingPlanCost(plan) : venueCost.cost;
+    const buzz = plan ? (WEDDING_HALLS[plan.hall]?.buzz || 0.5) + (WEDDING_RECEPTIONS[plan.reception]?.buzz || 0.3) : venueCost.buzz;
+    if (player.money < cost) return { success: false, message: `This wedding plan costs $${cost.toLocaleString()} (hall + reception + dress).`, fansDelta: 0 };
     const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
     const fansDelta = npc.publicStatus === 'secret' ? 0 : Math.round(audience * 0.008 * buzz);
+    const rng = opts.rng || Math.random;
+    const guestsAttended = plan ? Math.min(plan.guestsInvited, Math.round(plan.guestsInvited * (0.65 + rng() * 0.35))) : 0;
+    const giftsReceived = plan ? Math.round(guestsAttended * (80 + rng() * 220) * (plan.giftRegistry === 'Charity Gala Fund' ? 0.2 : 1)) : 0;
     const updatedNpc: NpcProfile = {
-      ...npc, stage: 'Married', weeksInCurrentStage: 0, relationshipLevel: clamp((npc.relationshipLevel || 0) + 5),
+      ...npc, stage: 'Married', weeksInCurrentStage: 0, marriedAbsWeek: absWeek(player),
+      weddingPlan: plan ? { ...plan, guestsAttended, giftsReceived, totalCost: cost } : npc.weddingPlan,
+      relationshipLevel: clamp((npc.relationshipLevel || 0) + 5),
       publicStatus: npc.publicStatus === 'secret' ? 'secret' : 'public',
       shipName: npc.shipName || this.shipNameFor(player, npc),
-      history: [...(npc.history || []), hist(player, 'WEDDING', 'Wedding', `Married at ${venue} ($${cost.toLocaleString()}).`, fansDelta ? `+${fansDelta} fans` : undefined)],
+      history: [...(npc.history || []), hist(player, 'WEDDING', 'Wedding', plan ? `Married at ${plan.hall} — ${guestsAttended}/${plan.guestsInvited} guests, ${plan.reception}, ${plan.ringStyle}, ${plan.dressStyle}, gifts $${giftsReceived.toLocaleString()} (${plan.giftRegistry}). Total $${cost.toLocaleString()}.` : `Married at ${venue} ($${cost.toLocaleString()}).`, fansDelta ? `+${fansDelta} fans` : undefined)],
     };
     return {
       success: true, fansDelta,
-      message: `💒 Married to ${npc.name} at ${venue} (-$${cost.toLocaleString()}${fansDelta ? `, +${fansDelta.toLocaleString()} fans` : ''}).`,
-      updatedPlayer: { ...player, money: player.money - cost, fans: (player.fans || 0) + fansDelta, activeRelationshipId: npc.id, weddingVenue: venue, hasPrenup: npc.prenupTerms?.status === 'AGREED' },
+      message: `💒 Married to ${npc.name}${plan ? ` at ${plan.hall} — ${guestsAttended} guests celebrated, $${giftsReceived.toLocaleString()} in gifts` : ` at ${venue}`} (-$${cost.toLocaleString()}${fansDelta ? `, +${fansDelta.toLocaleString()} fans` : ''}).`,
+      updatedPlayer: { ...player, money: player.money - cost + giftsReceived, fans: (player.fans || 0) + fansDelta, activeRelationshipId: npc.id, weddingVenue: venue, hasPrenup: npc.prenupTerms?.status === 'AGREED' },
       updatedNpc,
     };
   }
@@ -566,6 +752,10 @@ export class RelationshipEngine {
     const rng = opts.rng || Math.random;
     const npc = this.ensureNpcTraits(rawNpc);
     if (npc.stage !== 'Married' && npc.stage !== 'Family') return { success: false, message: 'Children follow marriage in this story — tie the knot first.' };
+    if ((npc.children || []).length >= MAX_CHILDREN) return { success: false, message: `Your family is complete — ${MAX_CHILDREN} children is the maximum.` };
+    if (npc.marriedAbsWeek !== undefined && absWeek(player) - npc.marriedAbsWeek < KIDS_AFTER_MARRIAGE_WEEKS) {
+      return { success: false, message: `Kids come after about a year of marriage — ${KIDS_AFTER_MARRIAGE_WEEKS - (absWeek(player) - npc.marriedAbsWeek)} week(s) to go. Enjoy being newlyweds.` };
+    }
     if (npc.pregnancy) return { success: false, message: `${npc.name} is already expecting (${npc.pregnancy.weeksUntilBirth} weeks to go).` };
     const chance = 0.3 + Math.min(0.35, (npc.relationshipLevel || 0) / 220);
     if (rng() > chance) return { success: false, message: `Not this time — try again next week. (Higher affinity improves odds.)` };
@@ -856,6 +1046,32 @@ export class RelationshipEngine {
       if (buzz.fansDelta > 0) {
         fansDelta += buzz.fansDelta; fameDelta += buzz.fameDelta;
         npc = { ...npc, shipName: buzz.shipName };
+      }
+    }
+
+    // Partner career lives weekly: level/income drift, occasional headline.
+    if (romantic || npc.stage === 'Close Friend') {
+      const careerDelta = rng() < 0.3 ? (rng() < 0.7 ? 1 : -1) : 0;
+      if (careerDelta !== 0) {
+        const careerLevel = clamp((npc.careerLevel ?? 40) + careerDelta);
+        const weeklyIncome = Math.max(200, Math.round((400 + careerLevel * careerLevel * 1.6) / 10) * 10);
+        const headline = careerDelta > 0
+          ? `${npc.name} booked a bigger ${npc.occupation.toLowerCase()} gig — career rising.`
+          : `${npc.name} had a quiet week as a ${npc.occupation.toLowerCase()} — work slowed.`;
+        npc = { ...npc, careerLevel, weeklyIncome, careerHeadline: headline };
+        if (rng() < 0.5) events.push({ kind: 'PARTNER_CAREER', title: `${npc.name}'s career`, description: headline, moneyDelta: 0, fansDelta: 0, fameDelta: 0 });
+      }
+      // Jealousy breathes with fame + neglect; tended partners calm down.
+      const jealousyDrift = weeksSince >= 3 ? 3 : weeksSince <= 1 ? -2 : 0;
+      if (jealousyDrift !== 0) npc = { ...npc, jealousy: clamp((npc.jealousy || 0) + jealousyDrift) };
+      // Power-couple brand: both famous + public = endorsement-grade buzz.
+      if (npc.publicStatus === 'public' && (player.fameXp || 0) > 1500 && (npc.fameXp || 0) > 800 && rng() < 0.25) {
+        const audience = Math.max(player.fans || 0, opts.socialFollowers || 0);
+        const pcFans = Math.round(audience * 0.002);
+        if (pcFans > 0) {
+          fansDelta += pcFans; fameDelta += scaleFameXp(Math.round(pcFans / 5000));
+          events.push({ kind: 'POWER_COUPLE', title: 'Power couple', description: `Brands want you and ${npc.name} together — "${npc.shipName || this.shipNameFor(player, npc)}" is a marketable pair (+${pcFans.toLocaleString()} fans).`, moneyDelta: 0, fansDelta: pcFans, fameDelta: scaleFameXp(Math.round(pcFans / 5000)) });
+        }
       }
     }
 

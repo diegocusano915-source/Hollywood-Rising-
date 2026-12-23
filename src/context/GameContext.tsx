@@ -4859,6 +4859,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('Legacy tick error:', e); }
 
+    // Roadmap 3 #4 DYNASTY: invisible lifespan (80-95) ends -> heir takes
+    // over the family tree; unfinalized will + kids = property fight.
+    try {
+      p.dynasty = RelationshipEngine.ensureDynasty(p);
+      const succession = RelationshipEngine.checkSuccession(p, updatedRelationships);
+      if (succession) {
+        p = succession.updatedPlayer;
+        updatedRelationships = succession.updatedRelationships;
+        worldNews.push(succession.message);
+        updatedInbox.unshift({
+          id: `msg_succession_${Date.now()}`, category: 'RELATIONSHIPS', sender: 'Family Estate',
+          senderRole: 'Dynasty', senderAvatar: '', subject: succession.heirName ? `🕊️ A new generation: ${succession.heirName}` : '🕊️ The dynasty ends',
+          body: succession.message, date: dateInfo.fullDateText, read: false, dateWeek: newWeek, dateYear: p.dateYear,
+        } as InboxMessage);
+        newTimelineEvents.unshift({ id: `tl_succession_${Date.now()}`, year: p.dateYear, week: newWeek, category: 'MILESTONE', title: succession.heirName ? `Succession: ${succession.heirName} takes over` : 'Dynasty ended', description: succession.message });
+      }
+    } catch (e) { console.error('Dynasty succession error:', e); }
+
     // Construct Beast Mode Weekly Recap Data
     const recapData: WeeklyRecapData = {
       week: newWeek,

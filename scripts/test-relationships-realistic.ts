@@ -190,12 +190,12 @@ console.log('— Proposal / wedding gates, one spouse —');
 {
   const partner = npc({ stage: 'Partner', relationshipLevel: 90, trustLevel: 85, weeksInCurrentStage: 3, prenupTerms: prenup('AGREED') });
   check('proposal weeks gate', !RelationshipEngine.evaluateProposal(player, partner, 50000).accepted);
-  const readyPartner = { ...partner, weeksInCurrentStage: 10 };
+  const readyPartner = { ...partner, weeksInCurrentStage: 10, togetherSinceAbsWeek: absWeek(player) - 60 };
   check('proposal accepted when gates met', RelationshipEngine.evaluateProposal(player, readyPartner, 50000).accepted);
   check('no prenup decision => delayed', !RelationshipEngine.evaluateProposal(player, { ...readyPartner, prenupTerms: undefined }, 50000).accepted);
   check('skipped prenup allowed (risky)', RelationshipEngine.evaluateProposal(player, { ...readyPartner, prenupTerms: prenup('SKIPPED', false) }, 50000).accepted);
   check('already married => rejected', !RelationshipEngine.evaluateProposal(player, readyPartner, 50000, { hasSpouse: true }).accepted);
-  const engaged = npc({ stage: 'Engaged', weeksInCurrentStage: 2, publicStatus: 'public', relationshipLevel: 95 });
+  const engaged = npc({ stage: 'Engaged', weeksInCurrentStage: 2, publicStatus: 'public', relationshipLevel: 95, togetherSinceAbsWeek: absWeek(player) - 110 });
   check('wedding planning gate', !RelationshipEngine.hostWedding(player, engaged, 'Beach').success);
   const wedding = RelationshipEngine.hostWedding(player, { ...engaged, weeksInCurrentStage: 6 }, 'Luxury Hotel', { socialFollowers: 900_000 });
   check('wedding costs venue + fan buzz', wedding.success && wedding.updatedPlayer!.money === player.money - 50000 && wedding.fansDelta > 0);
