@@ -355,7 +355,7 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       {
         id: 'FILMING_LOCATIONS' as const,
         name: 'LOCATIONS',
-        desc: '50 Cities',
+        desc: '25 Hubs · Tax Planner',
         icon: Globe,
         badge: 'Rebates',
         color: 'from-teal-500/20 via-teal-950/40 to-black',

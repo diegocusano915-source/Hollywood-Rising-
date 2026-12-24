@@ -1125,16 +1125,16 @@ export const INITIAL_STAR_STOCKS: StarStock[] = [
 ];
 
 export const INITIAL_FILMING_LOCATIONS: FilmingLocation[] = [
-  { id: 'loc_1', country: 'United States', city: 'Los Angeles, California', taxIncentivePct: 25, permitCost: 5000, weatherRating: 95, travelCost: 1000, flagUrl: '🇺🇸' },
+  { id: 'loc_1', country: 'United States', city: 'Los Angeles, California', taxIncentivePct: 20, permitCost: 5000, weatherRating: 95, travelCost: 1000, flagUrl: '🇺🇸' },
   { id: 'loc_2', country: 'United States', city: 'Atlanta, Georgia', taxIncentivePct: 30, permitCost: 3500, weatherRating: 85, travelCost: 1500, flagUrl: '🇺🇸' },
-  { id: 'loc_3', country: 'United Kingdom', city: 'London, England', taxIncentivePct: 34, permitCost: 6500, weatherRating: 65, travelCost: 4500, flagUrl: '🇬🇧' },
-  { id: 'loc_4', country: 'Canada', city: 'Vancouver, BC', taxIncentivePct: 35, permitCost: 3000, weatherRating: 75, travelCost: 2500, flagUrl: '🇨🇦' },
-  { id: 'loc_5', country: 'New Zealand', city: 'Wellington & Auckland', taxIncentivePct: 40, permitCost: 4000, weatherRating: 80, travelCost: 7500, flagUrl: '🇳🇿' },
+  { id: 'loc_3', country: 'United Kingdom', city: 'London, England', taxIncentivePct: 25, permitCost: 6500, weatherRating: 65, travelCost: 4500, flagUrl: '🇬🇧' },
+  { id: 'loc_4', country: 'Canada', city: 'Vancouver, BC', taxIncentivePct: 30, permitCost: 3000, weatherRating: 75, travelCost: 2500, flagUrl: '🇨🇦' },
+  { id: 'loc_5', country: 'New Zealand', city: 'Wellington & Auckland', taxIncentivePct: 20, permitCost: 4000, weatherRating: 80, travelCost: 7500, flagUrl: '🇳🇿' },
   { id: 'loc_6', country: 'Australia', city: 'Sydney, New South Wales', taxIncentivePct: 30, permitCost: 4500, weatherRating: 90, travelCost: 8000, flagUrl: '🇦🇺' },
-  { id: 'loc_7', country: 'France', city: 'Paris', taxIncentivePct: 30, permitCost: 7000, weatherRating: 75, travelCost: 5000, flagUrl: '🇫🇷' },
-  { id: 'loc_8', country: 'Italy', city: 'Rome & Amalfi Coast', taxIncentivePct: 40, permitCost: 6000, weatherRating: 88, travelCost: 5200, flagUrl: '🇮🇹' },
-  { id: 'loc_9', country: 'Japan', city: 'Tokyo & Kyoto', taxIncentivePct: 20, permitCost: 8000, weatherRating: 82, travelCost: 6500, flagUrl: '🇯🇵' },
-  { id: 'loc_10', country: 'Ireland', city: 'Dublin & Wicklow Mountains', taxIncentivePct: 32, permitCost: 3200, weatherRating: 60, travelCost: 4800, flagUrl: '🇮🇪' },
+  { id: 'loc_7', country: 'France', city: 'Paris', taxIncentivePct: 25, permitCost: 7000, weatherRating: 75, travelCost: 5000, flagUrl: '🇫🇷' },
+  { id: 'loc_8', country: 'Italy', city: 'Rome & Amalfi Coast', taxIncentivePct: 25, permitCost: 6000, weatherRating: 88, travelCost: 5200, flagUrl: '🇮🇹' },
+  { id: 'loc_9', country: 'Japan', city: 'Tokyo & Kyoto', taxIncentivePct: 0, permitCost: 8000, weatherRating: 82, travelCost: 6500, flagUrl: '🇯🇵' },
+  { id: 'loc_10', country: 'Ireland', city: 'Dublin & Wicklow Mountains', taxIncentivePct: 0, permitCost: 3200, weatherRating: 60, travelCost: 4800, flagUrl: '🇮🇪' },
 ];
 
 export const INITIAL_ENDORSEMENT_OFFERS: EndorsementOffer[] = [

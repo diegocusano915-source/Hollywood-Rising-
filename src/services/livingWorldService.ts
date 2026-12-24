@@ -12,6 +12,7 @@
  */
 
 import { INITIAL_FILMING_LOCATIONS } from '../database/worldDatabase';
+import { jurisdictionForLocation } from './rebateEngine';
 import { Player } from '../types/game';
 import { SocialPost } from '../types/world';
 
@@ -561,6 +562,8 @@ const INITIAL_STREAMING: StreamingPlatformInfo[] = [
 // ---------------------------------------------------------------------------
 
 const FILMING_LOCATIONS_KEY = 'HR_FILMING_LOCATIONS_LIVE_V1';
+/** Headline % is the rebate engine's real rate — never a drifted catalogue number. */
+const realTaxPct = (city: string) => jurisdictionForLocation(city)?.ratePct ?? 0;
 const LOCATION_ROSTER_SIZE = 50;
 
 /** Endless destination bank - real world production hubs with their flags. */
@@ -599,7 +602,7 @@ function generateLocation(absoluteWeek: number, existingCities: Set<string>) {
     id: `loc_gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     country: base.country,
     city: base.city,
-    taxIncentivePct: rr(base.tax),
+    taxIncentivePct: realTaxPct(base.city),
     permitCost: rr(base.permit),
     weatherRating: rr(base.weather),
     travelCost: rr(base.travel),
@@ -613,10 +616,10 @@ export function getFilmingLocations(): any[] {
     const raw = localStorage.getItem(FILMING_LOCATIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed.locations) && parsed.locations.length > 0) return parsed.locations;
+      if (Array.isArray(parsed.locations) && parsed.locations.length > 0) return parsed.locations.map((l: any) => ({ ...l, taxIncentivePct: realTaxPct(l.city) }));
     }
   } catch {}
-  const seeded = INITIAL_FILMING_LOCATIONS.map((l) => ({ ...l, addedAbsoluteWeek: 0 }));
+  const seeded = INITIAL_FILMING_LOCATIONS.map((l) => ({ ...l, taxIncentivePct: realTaxPct(l.city), addedAbsoluteWeek: 0 }));
   try { localStorage.setItem(FILMING_LOCATIONS_KEY, JSON.stringify({ locations: seeded, nextRotationWeek: 0 })); } catch {}
   return seeded;
 }
@@ -634,7 +637,7 @@ export function processFilmingLocationsWeek(week: number, year: number): string[
   // Weekly drift: weather systems move, rebate programs tweak, costs creep
   for (const loc of locations) {
     loc.weatherRating = Math.max(20, Math.min(100, loc.weatherRating + Math.round((Math.random() - 0.5) * 6)));
-    if (Math.random() < 0.08) loc.taxIncentivePct = Math.max(5, Math.min(40, loc.taxIncentivePct + (Math.random() < 0.5 ? -2 : 2)));
+    loc.taxIncentivePct = realTaxPct(loc.city);
     loc.permitCost = Math.max(500, Math.floor(loc.permitCost * (0.97 + Math.random() * 0.06)));
     loc.travelCost = Math.max(500, Math.floor(loc.travelCost * (0.97 + Math.random() * 0.06)));
   }
@@ -651,7 +654,9 @@ export function processFilmingLocationsWeek(week: number, year: number): string[
       currentCities.delete(dropped.city);
       currentCities.add(fresh.city);
       news.push(
-        `PRODUCTION HUB SHIFT: ${dropped.city} winds down its rebate season as ${fresh.city}, ${fresh.country} launches a ${fresh.taxIncentivePct}% tax incentive - crews are already rebooking flights.`
+        fresh.taxIncentivePct > 0
+          ? `PRODUCTION HUB SHIFT: ${dropped.city} winds down its season as ${fresh.city}, ${fresh.country} opens bookings with a ${fresh.taxIncentivePct}% production rebate - crews are already rebooking flights.`
+          : `PRODUCTION HUB SHIFT: ${dropped.city} winds down its season as ${fresh.city}, ${fresh.country} opens bookings - no tax incentive there, the look has to earn it.`
       );
     }
     nextRotationWeek = absolute + 3 + Math.floor(Math.random() * 3);
