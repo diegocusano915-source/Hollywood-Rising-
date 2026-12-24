@@ -877,6 +877,9 @@ export interface BoardSeat {
   joinedYear: number;
 }
 
+export interface FoundationStaff { role:string; name:string; quality:number; wage:number; duty:string; hiredAbsWeek:number }
+export interface FoundationProject { id:string; defId:string; name:string; cause:string; country:string; icon:string; cost:number; weeksTotal:number; weeksLeft:number; livesPerWeek:number; livesSoFar:number; status:'ACTIVE'|'COMPLETED' }
+export interface FoundationReport { absWeek:number; lives:number; countries:number; donated:number; activeProjects:number; clean:boolean; headline:string }
 export interface FoundationState {
   isEstablished: boolean;
   name: string;
@@ -893,6 +896,9 @@ export interface FoundationState {
   galaCount?: number;
   lastGalaAbsWeek?: number;
   hoardingRisk?: number;
+  staff?: FoundationStaff[]; projects?: FoundationProject[]; reports?: FoundationReport[];
+  livesImpacted?: number; countriesServed?: string[]; misuseRisk?: number;
+  donationsRaised?: number; lastFoundationTick?: number; legacyCharityMigrated?: boolean;
 }
 
 export interface EmpireFullState {

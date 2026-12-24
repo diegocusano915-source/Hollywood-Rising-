@@ -9,6 +9,7 @@ import { processRivalriesWeek } from './rivalryService';
 import { processRoadmap13Week, hubStaffFactor } from './roadmap13Engine';
 import { processHoldingWeek } from './holdingEngine';
 import { ventureWeek, ensureVentureDetail, kindEmoji } from './venturesEngine';
+import { foundationWeekTick } from './foundationEngine';
 import {
   businessWeek, commercialPropertyWeek, hubWeek, foundationWeek,
   boardSeatQuarterPay, propertySaleQuote, type ScandalSeverity,
@@ -243,6 +244,12 @@ export const FOUNDATION_CAUSES_CATALOG: FoundationCauseOption[] = [
   { name: 'Underrepresented Actors Scholarship Fund', category: 'Education', goodwillBoost: 20, description: 'Full tuition conservatory grants for promising young performers.' },
   { name: 'Motion Picture Pension & Medical Relief', category: 'Healthcare', goodwillBoost: 18, description: 'Supporting elderly crew members and retired studio technicians.' },
   { name: 'Global Wildlife & Ocean Conservation', category: 'Environment', goodwillBoost: 25, description: 'Funding marine sanctuaries and rainforest preservation fleets.' },
+  // Consolidated from Representation Charity & Public Causes (Roadmap 4 #3 — one hub)
+  { name: "Children's Hospital Medical Pavilion", category: 'Hospitals', goodwillBoost: 18, description: 'Fund pediatric wing equipment and specialized oncology care.' },
+  { name: 'Young Filmmakers Conservatory', category: 'Film Education', goodwillBoost: 14, description: 'Cameras, editing suites, and mentorship for underprivileged youth.' },
+  { name: 'Arts & Acting Diversity Endowment', category: 'Scholarships', goodwillBoost: 16, description: 'Full four-year university tuition scholarships for aspiring actors.' },
+  { name: 'Global Emergency Relief Reserve', category: 'Disaster Relief', goodwillBoost: 22, description: 'Immediate medical aid and shelter support for disaster regions.' },
+  { name: 'Community Projects Fund', category: 'Community Projects', goodwillBoost: 12, description: 'Local community projects where your fans live.' },
 ];
 
 // Initial Achievements
@@ -1020,6 +1027,10 @@ export class EmpireService {
         ...(state.foundation.endowmentHistory || []),
         state.foundation.endowmentPool,
       ].slice(-26);
+      const ft = foundationWeekTick(state.foundation, year * 52 + week, empireCtx);
+      if (ft.repDelta) player.publicReputation = Math.max(0, Math.min(100, (player.publicReputation ?? 50) + ft.repDelta));
+      if (ft.fansDelta) player.fans = (player.fans || 0) + ft.fansDelta;
+      logMessages.push(...ft.log);
       if (state.foundation.goodwillScore >= 70 && week % 4 === 0 && empireCtx.scandal === 'NONE') {
         player.publicReputation = Math.min(100, (player.publicReputation ?? 50) + 1);
         logMessages.push(`❤️ FOUNDATION: goodwill work lifts your public reputation (+1).`);
