@@ -22,8 +22,8 @@ ok(p2.totalRepayment > 100000 && p2.totalInterest === p2.totalRepayment - 100000
 // Offers: competing banks, all kinds
 const ctx = { creditScore: 700, netWorth: 1000000, weeklyIncome: 20000, collateralValue: 2000000, week: 10 };
 const offers = Bank.generateBankOffers(ctx, 0);
-ok(offers.length === 12, '12 offers (6 kinds × 2 banks)');
-ok(new Set(offers.map((o) => o.kind)).size === 6, 'all 6 loan kinds');
+ok(offers.length === 14, '14 offers (7 kinds × 2 banks)');
+ok(new Set(offers.map((o) => o.kind)).size === 7, 'all 7 loan kinds incl fleet');
 ok(new Set(offers.map((o) => o.lender)).size >= 3, 'multiple NPC banks compete');
 const personal = offers.filter((o) => o.kind === 'PERSONAL');
 ok(personal[0].interestRatePct !== personal[1].interestRatePct, 'competing rates differ');
