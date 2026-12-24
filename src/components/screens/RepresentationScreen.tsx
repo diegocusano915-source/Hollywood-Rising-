@@ -86,11 +86,11 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   },
   {
     id: 'LAW_FIRM',
-    title: 'Law Firm',
-    subtitle: 'Legal & Contracts',
+    title: 'Law Firm ⚖️',
+    subtitle: 'Lawyers · Investigators · Case Files',
     icon: Scale,
     color: 'text-indigo-400 border-indigo-500/30 bg-indigo-500/10 hover:border-indigo-400',
-    badgeText: (s) => (s.lawFirm.hiredFirmTier !== 'None' ? s.lawFirm.hiredFirmTier : undefined),
+    badgeText: (s) => { const inv=(s.lawFirm.investigations||[]).filter((x:any)=>x.status==='ACTIVE').length; const ready=(s.lawFirm.caseFiles||[]).filter((x:any)=>x.status==='COURT_READY').length; return ready?`⚖️ ${ready} court-ready`:inv?`🕵️ ${inv} investigating`:(s.lawFirm.staff||[]).length?`${(s.lawFirm.staff||[]).length} on staff`:undefined; },
   },
   {
     id: 'BRAND_PARTNERSHIPS',
