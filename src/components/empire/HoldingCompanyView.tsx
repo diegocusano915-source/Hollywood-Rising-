@@ -1,409 +1,297 @@
 /**
- * HOLLYWOOD RISING - Holding Company (Terminal Redesign)
- * A live conglomerate ledger in the Star Stocks visual language: real
- * valuation from every owned business + property, a 26-week valuation trend,
- * per-asset ledger rows, the C-Suite roster and the real dividend math.
- * Nothing here is static — every number moves with the weekly tick.
+ * HOLLYWOOD RISING — Holding Company (Roadmap 3 #15, flashy rebuild)
+ * ✨🏢 Parent conglomerate over Media / Studio / Property subsidiaries.
+ * Player hires/fires CEO/CFO/COO/directors/managers/HR/legal/tax-offshore/
+ * auditor/PR — every duty moves money, tax, audit risk or board confidence.
+ * Most subsidiary profit distributes straight to the player's account.
+ * Corporate + offshore tax with real audit risk. Retire → Acting CEO runs it,
+ * player sits as investor/board, and can return to the chair.
  */
-
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useGame } from '../../context/GameContext';
-import { EmpireFullState, Executive, ExecutiveRole } from '../../types/empire';
+import type { EmpireFullState, ExecutiveRole, HoldingDivision, HoldingTaxStrategy } from '../../types/empire';
 import { EmpireService } from '../../services/empireService';
 import {
-  Building2,
-  Briefcase,
-  DollarSign,
-  TrendingUp,
-  TrendingDown,
-  MapPin,
-  Crown,
-  UserPlus,
-  Landmark,
-} from 'lucide-react';
+  HOLDING_ROLES, TAX_STRATEGIES, canHire, divisionOf, divisionSummaries, fireHoldingStaff,
+  formatHoldingMoney, hireHoldingStaff, holdingAuditRisk, holdingCandidates, holdingTaxRate,
+  retirePlayer, returnToChair, weeklyPayroll,
+} from '../../services/holdingEngine';
+import { loadStudioState } from '../../services/personalStudioEngine';
 
-interface Props {
-  empireState: EmpireFullState;
-  onUpdateState: (newState: EmpireFullState) => void;
-  onBack: () => void;
-}
-
-const HQ_LOCATIONS = [
-  'Beverly Hills, Los Angeles',
-  'Manhattan, New York',
-  'Mayfair, London',
-  'Ginza, Tokyo',
-  'Eiffel Quarter, Paris',
-  'Downtown, Dubai',
-];
-
-const EXECUTIVE_ROLES: ExecutiveRole[] = [
-  'CEO',
-  'COO',
-  'CFO',
-  'Legal Counsel',
-  'Operations Director',
-  'Marketing Director',
-  'HR Director',
-];
-
-const fmtM = (n: number) =>
-  n >= 1_000_000_000 ? `$${(n / 1_000_000_000).toFixed(2)}B` : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : `$${Math.round(n / 1000)}K`;
-
-function Trend({ history }: { history: number[] }) {
-  if (!history || history.length < 2) {
-    return <div className="h-16 rounded-xl bg-white/5 flex items-center justify-center text-[9px] text-gray-600 font-mono">BUILDING 26-WEEK TREND…</div>;
-  }
-  const min = Math.min(...history);
-  const max = Math.max(...history);
-  const range = Math.max(1, max - min);
-  const pts = history.map((v, i) => `${(i / (history.length - 1)) * 100},${56 - ((v - min) / range) * 50 - 3}`).join(' ');
-  const up = history[history.length - 1] >= history[0];
-  return (
-    <svg viewBox="0 0 100 56" preserveAspectRatio="none" className="w-full h-16">
-      <defs>
-        <linearGradient id="holdGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={up ? '#34d399' : '#f87171'} stopOpacity="0.35" />
-          <stop offset="100%" stopColor={up ? '#34d399' : '#f87171'} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={`0,56 ${pts} 100,56`} fill="url(#holdGrad)" />
-      <polyline points={pts} fill="none" stroke={up ? '#34d399' : '#f87171'} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
+interface Props { empireState: EmpireFullState; onUpdateState: (s: EmpireFullState) => void; onBack: () => void }
+type Tab = 'overview' | 'subsidiaries' | 'staff' | 'tax' | 'board';
+const HQ = ['Beverly Hills, Los Angeles', 'Manhattan, New York', 'Mayfair, London', 'Downtown, Dubai', 'Ginza, Tokyo'];
+const fmt = formatHoldingMoney;
+const DIV_ICON: Record<string, string> = { Media: '📺', Studio: '🎬', Property: '🏠', Group: '🏢' };
 
 export const HoldingCompanyView: React.FC<Props> = ({ empireState, onUpdateState, onBack }) => {
   const { player, persistNow } = useGame();
   const holding = empireState.holdingCompany;
+  const [tab, setTab] = useState<Tab>('overview');
+  const [companyName, setCompanyName] = useState(holding.name || `${player.lastName} Holdings`);
+  const [hq, setHq] = useState(HQ[0]);
+  const [hireRole, setHireRole] = useState<ExecutiveRole>('CEO');
+  const [hireDivision, setHireDivision] = useState<HoldingDivision>('Media');
+  const [retireWeeks, setRetireWeeks] = useState(4);
+  const [notice, setNotice] = useState('');
 
-  const [companyName, setCompanyName] = useState(holding.name || `${player.lastName} Global Holdings`);
-  const [hq, setHq] = useState(HQ_LOCATIONS[0]);
-  const [industry, setIndustry] = useState('Media, Tech & Real Estate');
-  const [selectedRoleToHire, setSelectedRoleToHire] = useState<ExecutiveRole>('COO');
-
-  const formationCost = 250000;
-
-  // ---- REAL DATA: every number derived from owned assets ----
-  const liveBusinesses = empireState.businesses.filter((b) => b.status !== 'Bankrupt' && b.status !== 'Sold');
-  const bizVal = liveBusinesses.reduce((a, b) => a + b.totalValuation, 0);
+  const liveBiz = empireState.businesses.filter((b) => b.status !== 'Bankrupt' && b.status !== 'Sold');
+  const bizVal = liveBiz.reduce((a, b) => a + b.totalValuation, 0);
   const reVal = empireState.realEstate.reduce((a, r) => a + r.currentValuation, 0);
-  const liveValuation = bizVal + reVal;
-  const bizWeeklyNet = liveBusinesses.reduce((a, b) => a + (b.netProfit || 0), 0);
-  const reWeeklyNet = empireState.realEstate.reduce((a, r) => a + r.weeklyRentalIncome - r.weeklyMaintenanceCost, 0);
-  const weeklyNet = bizWeeklyNet + reWeeklyNet;
-  const history = holding.valuationHistory || [];
-  const weekDelta = history.length >= 2 ? liveValuation - history[history.length - 1] : 0;
+  const studio = useMemo(() => { try { return loadStudioState(); } catch { return null; } }, []);
+  const studioVal = studio?.unlocked ? (studio.studioValue || 0) : 0;
+  const liveValuation = bizVal + reVal + studioVal;
+  const weeklyProfit = liveBiz.reduce((a, b) => a + (b.netProfit || 0), 0)
+    + empireState.realEstate.reduce((a, r) => a + r.weeklyRentalIncome - r.weeklyMaintenanceCost, 0);
+  const divisions = divisionSummaries(empireState);
+  const payroll = weeklyPayroll(empireState);
+  const retired = holding.playerRole === 'RETIRED_INVESTOR';
+  const absWeek = (player.dateYear || 2026) * 52 + (player.dateWeek || 1);
 
-  const handleFormCompany = () => {
-    if (player.money < formationCost) {
-      alert(`Insufficient cash! Forming a Holding Company requires $${formationCost.toLocaleString()}.`);
-      return;
-    }
-    player.money -= formationCost;
-    persistNow();
-    const updated: EmpireFullState = {
-      ...empireState,
-      holdingCompany: {
-        ...holding,
-        isFormed: true,
-        name: companyName,
-        headquarters: hq,
-        industryFocus: industry,
-        ceoName: `${player.firstName} ${player.lastName}`,
-        totalValuation: 500000,
-      },
-    };
-    EmpireService.saveState(updated);
-    onUpdateState(updated);
+  const commit = (mutate: (s: EmpireFullState) => void, cashDelta = 0, msg = '') => {
+    const next: EmpireFullState = JSON.parse(JSON.stringify(empireState));
+    mutate(next);
+    if (cashDelta !== 0) { player.money += cashDelta; persistNow(); }
+    EmpireService.saveState(next);
+    onUpdateState(next);
+    if (msg) setNotice(msg);
   };
 
-  const handleHireExecutive = (role: ExecutiveRole) => {
-    const salary = 250000 + Math.floor(Math.random() * 250000);
-    const hiringCost = Math.floor(salary * 0.2);
-    if (player.money < hiringCost) {
-      alert(`Insufficient cash to retain executive search firm ($${hiringCost.toLocaleString()} fee).`);
-      return;
-    }
-    player.money -= hiringCost;
-    persistNow();
-    const names = ['Julian Sterling', 'Evelyn Vance', 'Dominic Cross', 'Victoria Thorne', 'Alistair Vance', 'Sophia Montgomery', 'Marcus Drake'];
-    const candidateName = names[Math.floor(Math.random() * names.length)];
-    const newExec: Executive = {
-      id: `exec_${Date.now()}`,
-      name: candidateName,
-      role,
-      salary,
-      bonus: Math.floor(salary * 0.15),
-      efficiency: Math.floor(75 + Math.random() * 20),
-      morale: Math.floor(80 + Math.random() * 15),
-      leadership: Math.floor(70 + Math.random() * 25),
-      experience: Math.floor(75 + Math.random() * 20),
-      negotiation: Math.floor(70 + Math.random() * 25),
-      creativity: Math.floor(65 + Math.random() * 30),
-      loyalty: Math.floor(80 + Math.random() * 15),
-      performance: Math.floor(75 + Math.random() * 20),
-      avatarUrl: `https://images.unsplash.com/photo-${1500000000000 + Math.floor(Math.random() * 100000)}?auto=format&fit=crop&q=80&w=150`,
-      background: 'Ex-Goldman Sachs / CAA Senior Managing Director',
-      yearsEmployed: 1,
-    };
-    const updated: EmpireFullState = {
-      ...empireState,
-      holdingCompany: {
-        ...holding,
-        executives: [...holding.executives.filter((e) => e.role !== role), newExec],
-      },
-    };
-    EmpireService.saveState(updated);
-    onUpdateState(updated);
-  };
-
-  // ---- PRE-FORMATION: setup flow ----
   if (!holding.isFormed) {
+    const cost = 250_000;
     return (
-      <div className="space-y-6">
-        <div className="flex items-center gap-3">
-          <button onClick={onBack} className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all cursor-pointer">
-            ← Back to Grid
-          </button>
-          <div className="flex items-center gap-2">
-            <Building2 className="w-6 h-6 text-amber-400" />
-            <h2 className="text-xl font-black text-white uppercase tracking-wide">Holding Company</h2>
-          </div>
-        </div>
-
-        <div className="max-w-2xl mx-auto p-6 rounded-3xl border border-amber-500/30 bg-gradient-to-br from-black via-gray-900 to-black space-y-5 shadow-2xl">
-          <div className="text-center space-y-1">
-            <Landmark className="w-10 h-10 text-amber-400 mx-auto" />
-            <h3 className="text-lg font-black text-white">FORM YOUR CONGLOMERATE</h3>
-            <p className="text-[11px] text-gray-400">
-              One parent company over every business and property you own. Its valuation is the LIVE sum of your
-              assets — it breathes with the market every single week.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <label className="text-[10px] font-black uppercase text-gray-400 block mb-1">Company Name</label>
-              <input
-                value={companyName}
-                onChange={(e) => setCompanyName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-2xl bg-black/60 border border-white/10 text-white text-sm font-bold focus:border-amber-400/60 outline-none"
-              />
+      <div className="space-y-4">
+        <button onClick={onBack} className="px-3.5 py-1.5 rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer">← Back to Grid</button>
+        <div className="max-w-2xl mx-auto rounded-[28px] p-[2px] bg-gradient-to-br from-sky-300 via-amber-300 to-fuchsia-400 shadow-[0_0_50px_rgba(56,189,248,.35)]">
+          <div className="rounded-[26px] p-6 space-y-5 text-white" style={{ background: 'radial-gradient(circle at top, rgba(56,189,248,.45), transparent 45%), linear-gradient(180deg,#082f49,#020617)' }}>
+            <div className="text-center space-y-1">
+              <div className="text-4xl">✨🏢👑</div>
+              <h2 className="text-xl font-black tracking-wide">FORM YOUR HOLDING COMPANY</h2>
+              <p className="text-xs text-sky-200">One parent over your 📺 Media, 🎬 Studio and 🏠 Property subsidiaries. Hire a CEO, CFO, directors and managers — most profit lands straight in your account, tax and offshore structure included.</p>
             </div>
-            <div>
-              <label className="text-[10px] font-black uppercase text-gray-400 block mb-1">Headquarters</label>
-              <div className="grid grid-cols-2 gap-2">
-                {HQ_LOCATIONS.map((loc) => (
-                  <button
-                    key={loc}
-                    onClick={() => setHq(loc)}
-                    className={`px-3 py-2 rounded-xl text-[10px] font-black transition-all cursor-pointer border ${
-                      hq === loc ? 'bg-amber-400 text-black border-amber-300' : 'bg-black/50 text-gray-400 border-white/10 hover:text-white'
-                    }`}
-                  >
-                    {loc}
-                  </button>
-                ))}
-              </div>
+            <label className="block text-[10px] font-black uppercase text-sky-300">Company name
+              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="mt-1 w-full px-3.5 py-2.5 rounded-2xl bg-black/60 border border-sky-300/40 text-white text-sm font-bold outline-none" />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {HQ.map((loc) => (
+                <button key={loc} onClick={() => setHq(loc)} className={`px-3 py-2 rounded-xl text-[10px] font-black cursor-pointer border ${hq === loc ? 'bg-sky-300 text-black border-sky-200' : 'bg-black/50 text-sky-200 border-white/10'}`}>{loc}</button>
+              ))}
             </div>
-            <div>
-              <label className="text-[10px] font-black uppercase text-gray-400 block mb-1">Industry Focus</label>
-              <input
-                value={industry}
-                onChange={(e) => setIndustry(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-2xl bg-black/60 border border-white/10 text-white text-sm font-bold focus:border-amber-400/60 outline-none"
-              />
-            </div>
+            <p className="text-[10px] font-mono text-sky-200/80 text-center">Rolling up: {liveBiz.length} subsidiaries ({fmt(bizVal)}) · {empireState.realEstate.length} properties ({fmt(reVal)}){studioVal ? ` · studio ${fmt(studioVal)}` : ''}</p>
+            <button disabled={player.money < cost} onClick={() => commit((s) => {
+              s.holdingCompany = { ...s.holdingCompany, isFormed: true, name: companyName.trim() || `${player.lastName} Holdings`, headquarters: hq, industryFocus: 'Media · Studio · Property', ceoName: `${player.firstName} ${player.lastName}`, playerRole: 'CHAIRMAN_CEO', taxStrategy: 'DOMESTIC', dividendPayoutRate: 70, totalValuation: liveValuation, boardConfidence: 60, holdingLog: ['✨ Holding company formed — you are Chairman & CEO.'] };
+            }, -cost, 'Holding company formed ✨')} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-300 via-amber-300 to-fuchsia-400 text-black font-black text-sm cursor-pointer disabled:opacity-40">
+              FILE INCORPORATION — {fmt(cost)}
+            </button>
+            {player.money < cost && <p className="text-[10px] text-red-300 text-center">You need {fmt(cost)} cash to incorporate.</p>}
           </div>
-
-          <button
-            onClick={handleFormCompany}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-sm hover:scale-[1.01] transition-all cursor-pointer shadow-xl"
-          >
-            FILE INCORPORATION — {fmtM(formationCost)}
-          </button>
-          <p className="text-[9px] text-gray-600 font-mono text-center">
-            Current holdings that will roll up: {liveBusinesses.length} businesses ({fmtM(bizVal)}) · {empireState.realEstate.length} properties ({fmtM(reVal)})
-          </p>
         </div>
       </div>
     );
   }
 
-  // ---- FORMED: live terminal ----
-  const execSalaryWeekly = holding.executives.reduce((a, e) => a + Math.floor(e.salary / 52), 0);
+  const candidates = holdingCandidates(hireRole, hireDivision);
+  const hireGate = canHire(empireState, hireRole, hireDivision);
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'overview', label: '✨ Overview' }, { id: 'subsidiaries', label: '🏢 Subsidiaries' },
+    { id: 'staff', label: `👔 Staff (${holding.executives.length})` }, { id: 'tax', label: '🧾 Tax & Offshore' },
+    { id: 'board', label: retired ? '👑 Board (Retired)' : '👑 Board & Retire' },
+  ];
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button onClick={onBack} className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all cursor-pointer">
-            ← Back to Grid
-          </button>
-          <div className="flex items-center gap-2">
-            <Landmark className="w-6 h-6 text-amber-400" />
-            <h2 className="text-xl font-black text-white uppercase tracking-wide">{holding.name}</h2>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 text-[10px] font-mono font-bold">
-          <span className="px-2.5 py-1 rounded-lg bg-black/60 border border-white/10 text-gray-300 flex items-center gap-1">
-            <MapPin className="w-3 h-3 text-amber-400" /> {holding.headquarters}
-          </span>
-          <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300">{holding.industryFocus}</span>
-        </div>
+    <div className="space-y-4 text-white">
+      <div className="flex items-center gap-3">
+        <button onClick={onBack} className="px-3.5 py-1.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">← Back to Grid</button>
+        <h2 className="text-lg font-black uppercase tracking-wide truncate">✨🏢 {holding.name}</h2>
       </div>
 
-      {/* Valuation terminal header */}
-      <div className="p-5 rounded-3xl border border-amber-500/30 bg-gradient-to-br from-black via-gray-900 to-black space-y-3 shadow-2xl">
-        <div className="flex flex-wrap items-end justify-between gap-3">
+      {/* Flashy hero */}
+      <div className="rounded-[28px] p-[2px] bg-gradient-to-br from-sky-300 via-amber-300 to-fuchsia-400 shadow-[0_0_50px_rgba(56,189,248,.35)]">
+        <div className="rounded-[26px] p-5 space-y-3" style={{ background: 'radial-gradient(circle at top, rgba(56,189,248,.5), transparent 45%), linear-gradient(180deg,#082f49,#020617)' }}>
+          <div className="flex flex-wrap justify-between gap-2 text-[10px] font-black uppercase tracking-widest text-sky-200">
+            <span>✨ Holding Company ✨</span><span>{holding.headquarters}</span>
+          </div>
           <div>
-            <span className="text-[9px] text-gray-500 uppercase font-black tracking-widest block">Holding Valuation (live sum of all assets)</span>
-            <div className="flex items-baseline gap-3">
-              <span className="text-3xl font-black text-white font-mono">{fmtM(liveValuation)}</span>
-              <span className={`text-xs font-mono font-black flex items-center gap-1 ${weekDelta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                {weekDelta >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                {weekDelta >= 0 ? '+' : '−'}{fmtM(Math.abs(weekDelta))} this week
-              </span>
-            </div>
+            <div className="text-[10px] uppercase font-black text-sky-300">Group Value</div>
+            <div className="text-4xl font-black">{fmt(liveValuation)}</div>
+            <div className="text-xs text-sky-100">{divisions.reduce((a, d) => a + d.units, 0)} subsidiaries · Board confidence {holding.boardConfidence ?? 60}% · {retired ? `👑 Retired investor — ${holding.retireWeeksRemaining}wk left` : '👑 You are Chairman & CEO'}</div>
           </div>
-          <div className="text-right text-[9px] font-mono text-gray-500">
-            <span className="block">CHAIRMAN & CEO: <span className="text-amber-300 font-bold">{holding.ceoName}</span></span>
-            <span className="block">YOUR EQUITY: <span className="text-white font-bold">{holding.equitySharePercent}%</span> · DIVIDEND RATE: <span className="text-white font-bold">{holding.dividendPayoutRate}%</span></span>
-            <span className="block">WEEKLY C-SUITE PAYROLL: <span className="text-red-300 font-bold">−{fmtM(execSalaryWeekly)}</span></span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            {[
+              ['Weekly profit', fmt(weeklyProfit)], ['Last distribution', fmt(holding.lastWeeklyDistribution || 0)],
+              ['Payroll /wk', `−${fmt(payroll)}`], ['Tax rate', `${holdingTaxRate(empireState)}%`],
+            ].map(([l, v]) => (
+              <div key={l} className="rounded-2xl bg-white/10 border border-sky-300/30 p-2.5">
+                <div className="text-[8px] uppercase font-black text-sky-300">{l}</div>
+                <div className="text-sm font-black">{v}</div>
+              </div>
+            ))}
           </div>
-        </div>
-        <Trend history={history.length > 1 ? history : [liveValuation, liveValuation]} />
-
-        {/* KPI strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          <div className="p-2.5 rounded-2xl bg-black/50 border border-white/5">
-            <span className="text-[8px] text-gray-500 uppercase font-black block">Weekly Net (all assets)</span>
-            <span className={`text-sm font-black font-mono ${weeklyNet >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>{weeklyNet >= 0 ? '+' : '−'}{fmtM(Math.abs(weeklyNet))}</span>
-          </div>
-          <div className="p-2.5 rounded-2xl bg-black/50 border border-white/5">
-            <span className="text-[8px] text-gray-500 uppercase font-black block">Business Division</span>
-            <span className="text-sm font-black text-white font-mono">{fmtM(bizVal)} · {liveBusinesses.length} units</span>
-          </div>
-          <div className="p-2.5 rounded-2xl bg-black/50 border border-white/5">
-            <span className="text-[8px] text-gray-500 uppercase font-black block">Property Division</span>
-            <span className="text-sm font-black text-white font-mono">{fmtM(reVal)} · {empireState.realEstate.length} deeds</span>
-          </div>
-          <div className="p-2.5 rounded-2xl bg-black/50 border border-white/5">
-            <span className="text-[8px] text-gray-500 uppercase font-black block">Est. Weekly Dividend</span>
-            <span className="text-sm font-black text-amber-300 font-mono">
-              {weeklyNet > 0 ? fmtM(Math.floor((weeklyNet * (holding.dividendPayoutRate / 100) * (holding.equitySharePercent / 100)) / 1)) : '$0'}
-            </span>
-          </div>
+          <div className="text-[11px] text-sky-100">Chair: <b>{holding.ceoName}</b> · Payout policy <b>{holding.dividendPayoutRate}%</b> of idle subsidiary cash straight to your account · Lifetime distributions {fmt(holding.lifetimeDistributions || 0)} · Tax paid {fmt(holding.lifetimeTaxPaid || 0)}</div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Asset ledger */}
-        <div className="lg:col-span-2 space-y-3">
-          <h3 className="text-xs font-black uppercase text-gray-400 tracking-wider flex items-center gap-2">
-            <DollarSign className="w-4 h-4 text-amber-400" /> Consolidated Asset Ledger
-          </h3>
-          <div className="rounded-3xl border border-white/10 bg-black/60 overflow-hidden">
-            <div className="grid grid-cols-12 gap-2 px-4 py-2.5 bg-white/5 text-[9px] font-black uppercase text-gray-500 tracking-wider">
-              <span className="col-span-5">Asset</span>
-              <span className="col-span-2">Valuation</span>
-              <span className="col-span-2">Weekly</span>
-              <span className="col-span-3 text-right">Status</span>
-            </div>
-            {liveBusinesses.length === 0 && empireState.realEstate.length === 0 ? (
-              <p className="px-4 py-6 text-xs text-gray-500 text-center">
-                No assets under the holding yet — launch a Business Venture or acquire property and it rolls up here automatically.
-              </p>
-            ) : (
-              <>
-                {liveBusinesses.map((b) => (
-                  <div key={b.id} className="grid grid-cols-12 gap-2 px-4 py-2.5 border-t border-white/5 items-center text-[11px] hover:bg-white/5">
-                    <span className="col-span-5 font-bold text-white flex items-center gap-1.5 min-w-0">
-                      <Briefcase className="w-3.5 h-3.5 text-purple-400 shrink-0" /> <span className="truncate">{b.name}</span>
-                    </span>
-                    <span className="col-span-2 font-mono text-gray-200">{fmtM(b.totalValuation)}</span>
-                    <span className={`col-span-2 font-mono font-bold ${(b.netProfit || 0) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {(b.netProfit || 0) >= 0 ? '+' : '−'}{fmtM(Math.abs(b.netProfit || 0))}
-                    </span>
-                    <span className="col-span-3 text-right">
-                      <span className={`text-[9px] font-black px-2 py-0.5 rounded-lg border ${
-                        b.status === 'Active' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                        : b.status === 'Distressed' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                        : 'bg-gray-500/10 text-gray-400 border-gray-500/30'
-                      }`}>{b.status.toUpperCase()}</span>
-                    </span>
-                  </div>
-                ))}
-                {empireState.realEstate.map((r) => (
-                  <div key={r.id} className="grid grid-cols-12 gap-2 px-4 py-2.5 border-t border-white/5 items-center text-[11px] hover:bg-white/5">
-                    <span className="col-span-5 font-bold text-white flex items-center gap-1.5 min-w-0">
-                      <Building2 className="w-3.5 h-3.5 text-sky-400 shrink-0" /> <span className="truncate">{r.name}</span>
-                    </span>
-                    <span className="col-span-2 font-mono text-gray-200">{fmtM(r.currentValuation)}</span>
-                    <span className={`col-span-2 font-mono font-bold ${r.weeklyRentalIncome - r.weeklyMaintenanceCost >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      +{fmtM(r.weeklyRentalIncome)}
-                    </span>
-                    <span className="col-span-3 text-right">
-                      <span className={`text-[9px] font-black px-2 py-0.5 rounded-lg border ${r.isLeased ? 'bg-sky-500/10 text-sky-300 border-sky-500/30' : 'bg-gray-500/10 text-gray-400 border-gray-500/30'}`}>
-                        {r.isLeased ? `RENTED T${r.tierLevel}` : 'VACANT'}
-                      </span>
-                    </span>
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        </div>
+      {notice && <div className="rounded-2xl border border-amber-300/50 bg-amber-400/10 px-4 py-2.5 text-xs font-bold text-amber-200">{notice}</div>}
 
-        {/* C-Suite */}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {tabs.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-black cursor-pointer border ${tab === t.id ? 'bg-sky-300 text-black border-sky-200' : 'bg-white/5 text-sky-200 border-white/10'}`}>{t.label}</button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
         <div className="space-y-3">
-          <h3 className="text-xs font-black uppercase text-gray-400 tracking-wider flex items-center gap-2">
-            <Crown className="w-4 h-4 text-amber-400" /> C-Suite ({holding.executives.length}/7)
-          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {divisions.filter((d) => d.division !== 'Group' || d.units > 0).map((d) => (
+              <div key={d.division} className="rounded-3xl border border-sky-300/30 bg-gradient-to-br from-sky-950 to-black p-4">
+                <div className="text-2xl">{DIV_ICON[d.division]}</div>
+                <div className="font-black">{d.division} Division</div>
+                <div className="text-xs text-sky-200">{d.units} subsidiaries · {fmt(d.valuation)} · {fmt(d.weeklyProfit)}/wk profit</div>
+                <div className="text-[11px] mt-1">{d.manager ? `Manager: ${d.manager.name} (${d.manager.performance})` : '⚠️ No subsidiary manager — hire one in Staff'}</div>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-3xl border border-white/10 bg-black/60 p-4 space-y-2">
+            <div className="font-black text-sm">💸 Payout policy — profit straight to your account</div>
+            <input type="range" min={0} max={100} step={5} value={holding.dividendPayoutRate}
+              onChange={(e) => commit((s) => { s.holdingCompany.dividendPayoutRate = Number(e.target.value); })}
+              className="w-full accent-sky-300" />
+            <div className="text-xs text-sky-200">{holding.dividendPayoutRate}% of idle subsidiary cash (above a lean operating buffer) is distributed to you every End Week. COO/CFO/managers raise the effective take.</div>
+          </div>
+          {(holding.holdingLog || []).length > 0 && (
+            <div className="rounded-3xl border border-white/10 bg-black/60 p-4 space-y-1">
+              <div className="font-black text-sm">📜 Boardroom log</div>
+              {(holding.holdingLog || []).slice(0, 8).map((l, i) => <div key={i} className="text-xs text-sky-100">{l}</div>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'subsidiaries' && (
+        <div className="space-y-2">
+          {studio?.unlocked && (
+            <div className="rounded-2xl border border-fuchsia-300/40 bg-fuchsia-950/40 p-3.5 flex justify-between gap-2">
+              <span className="font-bold text-sm">🎬 {studio.name || 'Personal Studio'} <span className="text-fuchsia-300 text-[10px] font-black">STUDIO DIVISION</span></span>
+              <span className="font-mono text-sm">{fmt(studioVal)}</span>
+            </div>
+          )}
+          {liveBiz.map((b) => (
+            <div key={b.id} className="rounded-2xl border border-white/10 bg-black/60 p-3.5 flex flex-wrap justify-between gap-2">
+              <span className="font-bold text-sm">{DIV_ICON[divisionOf(b.industry)]} {b.name} <span className="text-sky-300 text-[10px] font-black">{divisionOf(b.industry).toUpperCase()} · {b.industry}</span></span>
+              <span className="font-mono text-xs">{fmt(b.totalValuation)} · <span className={(b.netProfit || 0) >= 0 ? 'text-emerald-300' : 'text-red-300'}>{fmt(b.netProfit || 0)}/wk</span> · cash {fmt(b.cashPool || 0)}</span>
+            </div>
+          ))}
+          {empireState.realEstate.map((r) => (
+            <div key={r.id} className="rounded-2xl border border-white/10 bg-black/60 p-3.5 flex flex-wrap justify-between gap-2">
+              <span className="font-bold text-sm">🏠 {r.name} <span className="text-sky-300 text-[10px] font-black">PROPERTY · {r.type}</span></span>
+              <span className="font-mono text-xs">{fmt(r.currentValuation)} · {fmt(r.weeklyRentalIncome - r.weeklyMaintenanceCost)}/wk</span>
+            </div>
+          ))}
+          {liveBiz.length === 0 && empireState.realEstate.length === 0 && !studio?.unlocked && (
+            <p className="text-sm text-sky-200 rounded-3xl border border-white/10 bg-black/60 p-5 text-center">No subsidiaries yet — launch Business Ventures, acquire commercial property or unlock your Personal Studio and they roll up here automatically.</p>
+          )}
+        </div>
+      )}
+
+      {tab === 'staff' && (
+        <div className="space-y-4">
           <div className="space-y-2">
+            {holding.executives.length === 0 && <p className="text-sm text-sky-200">No executives yet. Start with a CEO and CFO below — you chair the board either way.</p>}
             {holding.executives.map((e) => (
-              <div key={e.id} className="p-3 rounded-2xl bg-black/60 border border-white/10 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-white truncate">{e.name}</span>
-                  <span className="text-[9px] font-black text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg shrink-0">{e.role}</span>
+              <div key={e.id} className="rounded-3xl border border-sky-300/25 bg-gradient-to-br from-sky-950 to-black p-4 space-y-1.5">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="font-black">{e.name} <span className="text-amber-300 text-[10px] font-black">{e.role.toUpperCase()}{e.division && e.division !== 'Group' ? ` · ${e.division.toUpperCase()}` : ''}{holding.actingCeoId === e.id ? ' · ACTING CEO' : ''}</span></span>
+                  <span className="font-mono text-xs">{fmt(e.salary)}/yr · Perf {e.performance} · Morale {e.morale}</span>
                 </div>
-                <div className="grid grid-cols-4 gap-1 text-center">
-                  {([['EFF', e.efficiency], ['LDR', e.leadership], ['LOY', e.loyalty], ['PERF', e.performance]] as const).map(([l, v]) => (
-                    <div key={l} className="rounded-lg bg-black/40 border border-white/5 py-1">
-                      <span className="text-[7px] text-gray-500 font-black block">{l}</span>
-                      <span className="text-[10px] font-mono font-black text-white">{v}</span>
-                    </div>
-                  ))}
-                </div>
-                <span className="text-[9px] text-gray-500 font-mono block">Salary {fmtM(e.salary)}/yr · {e.yearsEmployed}yr tenure</span>
+                <div className="text-xs text-sky-200">{e.duty || ''} <span className="text-sky-400">({e.background}, {e.weeksEmployed || 0} wks in seat)</span></div>
+                <button onClick={() => { let r: any; commit((s) => { r = fireHoldingStaff(s, e.id); }, 0); if (r) { if (r.cashDelta) { player.money += r.cashDelta; persistNow(); } setNotice(r.message); } }}
+                  className="px-3 py-1.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-200 text-[11px] font-black cursor-pointer">Fire (severance applies)</button>
               </div>
             ))}
           </div>
 
-          <div className="p-3 rounded-2xl bg-black/60 border border-white/10 space-y-2">
-            <span className="text-[10px] font-black uppercase text-gray-400 block">Retain an executive</span>
-            <select
-              value={selectedRoleToHire}
-              onChange={(e) => setSelectedRoleToHire(e.target.value as ExecutiveRole)}
-              className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white text-xs font-bold outline-none"
-            >
-              {EXECUTIVE_ROLES.filter((r) => !holding.executives.some((e) => e.role === r)).map((r) => (
-                <option key={r} value={r}>{r}</option>
+          <div className="rounded-3xl border border-amber-300/40 bg-black/70 p-4 space-y-3">
+            <div className="font-black">🤝 Hire staff</div>
+            <div className="flex flex-wrap gap-2">
+              <select value={hireRole} onChange={(e) => setHireRole(e.target.value as ExecutiveRole)} className="px-3 py-2 rounded-xl bg-black border border-white/15 text-sm font-bold">
+                {HOLDING_ROLES.map((r) => <option key={r.role} value={r.role}>{r.role}</option>)}
+              </select>
+              {hireRole === 'Subsidiary Manager' && (
+                <select value={hireDivision} onChange={(e) => setHireDivision(e.target.value as HoldingDivision)} className="px-3 py-2 rounded-xl bg-black border border-white/15 text-sm font-bold">
+                  {(['Media', 'Studio', 'Property'] as HoldingDivision[]).map((d) => <option key={d} value={d}>{DIV_ICON[d]} {d}</option>)}
+                </select>
+              )}
+            </div>
+            <div className="text-xs text-sky-200">{HOLDING_ROLES.find((r) => r.role === hireRole)?.duty}</div>
+            {!hireGate.ok && <div className="text-xs font-bold text-red-300">{hireGate.reason}</div>}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {candidates.map((c) => (
+                <div key={c.id} className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-1">
+                  <div className="font-black text-sm">{'⭐'.repeat(c.stars)} {c.name}</div>
+                  <div className="text-[11px] text-sky-200">{c.background} · Perf {c.performance} · Loyalty {c.loyalty}</div>
+                  <div className="font-mono text-xs">{fmt(c.salary)}/yr · search fee {fmt(c.searchFee)}</div>
+                  <button disabled={!hireGate.ok || player.money < c.searchFee}
+                    onClick={() => { let r: any; commit((s) => { r = hireHoldingStaff(s, c, player.money, absWeek); }, 0); if (r) { if (r.cashDelta) { player.money += r.cashDelta; persistNow(); } setNotice(r.message); } }}
+                    className="w-full py-2 rounded-xl bg-gradient-to-r from-sky-300 to-amber-300 text-black text-xs font-black cursor-pointer disabled:opacity-40">Hire {c.name.split(' ')[0]}</button>
+                </div>
               ))}
-            </select>
-            <button
-              onClick={() => handleHireExecutive(selectedRoleToHire)}
-              disabled={holding.executives.length >= 7}
-              className="w-full py-2.5 rounded-xl bg-amber-400 text-black text-[11px] font-black hover:bg-amber-300 transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:bg-white/5 disabled:text-gray-500 disabled:cursor-not-allowed"
-            >
-              <UserPlus className="w-3.5 h-3.5" /> RUN EXEC SEARCH
-            </button>
-            <p className="text-[8px] text-gray-600 font-mono">Search firm costs 20% of the salary package. Salaries hit weekly payroll automatically.</p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {tab === 'tax' && (
+        <div className="space-y-3">
+          <div className="rounded-3xl border border-white/10 bg-black/60 p-4 text-sm space-y-1">
+            <div>Effective corporate tax: <b>{holdingTaxRate(empireState)}%</b> on positive subsidiary profit · Audit risk: <b className={holdingAuditRisk(empireState) > 8 ? 'text-red-300' : 'text-emerald-300'}>{holdingAuditRisk(empireState)}%/wk</b></div>
+            <div className="text-xs text-sky-200">CFO + Tax & Offshore Advisor cut the rate. Auditor + Legal Counsel cut audit chance and fines. Offshore upkeep is charged weekly. Audits fine you roughly double the tax saved.</div>
+            <div className="text-xs">Last week: profit {fmt(holding.lastWeeklyProfit || 0)} · tax −{fmt(holding.lastWeeklyTax || 0)} · payroll −{fmt(holding.lastWeeklyPayroll || 0)}</div>
+          </div>
+          {(Object.keys(TAX_STRATEGIES) as HoldingTaxStrategy[]).map((key) => {
+            const t = TAX_STRATEGIES[key];
+            const active = (holding.taxStrategy || 'DOMESTIC') === key;
+            return (
+              <button key={key} onClick={() => commit((s) => { s.holdingCompany.taxStrategy = key; }, 0, `Tax structure: ${t.label}`)}
+                className={`w-full text-left rounded-3xl border p-4 cursor-pointer ${active ? 'border-amber-300 bg-amber-400/10' : 'border-white/10 bg-black/60'}`}>
+                <div className="font-black">{key === 'DOMESTIC' ? '🏠' : key === 'BALANCED_OFFSHORE' ? '🌴' : '🏝️'} {t.label} {active && <span className="text-amber-300 text-[10px]">ACTIVE</span>}</div>
+                <div className="text-xs text-sky-200">Headline {t.ratePct}% · base audit risk {t.auditBasePct}%/wk — {t.blurb}</div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'board' && (
+        <div className="space-y-3">
+          <div className="rounded-3xl border border-fuchsia-300/40 bg-gradient-to-br from-fuchsia-950 to-black p-5 space-y-2">
+            <div className="font-black text-lg">👑 Boardroom</div>
+            <div className="text-sm">Board confidence: <b>{holding.boardConfidence ?? 60}%</b> · Directors: {holding.executives.filter((e) => e.role === 'Board Director').length}/3 · Chair: <b>{holding.ceoName}</b></div>
+            <div className="h-2.5 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-gradient-to-r from-sky-300 to-fuchsia-400" style={{ width: `${holding.boardConfidence ?? 60}%` }} /></div>
+            <div className="text-xs text-sky-200">Directors, a full C-suite, clean audits and profitable weeks hold confidence up. It matters most while you are retired.</div>
+          </div>
+          {!retired ? (
+            <div className="rounded-3xl border border-white/10 bg-black/60 p-5 space-y-3">
+              <div className="font-black">🌴 Retire to investor / board</div>
+              <p className="text-xs text-sky-200">Hand the chair to your CEO as Acting CEO for a set spell. Subsidiaries keep paying you; distribution runs slightly less aggressive and board confidence rides on the Acting CEO. Return early any time, or auto-return when the spell ends.</p>
+              <div className="flex flex-wrap gap-2">
+                {[2, 4, 8, 12, 26].map((w) => (
+                  <button key={w} onClick={() => setRetireWeeks(w)} className={`px-3 py-1.5 rounded-full text-xs font-black cursor-pointer border ${retireWeeks === w ? 'bg-amber-300 text-black border-amber-200' : 'bg-white/5 border-white/10'}`}>{w} weeks</button>
+                ))}
+              </div>
+              <button onClick={() => { let r: any; commit((s) => { r = retirePlayer(s, retireWeeks); }); if (r) setNotice(r.message); }}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-300 to-fuchsia-400 text-black font-black text-sm cursor-pointer">Retire for {retireWeeks} weeks — Acting CEO takes over</button>
+              {!holding.executives.some((e) => e.role === 'CEO') && <p className="text-xs text-red-300 font-bold">Hire a CEO in Staff first.</p>}
+            </div>
+          ) : (
+            <div className="rounded-3xl border border-amber-300/50 bg-amber-400/10 p-5 space-y-3">
+              <div className="font-black">👑 You are retired investor / board — {holding.retireWeeksRemaining} of {holding.retireTotalWeeks} weeks left</div>
+              <p className="text-xs text-sky-100">{holding.ceoName} runs the group. Profits still land in your account every End Week.</p>
+              <button onClick={() => { let r: any; commit((s) => { r = returnToChair(s, `${player.firstName} ${player.lastName}`); }); if (r) setNotice(r.message); }}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-300 to-amber-300 text-black font-black text-sm cursor-pointer">Return as Chairman & CEO now</button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

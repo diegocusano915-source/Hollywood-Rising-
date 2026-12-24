@@ -57,7 +57,7 @@ const EMPIRE_FEATURE_CARDS: FeatureCardConfig[] = [
   {
     id: 'HOLDING_COMPANY',
     title: 'Holding Company',
-    subtitle: 'Parent Conglomerate & C-Suite',
+    subtitle: '✨ Media · Studio · Property · Board',
     icon: Building2,
     color: 'text-amber-400 border-amber-500/30 bg-amber-500/10 hover:border-amber-400',
   },
@@ -316,7 +316,7 @@ export const EmpireScreen: React.FC = () => {
           tag: formed ? 'FORMED' : 'PENDING',
           accent: formed ? 'warn' : 'crit',
           meter: { label: 'VALUATION SCALE', pct: formed ? pct(hc!.totalValuation || 0, 25000000) : 0, text: formed ? kfmt(hc!.totalValuation || 0) : 'NOT FORMED' },
-          foot: formed ? 'PARENT CONGLOMERATE' : 'REQUIRES EMPIRE SCALE',
+          foot: formed ? (hc?.playerRole === 'RETIRED_INVESTOR' ? 'RETIRED INVESTOR · ACTING CEO RUNS IT' : 'CHAIRMAN & CEO · PROFITS TO YOU') : 'FORM YOUR CONGLOMERATE',
         };
       }
       case 'BUSINESS_VENTURES': {

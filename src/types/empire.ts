@@ -30,7 +30,12 @@ export type ExecutiveRole =
   | 'Legal Counsel'
   | 'HR Director'
   | 'Studio President'
-  | 'Operations Director';
+  | 'Operations Director'
+  | 'Board Director'
+  | 'Subsidiary Manager'
+  | 'Tax & Offshore Advisor'
+  | 'Auditor'
+  | 'PR Director';
 
 export interface Executive {
   id: string;
@@ -49,7 +54,16 @@ export interface Executive {
   avatarUrl: string;
   background: string;
   yearsEmployed: number;
+  /** Roadmap 3 #15 holding staff */
+  division?: HoldingDivision;
+  duty?: string;
+  hiredAbsWeek?: number;
+  weeksEmployed?: number;
 }
+
+export type HoldingDivision = 'Media' | 'Studio' | 'Property' | 'Group';
+export type HoldingTaxStrategy = 'DOMESTIC' | 'BALANCED_OFFSHORE' | 'AGGRESSIVE_OFFSHORE';
+export type HoldingPlayerRole = 'CHAIRMAN_CEO' | 'RETIRED_INVESTOR';
 
 export interface HoldingCompany {
   isFormed: boolean;
@@ -64,6 +78,22 @@ export interface HoldingCompany {
   totalValuation: number;
   /** Weekly total-valuation snapshots (newest last, 26 weeks) */
   valuationHistory?: number[];
+  /** Roadmap 3 #15 */
+  playerRole?: HoldingPlayerRole;
+  actingCeoId?: string;
+  retireWeeksRemaining?: number;
+  retireTotalWeeks?: number;
+  taxStrategy?: HoldingTaxStrategy;
+  boardConfidence?: number;
+  lastWeeklyProfit?: number;
+  lastWeeklyDistribution?: number;
+  lastWeeklyTax?: number;
+  lastWeeklyPayroll?: number;
+  lifetimeDistributions?: number;
+  lifetimeTaxPaid?: number;
+  auditRiskPercent?: number;
+  lastAuditAbsWeek?: number;
+  holdingLog?: string[];
 }
 
 export interface BusinessProduct {

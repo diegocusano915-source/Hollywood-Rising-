@@ -7,6 +7,7 @@ import { Player } from '../types/game';
 import { scaleFameXp } from './fameService';
 import { processRivalriesWeek } from './rivalryService';
 import { processRoadmap13Week, hubStaffFactor } from './roadmap13Engine';
+import { processHoldingWeek } from './holdingEngine';
 import {
   businessWeek, commercialPropertyWeek, hubWeek, foundationWeek,
   boardSeatQuarterPay, propertySaleQuote, type ScandalSeverity,
@@ -569,8 +570,12 @@ export const createInitialEmpireState = (player: Player): EmpireFullState => {
       ceoName: `${player.firstName} ${player.lastName}`,
       executives: [],
       equitySharePercent: 100,
-      dividendPayoutRate: 5,
+      dividendPayoutRate: 70,
       totalValuation: 0,
+      playerRole: 'CHAIRMAN_CEO',
+      taxStrategy: 'DOMESTIC',
+      boardConfidence: 60,
+      holdingLog: [],
     },
 
     businesses: [],
@@ -1140,6 +1145,17 @@ export class EmpireService {
         ...(state.holdingCompany.valuationHistory || []),
         state.holdingCompany.totalValuation,
       ].slice(-26);
+    }
+
+    // 5a. ROADMAP 3 #15 HOLDING — distribution to player, payroll,
+    //     corporate/offshore tax + audit, staff drift, retirement clock.
+    try {
+      const hold = processHoldingWeek(state, year * 52 + week, `${player.firstName} ${player.lastName}`);
+      netWeeklyCashYield += hold.cashDelta;
+      if (hold.repDelta !== 0) player.publicReputation = Math.min(100, Math.max(0, (player.publicReputation ?? 50) + hold.repDelta));
+      for (const m of hold.logMessages) logMessages.push(m);
+    } catch (e) {
+      console.warn('Holding weekly tick error:', e);
     }
 
     // 5b. INVESTMENTS RETIRED \u2014 the module duplicated Star Stocks / Wall Street
