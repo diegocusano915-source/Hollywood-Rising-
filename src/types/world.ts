@@ -7,6 +7,7 @@ export type WorldFeatureId =
   | 'REPRESENTATION'
   | 'STREAMING'
   | 'BANKROLL'
+  | 'COURT'
   | 'TV_STATIONS'
   | 'RADIO_STATIONS'
   | 'PERSONAL_STUDIO'

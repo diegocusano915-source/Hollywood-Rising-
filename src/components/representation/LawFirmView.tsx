@@ -64,7 +64,7 @@ export const LawFirmView: React.FC<Props> = ({ representationState, onRefresh, o
           {law.hiredFirmTier === 'None' ? 'No counsel retained — hire by specialty below.' : `${law.hiredFirmTier} standing · `}
           Cases won {law.casesWonTotal || 0} · Recovered {money(law.totalRecovered || 0)} · Court-ready {courtReadyCases(law).length}
         </p>
-        <p className="text-[11px] text-gray-300 mt-2">Case files build evidence until <b className="text-amber-300">COURT-READY</b> — the Court system (separate) will take them from there. Investigators dig into scandals and many other issues.</p>
+        <p className="text-[11px] text-gray-300 mt-2">Case files build evidence until <b className="text-amber-300">COURT-READY</b> — take them to trial in World → Court ⚖️. Investigators dig into scandals and many other issues.</p>
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">

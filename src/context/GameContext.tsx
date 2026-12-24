@@ -77,6 +77,7 @@ import { HollywoodInsiderService } from '../services/hollywoodInsiderService';
 import { notificationService } from '../services/notificationService';
 import { processTaxWeek, charityDeltaThisWeek, studioExpenseDeltaThisWeek, ensureTaxBaselines, loadTaxState, getTaxRecord } from '../services/taxEngine';
 import { loadBankrollState, saveBankrollState, processBankrollWeek, ensureBankrollInit } from '../services/bankrollEngine';
+import { loadCourtState, saveCourtState, processCourtWeek, absWeekOf as courtAbsWeek } from '../services/courtEngine';
 import { RelationshipEngine } from '../services/relationshipService';
 import { generatePerson } from '../services/personGeneratorService';
 import { ActiveJob, TransactionRecord } from '../types/network';
@@ -3934,6 +3935,28 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (e) {
       console.error('Bankroll weekly processing error:', e);
     }
+
+    // 7f4. COURT (Roadmap 4 #11): NPC/player lawsuits, 1-2wk jury trials,
+    // bail/probation/jail, appeals. Cases about the player from 500K fans.
+    try {
+      const courtState = loadCourtState();
+      const courtResult = processCourtWeek(courtState, {
+        absWeek: courtAbsWeek(newWeek, newYear),
+        playerName: `${p.firstName} ${p.lastName}`, fans: p.fans || 0, money: p.money || 0,
+      });
+      if (courtResult.moneyDelta) p.money = Math.max(0, (p.money || 0) + courtResult.moneyDelta);
+      if (courtResult.fanDelta) p.fans = Math.max(0, (p.fans || 0) + courtResult.fanDelta);
+      if (courtResult.energyDelta) p.energy = Math.max(0, Math.min(p.maxEnergy || 100, (p.energy || 0) + courtResult.energyDelta));
+      courtResult.messages.forEach((m) => {
+        newInboxMessages.unshift({
+          id: `msg_court_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          category: 'BUSINESS', sender: m.sender, senderRole: 'Hollywood Court',
+          senderAvatar: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=100',
+          subject: m.subject, body: m.body, date: dateInfo.fullDateText, read: false,
+        });
+      });
+      saveCourtState(courtState);
+    } catch (e) { console.error('Court weekly processing error:', e); }
 
     // 8. Refill & Age Callboard (NPC Actor Competition & Mandatory Failsafe Role Guarantee)
     const remainingCallboard: CallboardProject[] = [];
