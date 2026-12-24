@@ -278,11 +278,11 @@ export const NetworkScreen: React.FC = () => {
     // ROW 5
     {
       id: 'ESTATE_PLANNING' as NetworkFeatureId,
-      title: 'ESTATE PLANNING',
-      emoji: '📜',
+      title: 'ESTATE & LEGACY',
+      emoji: '👑',
       icon: FileText,
-      badge: networkState.estatePlan?.willCreated ? 'Will Executed' : 'Setup Will',
-      highlightColor: 'from-amber-500/20 to-yellow-950/40 border-amber-500/40 text-amber-300',
+      badge: networkState.estatePlan?.status === 'OFFICIALLY_REGISTERED' ? '👑 Will Finalized' : networkState.estatePlan?.status === 'SENT_TO_LAWYER' ? '⚖️ Lawyer Reading' : 'Auto-Share Will',
+      highlightColor: 'from-purple-500/25 to-amber-950/40 border-purple-400/50 text-purple-200',
     },
     {
       id: 'FINANCIAL_REPUTATION' as NetworkFeatureId,
