@@ -13,6 +13,7 @@ import { processRoadmap12Week, ensureRoadmap12 } from './roadmap12Engine';
 import { processDealsWeek, migrateSponsorships, makeOffer, tierForPlayer, conflictCheck, absWeekOf } from './endorsementEngine';
 import { websiteWeek, ensureWebsite } from './playerWebsiteEngine';
 import { ensureLawFirm, processLawFirmWeek } from './lawFirmEngine';
+import { ensureMediaHub, processMediaWeek } from './mediaCenterEngine';
 import {
   RepresentationFullState,
   PRAgencyTier,
@@ -520,6 +521,30 @@ export class RepresentationService {
       weeklyEarnings += tick.income.total;
       weeklyExpenses += tick.hosting;
       notifications.push(...tick.notifications);
+    }
+
+    // 9b. MEDIA CENTER (Roadmap 4 #7): bookings air (fees to bank),
+    // staff payroll once, fresh offers earned by fame, gossip pressure,
+    // headlines archived into mediaCenter.
+    {
+      const hub = ensureMediaHub(state);
+      const tick = processMediaWeek(hub, {
+        absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026),
+        fameXp: player.fameXp || 0, fans: player.fans || 0, money: player.money || 0,
+        reputation: state.reputation.publicReputation,
+        scandals: state.pr.scandals,
+        latestTitle: releasedMovies?.[0]?.movieTitle,
+        freshRelease: !!(releasedMovies && releasedMovies[0] && (releasedMovies[0].weeksInCinemas || 99) <= 2),
+      });
+      weeklyEarnings += tick.earnings; weeklyExpenses += tick.expenses;
+      notifications.push(...tick.notifications);
+      if (tick.fanDelta) player.fans = Math.max(0, (player.fans || 0) + tick.fanDelta);
+      if (tick.fameDelta) player.fameXp = (player.fameXp || 0) + tick.fameDelta;
+      if (tick.repDelta) state.reputation.publicReputation = Math.max(0, Math.min(100, state.reputation.publicReputation + tick.repDelta));
+      if (tick.headlines.length) {
+        state.mediaCenter.unshift(...tick.headlines);
+        state.mediaCenter = state.mediaCenter.slice(0, 80);
+      }
     }
 
     // 10. Sync Contracts Archive with Booked Projects & Released Movies

@@ -108,11 +108,11 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   // ROW 2
   {
     id: 'MEDIA_CENTER',
-    title: 'Media Center',
-    subtitle: 'Trades & Press Archives',
+    title: 'Media Center 📰',
+    subtitle: 'Press · Bookings · Paparazzi · Crisis',
     icon: Newspaper,
     color: 'text-sky-400 border-sky-500/30 bg-sky-500/10 hover:border-sky-400',
-    badgeText: (s) => (s.mediaCenter.length > 0 ? `${s.mediaCenter.length} Items` : undefined),
+    badgeText: (s) => { const offers=(s.mediaHub?.bookings||[]).filter((b:any)=>b.status==='OFFER').length; const sc=s.pr.scandals.filter((x:any)=>!x.resolved).length; return sc?`🚨 ${sc} scandal`:offers?`🎤 ${offers} offers`:s.mediaCenter.length?`${s.mediaCenter.length} Headlines`:undefined; },
   },
   {
     id: 'FAN_CLUB',

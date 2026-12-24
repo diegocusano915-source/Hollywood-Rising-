@@ -219,6 +219,23 @@ export interface MediaCenterItem {
   imageUrl?: string;
 }
 
+// Roadmap 4 #7: Media Center hub (press room on top of the archive)
+export type MediaStaffRole = 'PRESS_SECRETARY'|'MEDIA_MANAGER'|'PHOTOGRAPHER'|'VIDEOGRAPHER'|'CRISIS_LEAD'|'GOSSIP_LIAISON'|'RED_CARPET_STYLIST';
+export interface MediaStaffMember { id:string; name:string; gender:'Male'|'Female'; portrait:string; role:MediaStaffRole; quality:number; weeklyWage:number; hiredAbsWeek:number; }
+export type MediaBookingKind = 'TALK_SHOW'|'PODCAST'|'MAGAZINE_COVER'|'PRESS_CONFERENCE'|'RED_CARPET'|'TV_INTERVIEW'|'RADIO'|'EXCLUSIVE';
+export interface MediaBooking { id:string; kind:MediaBookingKind; outlet:string; title:string; fee:number; fanGain:number; fameGain:number; repGain:number;
+  status:'OFFER'|'BOOKED'|'DONE'|'DECLINED'|'EXPIRED'|'WITHDRAWN'; createdAbsWeek:number; expiresAbsWeek:number; negotiateRounds:number; exclusiveLockWeeks?:number; }
+export interface PaparazziMoment { id:string; scene:string; absWeek:number; choice?:'POSE'|'IGNORE'|'CONFRONT'|'STAGED'; headline:string; fanDelta:number; repDelta:number; }
+export interface MediaOutlet { id:string; name:string; kind:'TRADE'|'MAGAZINE'|'TV'|'PODCAST'|'GOSSIP'|'NEWS'; reach:number; relationship:number; }
+export interface CrisisPlay { id:string; scandalTitle:string; strategy:'STATEMENT'|'PRESS_CONFERENCE'|'SILENCE'|'TELL_ALL'; absWeek:number; cost:number; outcome:string; }
+export interface MediaHubState {
+  staff: MediaStaffMember[]; bookings: MediaBooking[]; paparazzi: PaparazziMoment[];
+  outlets: MediaOutlet[]; crisisPlays: CrisisPlay[];
+  mediaScore: number; totalFeesEarned: number; totalSpend: number;
+  coversCount: number; appearancesCount: number; exclusiveUntilAbsWeek: number;
+  lastPaparazziAbsWeek?: number; lastTickAbsWeek?: number;
+}
+
 // 6. FAN CLUB
 export interface FanClubState {
   isCreated: boolean;
@@ -423,6 +440,7 @@ export interface RepresentationFullState {
   brandOffers: BrandDealOffer[];
   sponsorships: MajorSponsorship[];
   mediaCenter: MediaCenterItem[];
+  mediaHub?: MediaHubState;
   fanClub: FanClubState;
   merchandise: MerchProduct[];
   reputation: ReputationMetrics;
