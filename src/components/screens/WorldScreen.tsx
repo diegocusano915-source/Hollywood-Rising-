@@ -330,7 +330,7 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       {
         id: 'ENDORSEMENTS' as const,
         name: 'ENDORSEMENTS',
-        desc: 'Luxury Brands',
+        desc: 'Deals & Sponsorships',
         icon: Handshake,
         badge: 'Deals',
         color: 'from-amber-600/20 via-amber-950/40 to-black',

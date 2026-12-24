@@ -500,7 +500,7 @@ export const RepresentationView: React.FC<RepresentationViewProps> = ({ onBack }
       <div className="p-4 rounded-2xl bg-black/40 border border-white/10 text-[10px] text-gray-500 leading-relaxed space-y-1">
         <p className="font-black text-gray-400 uppercase tracking-wider flex items-center gap-2"><Zap className="w-3.5 h-3.5 text-amber-400" /> How it works</p>
         <p>• <strong className="text-gray-300">Agents</strong> auto-submit you to real Callboard roles (1 every few weeks by tier), take max 10% commission (guild cap), submit you by specialty/tier cadence; managers take 10-15% with no salary and run strategy/brand; lawyers paper deals at 5% and audit backend; publicists are retainer-only. Full stack can reach 30% before tax. Elite agents demand high Fame XP before they'll take you on.</p>
-        <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Nike, Mercedes, Omega), and handle bankroll & interviews. Salary is paid <strong className="text-gray-300">upfront</strong> for the full contract term.</p>
+        <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Velocity Kicks, Meridian, Omegra), and handle bankroll & interviews. Salary is paid <strong className="text-gray-300">upfront</strong> for the full contract term.</p>
         <p>• Breaking a contract early = breach penalty. When contracts end at term, no penalty.</p>
       </div>
     </div>

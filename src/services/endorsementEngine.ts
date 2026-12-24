@@ -133,6 +133,33 @@ export function doDeliverable(deals: BrandDealOffer[], dealId: string): { succes
   return { success: true, message: `${deal.brandName} deliverable done (${deal.deliverablesDoneThisMonth}/${need} this month): ${deal.deliverables}` };
 }
 
+
+/** Counter-offer negotiation (Roadmap 3 #8): up to 2 rounds. Success raises
+ * weekly pay + signing bonus for real; a second refusal withdraws the offer. */
+export function negotiateDeal(deals: BrandDealOffer[], offerId: string, ctx: DealContext & { hasRep?: boolean }):
+  { success: boolean; withdrawn?: boolean; message: string } {
+  const deal = deals.find(d => d.id === offerId && d.status === 'OFFER_PENDING');
+  if (!deal) return { success: false, message: 'Offer no longer available to negotiate.' };
+  const rounds = deal.negotiationRounds || 0;
+  if (rounds >= 2) return { success: false, message: `${deal.brandName} will not move again — accept or decline.` };
+  deal.negotiationRounds = rounds + 1;
+  const rng = ctx.rng || Math.random;
+  const chance = 0.55 + Math.min(0.2, Math.max(0, ctx.reputation - 50) / 250) + (ctx.hasRep ? 0.1 : 0) - rounds * 0.2;
+  if (rng() < chance) {
+    const bump = rounds === 0 ? 1.12 : 1.08;
+    deal.weeklyPayment = Math.round(deal.weeklyPayment * bump / 5) * 5;
+    deal.signingBonus = Math.round((deal.signingBonus || 0) * bump);
+    deal.bonusAmount = Math.round((deal.bonusAmount || 0) * bump);
+    deal.totalValue = deal.weeklyPayment * deal.contractLengthWeeks;
+    return { success: true, message: `${deal.brandName} improved the offer: now $${deal.weeklyPayment.toLocaleString()}/wk + $${(deal.signingBonus || 0).toLocaleString()} signing bonus (round ${deal.negotiationRounds}/2).` };
+  }
+  if (deal.negotiationRounds >= 2) {
+    deal.status = 'EXPIRED'; deal.endReason = 'Withdrawn after failed negotiation';
+    return { success: false, withdrawn: true, message: `${deal.brandName} walked away after the second counter — offer withdrawn.` };
+  }
+  return { success: false, message: `${deal.brandName} held firm at $${deal.weeklyPayment.toLocaleString()}/wk. One more counter risks them walking away.` };
+}
+
 export const buyoutCost = (deal: BrandDealOffer) => Math.round(deal.weeklyPayment * deal.weeksRemaining * 0.6);
 
 export function buyoutDeal(deals: BrandDealOffer[], dealId: string, money: number):
@@ -146,13 +173,13 @@ export function buyoutDeal(deals: BrandDealOffer[], dealId: string, money: numbe
 }
 
 const RIVALS: Record<BrandCategory, string[]> = {
-  Fashion: ['Gucci', 'Balenciaga', 'Chanel Haute Couture', 'California Urban Apparel'],
-  Beauty: ['Sephora Beauty', "L'Oreal", 'GlowLab'],
-  Tech: ['Apple Vision', 'Samsung', 'NovaPhone'],
-  Beverage: ['Perrier', 'Coca-Cola', 'Pepsi', 'Beverly Hills Local Bistro'],
-  Automotive: ['Porsche', 'Mercedes-Maybach', 'BMW'],
-  'Luxury Watch': ['Rolex Geneva', 'Omega Watches', 'Leica Cameras'],
-  Athletics: ['Nike Athletics', 'Adidas', 'Nike Worldwide'],
+  Fashion: ['Gucchi Milano', 'Valenciaga', 'Shanel Haute', 'Calivibe Apparel'],
+  Beauty: ['Sephira Beauty', "Lumière Paris", 'GlowLab'],
+  Tech: ['Pear Vision', 'Samsong', 'NovaPhone'],
+  Beverage: ['Perla Springs', 'Cola Crown', 'Pepzi', 'Beverly Bistro'],
+  Automotive: ['Porscha', 'Meridian-Maybach', 'BMV Motors'],
+  'Luxury Watch': ['Chrono Royale', 'Omegra Time', 'Leika Optics'],
+  Athletics: ['Velocity Kicks', 'Adidaz', 'Velocity Worldwide'],
 };
 
 export interface DealTickResult {
@@ -277,12 +304,12 @@ export function migrateSponsorships(brandOffers: BrandDealOffer[], sponsorships:
 
 /** Agent-portal catalog (EndorsementsView): tiered, category-true offers. */
 export const ENDORSEMENT_CATALOG: Array<{ brandName: string; brandCategory: BrandCategory; tier: BrandTier; termWeeks: number; deliverables: string }> = [
-  { brandName: 'Beverly Hills Local Bistro', brandCategory: 'Beverage', tier: 'Local', termWeeks: 52, deliverables: '1 social media tag per month' },
-  { brandName: 'California Urban Apparel', brandCategory: 'Fashion', tier: 'Regional', termWeeks: 52, deliverables: 'Wear apparel during press interviews' },
+  { brandName: 'Beverly Bistro', brandCategory: 'Beverage', tier: 'Local', termWeeks: 52, deliverables: '1 social media tag per month' },
+  { brandName: 'Calivibe Apparel', brandCategory: 'Fashion', tier: 'Regional', termWeeks: 52, deliverables: 'Wear apparel during press interviews' },
   { brandName: 'GlowLab', brandCategory: 'Beauty', tier: 'Regional', termWeeks: 26, deliverables: 'Monthly skincare post' },
-  { brandName: 'Perrier', brandCategory: 'Beverage', tier: 'National', termWeeks: 26, deliverables: 'Cannes hospitality + 2 posts/month' },
-  { brandName: 'Nike Athletics', brandCategory: 'Athletics', tier: 'National', termWeeks: 52, deliverables: 'Commercial shoot + 2 posts/month' },
-  { brandName: 'Rolex Geneva', brandCategory: 'Luxury Watch', tier: 'Luxury', termWeeks: 104, deliverables: 'Red carpet watch endorsement' },
-  { brandName: 'Porsche', brandCategory: 'Automotive', tier: 'Luxury', termWeeks: 52, deliverables: 'Driving commercial + appearances' },
-  { brandName: 'Apple Vision', brandCategory: 'Tech', tier: 'Global', termWeeks: 156, deliverables: 'Exclusive device usage + global campaign' },
+  { brandName: 'Perla Springs', brandCategory: 'Beverage', tier: 'National', termWeeks: 26, deliverables: 'Cannes hospitality + 2 posts/month' },
+  { brandName: 'Velocity Kicks', brandCategory: 'Athletics', tier: 'National', termWeeks: 52, deliverables: 'Commercial shoot + 2 posts/month' },
+  { brandName: 'Chrono Royale', brandCategory: 'Luxury Watch', tier: 'Luxury', termWeeks: 104, deliverables: 'Red carpet watch endorsement' },
+  { brandName: 'Porscha', brandCategory: 'Automotive', tier: 'Luxury', termWeeks: 52, deliverables: 'Driving commercial + appearances' },
+  { brandName: 'Pear Vision', brandCategory: 'Tech', tier: 'Global', termWeeks: 156, deliverables: 'Exclusive device usage + global campaign' },
 ];

@@ -537,14 +537,14 @@ export class RepresentationService {
   // Tier-earned brand offer; never for a category already locked exclusive.
   private static generateBrandOfferForPlayer(player: Player, state: RepresentationFullState): BrandDealOffer | null {
     const BRANDS: { name: string; category: BrandDealOffer['brandCategory']; deliverable: string }[] = [
-      { name: 'Balenciaga', category: 'Fashion', deliverable: 'Red Carpet Gala Wardrobe & Billboard Campaign' },
-      { name: 'Gucci', category: 'Fashion', deliverable: 'Milan Fashion Week Brand Ambassadorship' },
-      { name: 'Rolex Geneva', category: 'Luxury Watch', deliverable: 'Exclusive Oscar Night Timepiece Placement' },
-      { name: 'Apple Vision', category: 'Tech', deliverable: 'Spatial Cinema Product Endorsement' },
-      { name: 'Perrier', category: 'Beverage', deliverable: 'Cannes Film Festival Hospitality' },
-      { name: 'Porsche', category: 'Automotive', deliverable: 'Malibu Driving Commercial & Social Spot' },
-      { name: 'Sephora Beauty', category: 'Beauty', deliverable: 'Signature Fragrance & Makeup Line' },
-      { name: 'Nike Athletics', category: 'Athletics', deliverable: 'Commercial shoot + training content' },
+      { name: 'Valenciaga', category: 'Fashion', deliverable: 'Red Carpet Gala Wardrobe & Billboard Campaign' },
+      { name: 'Gucchi Milano', category: 'Fashion', deliverable: 'Milan Fashion Week Brand Ambassadorship' },
+      { name: 'Chrono Royale', category: 'Luxury Watch', deliverable: 'Exclusive Oscar Night Timepiece Placement' },
+      { name: 'Pear Vision', category: 'Tech', deliverable: 'Spatial Cinema Product Endorsement' },
+      { name: 'Perla Springs', category: 'Beverage', deliverable: 'Cannes Film Festival Hospitality' },
+      { name: 'Porscha', category: 'Automotive', deliverable: 'Malibu Driving Commercial & Social Spot' },
+      { name: 'Sephira Beauty', category: 'Beauty', deliverable: 'Signature Fragrance & Makeup Line' },
+      { name: 'Velocity Kicks', category: 'Athletics', deliverable: 'Commercial shoot + training content' },
     ];
     const ctx = { fameXp: player.fameXp || 0, fans: player.fans || 0, reputation: state.reputation.publicReputation, absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026) };
     const tier = tierForPlayer(ctx.fameXp, ctx.fans, ctx.reputation);
@@ -559,11 +559,11 @@ export class RepresentationService {
   // Major sponsorship = same deals system, kind SPONSORSHIP, 52-week term.
   private static generateSponsorshipOfferForPlayer(player: Player, state: RepresentationFullState): BrandDealOffer | null {
     const SPONSORS: { name: string; category: BrandDealOffer['brandCategory']; perk: string }[] = [
-      { name: 'Nike Worldwide', category: 'Athletics', perk: 'Custom Signature Footwear Line & apparel allowance' },
-      { name: 'Mercedes-Maybach', category: 'Automotive', perk: 'Chauffeur Maybach for all Hollywood events' },
-      { name: 'Leica Cameras', category: 'Tech', perk: 'Custom camera & Cannes Festival Lounge access' },
-      { name: 'Omega Watches', category: 'Luxury Watch', perk: 'Custom tourbillon timepiece & private jet hours' },
-      { name: 'Chanel Haute Couture', category: 'Fashion', perk: 'Met Gala wardrobe & Paris front-row seats' },
+      { name: 'Velocity Worldwide', category: 'Athletics', perk: 'Custom Signature Footwear Line & apparel allowance' },
+      { name: 'Meridian-Maybach', category: 'Automotive', perk: 'Chauffeur Maybach for all Hollywood events' },
+      { name: 'Leika Optics', category: 'Tech', perk: 'Custom camera & Cannes Festival Lounge access' },
+      { name: 'Omegra Time', category: 'Luxury Watch', perk: 'Custom tourbillon timepiece & private jet hours' },
+      { name: 'Shanel Haute', category: 'Fashion', perk: 'Met Gala wardrobe & Paris front-row seats' },
     ];
     const ctx = { fameXp: player.fameXp || 0, fans: player.fans || 0, reputation: state.reputation.publicReputation, absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026) };
     const tier = tierForPlayer(ctx.fameXp, ctx.fans, ctx.reputation);
