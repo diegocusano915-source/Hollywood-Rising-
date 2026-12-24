@@ -111,8 +111,8 @@ const EMPIRE_FEATURE_CARDS: FeatureCardConfig[] = [
   // Row 4
   {
     id: 'ACTING_ACADEMY',
-    title: 'Acting Academy',
-    subtitle: 'Dramatic Arts Conservatory',
+    title: 'Acting Academy 🎭',
+    subtitle: 'Classes · Coaches · Showcase · Scholarships',
     icon: GraduationCap,
     color: 'text-teal-400 border-teal-500/30 bg-teal-500/10 hover:border-teal-400',
   },
@@ -394,7 +394,7 @@ export const EmpireScreen: React.FC = () => {
           tag: `LVL ${ac?.campusLevel || 0}`,
           accent: open ? 'warn' : 'crit',
           meter: { label: 'ENROLLMENT', pct: pct(students, 250), text: open ? `${students} ENROLLED` : 'CAMPUS SHUT' },
-          foot: open ? `${kfmt(ac?.weeklyTuitionIncome || 0)}/WK TUITION` : 'CAMPUS NOT OPENED',
+          foot: open ? `${(ac?.applicants||[]).length} APPLICANTS · ${kfmt((ac?.weeklyTuitionIncome||0)-(ac?.weeklyOperationalCost||0))}/WK NET` : 'CAMPUS NOT OPENED',
         };
       }
       case 'TAX_REVENUE': {

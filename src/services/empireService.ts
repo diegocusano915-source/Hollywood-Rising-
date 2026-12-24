@@ -10,6 +10,7 @@ import { processRoadmap13Week, hubStaffFactor } from './roadmap13Engine';
 import { processHoldingWeek } from './holdingEngine';
 import { ventureWeek, ensureVentureDetail, kindEmoji } from './venturesEngine';
 import { foundationWeekTick } from './foundationEngine';
+import { academyWeekTick } from './academyEngine';
 import {
   businessWeek, commercialPropertyWeek, hubWeek, foundationWeek,
   boardSeatQuarterPay, propertySaleQuote, type ScandalSeverity,
@@ -1047,6 +1048,15 @@ export class EmpireService {
       }
     }
 
+    // 2c2. ACTING ACADEMY — classes/coaches/admissions/showcase engine;
+    //      tuition + alumni royalties - wages/ops = net straight to bank.
+    if (state.actingAcademy.isOpen) {
+      const at = academyWeekTick(state.actingAcademy, year * 52 + week, { fameXp: empireCtx.fameXp, fans: empireCtx.fans, scandal: empireCtx.scandal });
+      netWeeklyCashYield += at.net;
+      if (at.fansDelta) player.fans = (player.fans || 0) + at.fansDelta;
+      logMessages.push(...at.log);
+    }
+
     // 2d. WEEKLY REPORT SNAPSHOT \u2014 a real consolidated income statement from
     //     this week's actual processing (businesses, properties, hubs, academy)
     {
@@ -1078,50 +1088,6 @@ export class EmpireService {
         ...(state.reports.reportsHistory || []),
       ].slice(0, 78); // 78 weekly snapshots \u2248 18 months of books
       void foundationNet;
-    }
-
-    // 3. ACTING ACADEMY — only enrolled students pay tuition; overcrowding
-    //    and scandal cause dropouts, fame attracts applicants up to capacity.
-    if (state.actingAcademy.isOpen) {
-      const capacity = Math.max(10, state.actingAcademy.teachersCount * 15 + state.actingAcademy.campusLevel * 10);
-      state.actingAcademy.students = state.actingAcademy.students.filter((std) => {
-        if (std.status !== 'Enrolled') return true;
-        const dropoutChance = 0.01
-          + (state.actingAcademy.students.length > capacity ? 0.06 : 0)
-          + (empireCtx.scandal === 'CRITICAL' ? 0.08 : empireCtx.scandal === 'MODERATE' ? 0.03 : 0);
-        return Math.random() >= dropoutChance;
-      });
-      const studentCount = state.actingAcademy.students.filter((s) => s.status === 'Enrolled').length;
-      const tuitionPerStudent = 1200 + state.actingAcademy.campusLevel * 400;
-      const weeklyTuition = studentCount * tuitionPerStudent;
-      const opCost = 3000 + state.actingAcademy.teachersCount * 1800 + state.actingAcademy.campusLevel * 2500;
-      const academyNet = weeklyTuition - opCost;
-
-      state.actingAcademy.weeklyTuitionIncome = weeklyTuition;
-      state.actingAcademy.weeklyOperationalCost = opCost;
-      netWeeklyCashYield += academyNet;
-
-      // Student progression
-      state.actingAcademy.students = state.actingAcademy.students.map((std) => {
-        const skillGain = Math.floor(1 + Math.random() * 3 + state.actingAcademy.teachersCount * 0.5);
-        const newRating = Math.min(100, std.skillRating + skillGain);
-        let newStatus = std.status;
-
-        if (newRating >= 80 && std.status === 'Enrolled') {
-          newStatus = 'Graduated';
-          state.actingAcademy.totalGraduates += 1;
-          logMessages.push(`🎓 Acting Academy: Student ${std.name} graduated with high honors (${newRating}/100 skill)!`);
-        } else if (newRating >= 95 && std.status === 'Graduated') {
-          newStatus = 'Star Actor';
-          logMessages.push(`🌟 Hollywood Breakout: Academy graduate ${std.name} landed a lead role in a feature film!`);
-        }
-
-        return {
-          ...std,
-          skillRating: newRating,
-          status: newStatus,
-        };
-      });
     }
 
     // 3.5 INVESTMENTS — REAL WEEKLY DIVIDENDS (annual yield / 52 on current value)
