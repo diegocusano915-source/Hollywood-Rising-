@@ -160,11 +160,11 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   },
   {
     id: 'OFFICIAL_WEBSITE',
-    title: 'Official Website',
-    subtitle: 'Digital Web Portal',
+    title: 'Player Website ✨',
+    subtitle: 'Site · Posts · Admin · Ads',
     icon: Globe,
     color: 'text-blue-400 border-blue-500/30 bg-blue-500/10 hover:border-blue-400',
-    badgeText: (s) => (s.website.isLaunched ? 'Live' : 'Off-line'),
+    badgeText: (s) => { const pend = (s.website.adPitches || []).filter((a) => a.status === 'PENDING').length; return pend ? `${pend} Ad Pitch${pend > 1 ? 'es' : ''}` : s.website.isLaunched ? `${(s.website.weeklyVisitors || 0).toLocaleString()}/wk` : 'Launch'; },
   },
   {
     id: 'MEDIA_GALLERY',

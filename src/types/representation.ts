@@ -288,7 +288,28 @@ export interface RegionalAgency {
   perks: string;
 }
 
-// 11. OFFICIAL WEBSITE
+// 11. OFFICIAL WEBSITE — Roadmap 4 #1 Player Website
+export type WebsitePostKind = 'NEWS' | 'PHOTO' | 'VIDEO' | 'TICKETS' | 'MERCH' | 'FANCLUB';
+export interface WebsitePost {
+  id: string; kind: WebsitePostKind; title: string; body: string;
+  absWeek: number; views: number; likes: number; comments: number;
+}
+export type WebsiteAdSize = 'SMALL' | 'BIG' | 'BIGGER';
+export interface WebsiteAdPitch {
+  id: string; brand: string; category: string; size: WebsiteAdSize;
+  placement: string; weeklyRate: number; weeks: number;
+  status: 'PENDING' | 'ACTIVE' | 'DECLINED' | 'EXPIRED' | 'COMPLETED';
+  negotiateRounds: number; createdAbsWeek: number; expiresAbsWeek: number;
+  weeksLeft?: number; totalPaid?: number;
+}
+export interface WebsiteBookingInquiry {
+  id: string; from: string; kind: string; fee: number;
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'EXPIRED';
+  createdAbsWeek: number; expiresAbsWeek: number;
+}
+export interface WebsiteIncomeBreakdown {
+  houseAds: number; brandAds: number; merch: number; tickets: number; fanClub: number; total: number;
+}
 export interface WebsiteState {
   isLaunched: boolean;
   domainName: string;
@@ -308,6 +329,22 @@ export interface WebsiteState {
   merchEnabled?: boolean;
   boostLevel?: number; // paid marketing boosts (1-5)
   visitsHistory?: number[];
+  // Roadmap 4 #1: public site + admin
+  tagline?: string;
+  bioText?: string;
+  sections?: { bio: boolean; films: boolean; gallery: boolean; merch: boolean; tickets: boolean; fanClub: boolean; booking: boolean };
+  posts?: WebsitePost[];
+  adPitches?: WebsiteAdPitch[];
+  bookingInquiries?: WebsiteBookingInquiry[];
+  registeredUsers?: number;
+  totalVisitors?: number;
+  weeklyUsers?: number;
+  weeklyPageviews?: number;
+  bounceRate?: number;
+  lastIncome?: WebsiteIncomeBreakdown;
+  incomeBySource?: WebsiteIncomeBreakdown;
+  hostingPaidTotal?: number;
+  lastTickAbsWeek?: number;
 }
 
 // 12. MEDIA GALLERY
