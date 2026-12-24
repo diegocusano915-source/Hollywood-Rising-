@@ -1,7 +1,7 @@
 /**
  * HOLLYWOOD RISING - STAR EXCHANGE (Option A rebuild)
  * Living crypto market: regime cycles (bull/bear/pump/crash), endless coin
- * pool with weekly listings every 10-12 weeks, delist reviews, per-coin
+ * pool with listings + delist rotation every 10-15 weeks, delist reviews, per-coin
  * pumps/dumps/hacks, crypto trading tax, custom-amount orders. Every number
  * comes from the MarketEngineService — nothing static, nothing fake.
  */
@@ -365,7 +365,7 @@ export const StockCoinView: React.FC<StockCoinViewProps> = ({ onBack }) => {
             <div className="px-4 pb-1 flex justify-between items-center">
               <div>
                 <h2 className="text-[15px] font-black text-white">⚡ STAR EXCHANGE</h2>
-                <div className="text-[8.5px] text-[#6b7484] tracking-[2px] font-extrabold mt-0.5">LIVING CRYPTO MARKET · {liveCoins.length} COINS · NEW LISTINGS EVERY 10-12 WKS</div>
+                <div className="text-[8.5px] text-[#6b7484] tracking-[2px] font-extrabold mt-0.5">LIVING CRYPTO MARKET · {liveCoins.length} COINS · NEW LISTINGS EVERY 10-15 WKS</div>
               </div>
             </div>
             <div className="grid grid-cols-4 gap-1 px-3 py-2 m-3 mt-2 bg-[#0b0e14] rounded-xl border border-[#1b212c] text-center">

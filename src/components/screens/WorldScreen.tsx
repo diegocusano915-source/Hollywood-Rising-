@@ -48,9 +48,6 @@ import { SocialsView } from '../world/SocialsView';
 import { AwardsView } from '../world/AwardsView';
 import { StockCoinView } from '../world/StockCoinView';
 import { StarStocksView } from '../world/StarStocksView';
-import { FilmingLocationsView } from '../world/FilmingLocationsView';
-import { EndorsementsView } from '../world/EndorsementsView';
-import { StudioRelationshipsView } from '../world/StudioRelationshipsView';
 import { SeasonPanel, EventChainsPanel, IndustryCyclesPanel, PlacesPanel, TownMemoryPanel } from '../common/LifePanels';
 
 // ---------------------------------------------------------------------------
@@ -135,7 +132,7 @@ export const WorldScreen: React.FC = () => {
   const { player, settings, saveData } = useGame();
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
-  const [activeFeature, setActiveFeature] = useState<WorldFeatureId | 'MORE' | null>(null);
+  const [activeFeature, setActiveFeature] = useState<WorldFeatureId | null>(null);
   useEffect(() => { const el=document.getElementById('game-scroll'); el?.scrollTo({ top: 0 }); requestAnimationFrame(()=>el?.scrollTo({ top: 0 })); }, [activeFeature]);
   const [animatingId, setAnimatingId] = useState<string | null>(null);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
@@ -162,7 +159,7 @@ export const WorldScreen: React.FC = () => {
   };
 
   // Card click trigger with animation: Scale Down -> Glow -> Scale Up -> Open
-  const handleCardClick = (id: WorldFeatureId | 'MORE') => {
+  const handleCardClick = (id: WorldFeatureId) => {
     setAnimatingId(id);
     setTimeout(() => {
       setActiveFeature(id);
@@ -182,8 +179,6 @@ export const WorldScreen: React.FC = () => {
   if (activeFeature === 'AWARDS') return <AwardsView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'STOCK_COIN') return <StockCoinView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'STAR_STOCKS') return <StarStocksView onBack={() => setActiveFeature(null)} />;
-  if (activeFeature === 'FILMING_LOCATIONS') return <FilmingLocationsView onBack={() => setActiveFeature(null)} />;
-  if (activeFeature === 'ENDORSEMENTS') return <EndorsementsView onBack={() => setActiveFeature(null)} />;
 // COMMAND DECK accents per World feature — blue = media, green = money, red = competitive
 const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
   BOX_OFFICE: 'warn',
@@ -196,13 +191,8 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
   STOCK_COIN: 'warn',
   PERSONAL_STUDIO: 'warn',
   BANKROLL: 'ok',
-  ENDORSEMENTS: 'ok',
-  STUDIO_RELATIONSHIPS: 'info',
-  FILMING_LOCATIONS: 'info',
-  MORE: 'crit',
 };
 
-  if (activeFeature === 'STUDIO_RELATIONSHIPS') return <StudioRelationshipsView onBack={() => setActiveFeature(null)} />;
 
   // 15 Cards grouped strictly in 5 Rows (3 per row)
   const gridRows = [
@@ -224,7 +214,7 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
         name: 'STREAMING',
         desc: '13 Platforms',
         icon: Video,
-        badge: 'Netflix & HBO',
+        badge: 'Streamers',
         color: 'from-purple-500/20 via-purple-950/40 to-black',
         border: 'border-purple-400/40',
         glowColor: 'shadow-purple-500/30',
@@ -327,53 +317,9 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
         glowColor: 'shadow-emerald-600/30',
         iconColor: 'text-emerald-300',
       },
-      {
-        id: 'ENDORSEMENTS' as const,
-        name: 'ENDORSEMENTS',
-        desc: 'Deals & Sponsorships',
-        icon: Handshake,
-        badge: 'Deals',
-        color: 'from-amber-600/20 via-amber-950/40 to-black',
-        border: 'border-amber-500/40',
-        glowColor: 'shadow-amber-600/30',
-        iconColor: 'text-amber-300',
-      },
     ],
     // ROW 5
     [
-      {
-        id: 'STUDIO_RELATIONSHIPS' as const,
-        name: 'STUDIO RELATIONS',
-        desc: 'Studios & Acquisitions',
-        icon: Building2,
-        badge: 'Rapport',
-        color: 'from-violet-500/20 via-violet-950/40 to-black',
-        border: 'border-violet-400/40',
-        glowColor: 'shadow-violet-500/30',
-        iconColor: 'text-violet-400',
-      },
-      {
-        id: 'FILMING_LOCATIONS' as const,
-        name: 'LOCATIONS',
-        desc: '25 Hubs · Tax Planner',
-        icon: Globe,
-        badge: 'Rebates',
-        color: 'from-teal-500/20 via-teal-950/40 to-black',
-        border: 'border-teal-400/40',
-        glowColor: 'shadow-teal-500/30',
-        iconColor: 'text-teal-400',
-      },
-      {
-        id: 'MORE' as const,
-        name: 'MORE',
-        desc: 'Future Empire',
-        icon: Sparkles,
-        badge: 'Expansion',
-        color: 'from-fuchsia-500/20 via-fuchsia-950/40 to-black',
-        border: 'border-fuchsia-400/40',
-        glowColor: 'shadow-fuchsia-500/30',
-        iconColor: 'text-fuchsia-300',
-      },
     ],
   ];
 
@@ -434,39 +380,6 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       {showSettingsToast && (
         <div className="p-3 rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-black shadow-xl text-center">
           ⚡ Settings & Customizations accessible from the Main Game Home.
-        </div>
-      )}
-
-      {/* MORE EXPANSION MODAL */}
-      {activeFeature === 'MORE' && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="p-6 rounded-3xl border border-fuchsia-500/40 bg-black/90 max-w-md w-full space-y-4 shadow-2xl text-center relative">
-            <button
-              onClick={() => setActiveFeature(null)}
-              className="absolute top-4 right-4 p-2 rounded-xl bg-black/60 text-gray-400 hover:text-white border border-white/10 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <div className="w-16 h-16 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 flex items-center justify-center mx-auto text-fuchsia-400">
-              <Sparkles className="w-8 h-8" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-xl font-black text-white uppercase">Empire Future Expansions</h2>
-              <p className="text-xs text-fuchsia-300 font-medium leading-relaxed">
-                Unlock future Hollywood modules as your personal wealth exceeds $10M: Hollywood Real Estate Holdings,
-                Venture Capital Fund, Global Concert Tours, and Theme Park Licensing.
-              </p>
-            </div>
-
-            <button
-              onClick={() => setActiveFeature(null)}
-              className="w-full py-3.5 rounded-2xl font-black text-xs bg-fuchsia-400 text-black hover:scale-102 cursor-pointer transition-all shadow-xl"
-            >
-              CLOSE PREVIEW
-            </button>
-          </div>
         </div>
       )}
 

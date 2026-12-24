@@ -19,7 +19,9 @@ export type EmpireFeatureId =
   | 'EMPIRE_DASHBOARD'
   | 'SECURITY'
   | 'INVESTMENTS'
-  | 'REPORTS';
+  | 'REPORTS'
+  | 'ACQUISITIONS'
+  | 'TAX_PLANNER';
 
 export type ExecutiveRole =
   | 'CEO'

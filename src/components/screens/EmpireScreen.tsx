@@ -23,6 +23,8 @@ import { GlobalExpansionView } from '../empire/GlobalExpansionView';
 import { FoundationView } from '../empire/FoundationView';
 import { EmpireDashboardView } from '../empire/EmpireDashboardView';
 import { ReportsView } from '../empire/ReportsView';
+import { StudioRelationshipsView } from '../world/StudioRelationshipsView';
+import { FilmingLocationsView } from '../world/FilmingLocationsView';
 import { CommandDeckStyles, CommandDeckCard, CommandDeckHeader, DeckAccent } from '../common/CommandDeck';
 
 import {
@@ -39,6 +41,8 @@ import {
   Globe,
   Heart,
   LayoutDashboard,
+  Handshake,
+  Globe2,
   Shield,
   FileText,
 } from 'lucide-react';
@@ -155,6 +159,20 @@ const EMPIRE_FEATURE_CARDS: FeatureCardConfig[] = [
   },
 
   // Row 6
+  {
+    id: 'ACQUISITIONS',
+    title: 'Studios & Acquisitions',
+    subtitle: '✨ Stakes · Takeovers · Mergers',
+    icon: Handshake,
+    color: 'text-violet-400 border-violet-500/30 bg-violet-500/10 hover:border-violet-400',
+  },
+  {
+    id: 'TAX_PLANNER',
+    title: 'Filming & Tax Planner',
+    subtitle: '✨ 25 Hubs · Rebates · Incentives',
+    icon: Globe2,
+    color: 'text-teal-400 border-teal-500/30 bg-teal-500/10 hover:border-teal-400',
+  },
   {
     id: 'EMPIRE_DASHBOARD',
     title: 'Empire Statistics',
@@ -285,6 +303,10 @@ export const EmpireScreen: React.FC = () => {
             onBack={() => setActiveFeature(null)}
           />
         );
+      case 'ACQUISITIONS':
+        return <StudioRelationshipsView onBack={() => setActiveFeature(null)} />;
+      case 'TAX_PLANNER':
+        return <FilmingLocationsView onBack={() => setActiveFeature(null)} />;
       case 'EMPIRE_DASHBOARD':
         return <EmpireDashboardView empireState={empireState} onBack={() => setActiveFeature(null)} />;
       default:
@@ -450,6 +472,10 @@ export const EmpireScreen: React.FC = () => {
           foot: assets > 0 ? 'P&L + VALUATION AUDITS' : 'NEED ASSETS FIRST',
         };
       }
+      case 'ACQUISITIONS':
+        return { status: 'OPEN', tag: 'M&A', accent: 'info', meter: { label: 'DEAL DESK', pct: 100, text: '8 TARGETS' }, foot: 'STAKES · TAKEOVERS · MERGERS' };
+      case 'TAX_PLANNER':
+        return { status: 'OPEN', tag: 'REBATES', accent: 'ok', meter: { label: 'FILMING HUBS', pct: 100, text: '25 HUBS' }, foot: 'TAX INCENTIVE PLANNER' };
       case 'EMPIRE_DASHBOARD': {
         return {
           status: 'TRACKING',
@@ -484,7 +510,7 @@ export const EmpireScreen: React.FC = () => {
               <span className="text-[10px] font-black uppercase text-[#6fae8f] tracking-[3px] font-mono">
                 MOGUL OPERATIONS GRID
               </span>
-              <span className="text-[10px] text-[#3ddc97]/80 font-bold font-mono tracking-widest">16 ENTERPRISE SYSTEMS</span>
+              <span className="text-[10px] text-[#3ddc97]/80 font-bold font-mono tracking-widest">18 ENTERPRISE SYSTEMS</span>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
