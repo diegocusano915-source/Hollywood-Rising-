@@ -47,7 +47,7 @@ const AVAILABLE_COMMERCIAL_LISTINGS: {
     price: 3500000,
     weeklyRent: 45000,
     weeklyMaint: 12000,
-    imageUrl: 'https://images.unsplash.com/photo-1518676599625-583008082980?auto=format&fit=crop&q=80&w=400',
+    imageUrl: '/assets/properties/house-11.svg',
   },
   {
     type: 'Hotel',
@@ -56,7 +56,7 @@ const AVAILABLE_COMMERCIAL_LISTINGS: {
     price: 8500000,
     weeklyRent: 110000,
     weeklyMaint: 35000,
-    imageUrl: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&q=80&w=400',
+    imageUrl: '/assets/properties/house-12.svg',
   },
   {
     type: 'Office Tower',
@@ -65,7 +65,7 @@ const AVAILABLE_COMMERCIAL_LISTINGS: {
     price: 12000000,
     weeklyRent: 160000,
     weeklyMaint: 40000,
-    imageUrl: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&q=80&w=400',
+    imageUrl: '/assets/properties/house-13.svg',
   },
   {
     type: 'Shopping Mall',
@@ -74,7 +74,7 @@ const AVAILABLE_COMMERCIAL_LISTINGS: {
     price: 6000000,
     weeklyRent: 78000,
     weeklyMaint: 22000,
-    imageUrl: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&q=80&w=400',
+    imageUrl: '/assets/properties/house-14.svg',
   },
   {
     type: 'Resort',
@@ -83,7 +83,7 @@ const AVAILABLE_COMMERCIAL_LISTINGS: {
     price: 15000000,
     weeklyRent: 210000,
     weeklyMaint: 55000,
-    imageUrl: 'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&q=80&w=400',
+    imageUrl: '/assets/properties/house-15.svg',
   },
   {
     type: 'Industrial Building',
@@ -92,7 +92,7 @@ const AVAILABLE_COMMERCIAL_LISTINGS: {
     price: 2800000,
     weeklyRent: 32000,
     weeklyMaint: 8000,
-    imageUrl: 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&q=80&w=400',
+    imageUrl: '/assets/properties/house-16.svg',
   },
 ];
 

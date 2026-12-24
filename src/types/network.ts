@@ -179,7 +179,45 @@ export interface PlayerHealthState {
 }
 
 // 3. PROPERTIES
-export type PropertyTier = 'Small' | 'Medium' | 'High' | 'Elite';
+/** Peter's tiers. 'Elite' is the legacy save value for Highest. */
+export type PropertyTier = 'Small' | 'Medium' | 'High' | 'Highest' | 'Elite';
+
+export type PropertyStaffRole =
+  | 'GARDENER' | 'CLEANER' | 'SECURITY' | 'MANAGER' | 'CHEF'
+  | 'DRIVER' | 'POOL' | 'MAINTENANCE' | 'NANNY' | 'DESIGNER';
+
+export interface PropertyStaffMember {
+  name: string;
+  quality: number; // 15-100
+  weeklyWage: number;
+  hiredWeek: number;
+}
+
+export interface PropertyTenant {
+  name: string;
+  quality: number; // reliability / care 15-100
+  weeklyRent: number;
+  weeksRemaining: number;
+  missedPayments: number;
+  satisfaction: number; // 0-100
+}
+
+export interface PropertyLease {
+  weeklyRent: number;
+  weeksRemaining: number;
+  depositPaid: number;
+  startedWeek: number;
+}
+
+export interface PropertyAgentContract {
+  name: string;
+  quality: number; // 15-100
+  plan: 'MONTHLY' | 'YEARLY';
+  feePaid: number;
+  weeksRemaining: number;
+  commissionPct: number; // of rent collected
+  hiredWeek: number;
+}
 
 export interface PropertyItem {
   id: string;
@@ -206,6 +244,24 @@ export interface PropertyItem {
   occupancyRate?: number;
   renovationsDone?: number;
   purchasePrice?: number;
+  /** Roadmap 3 #11 real estate */
+  condition?: number; // 0-100 structure & systems
+  cleanliness?: number; // 0-100
+  grounds?: number; // 0-100 garden / exterior
+  prestige?: number; // 0-100 presentation
+  staff?: Partial<Record<PropertyStaffRole, PropertyStaffMember>>;
+  tenant?: PropertyTenant | null;
+  isListedForRent?: boolean;
+  askingRentPct?: number; // 90 / 100 / 110 of market rent
+  vacancyWeeks?: number;
+  lease?: PropertyLease | null; // player leasing this home to live in
+  marketStatus?: 'AVAILABLE' | 'NPC_BIDDING' | 'NPC_OWNED';
+  npcBidder?: string;
+  npcBid?: number;
+  npcBidWeeksLeft?: number;
+  npcReturnWeek?: number; // abs week an NPC-owned home relists
+  totalRentCollected?: number;
+  totalStaffWages?: number;
 }
 
 // 4. VEHICLES
@@ -621,6 +677,7 @@ export interface NetworkFullState {
   jobAttempts?: Record<string, number>;
   healthState: PlayerHealthState;
   properties: PropertyItem[];
+  propertyAgent?: PropertyAgentContract | null;
   vehicles: VehicleItem[];
   bankAccount: BankAccount;
   vaultItems: VaultItem[];
