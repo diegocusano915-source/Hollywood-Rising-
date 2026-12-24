@@ -69,6 +69,11 @@ class SoundService {
    *  play / next / prev themselves. Previously every tap re-unlocked audio
    *  and restarted the soundtrack, so pause appeared broken. */
   private userPaused: boolean = false;
+  /** Roadmap 4 #13 (Peter): music must NOT keep playing when the player
+   *  leaves/backgrounds the game. Auto-pause on hide, auto-resume on
+   *  return ONLY if it was playing and the player hadn't paused it. */
+  private autoPausedByBackground: boolean = false;
+  private lifecycleAttached: boolean = false;
   private onPlayStateCallbacks: ((playing: boolean) => void)[] = [];
   private blobCache = new Map<string,string>();
   private onTrackChangeCallbacks: ((track: SoundtrackTrackInfo) => void)[] = [];
@@ -129,6 +134,44 @@ class SoundService {
     this.onPlayStateCallbacks.forEach((cb) => { try { cb(this.isMusicPlaying); } catch {} });
   }
   public isPlaying(): boolean { return this.isMusicPlaying; }
+  public isAutoPausedByBackground(): boolean { return this.autoPausedByBackground; }
+
+  /** Attach leave/return listeners once (visibility + pagehide/pageshow). */
+  public ensureLifecyclePause() {
+    if (this.lifecycleAttached || typeof window === 'undefined') return;
+    this.lifecycleAttached = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.pauseForBackground();
+      else this.resumeFromBackground();
+    });
+    window.addEventListener('pagehide', () => this.pauseForBackground());
+    window.addEventListener('pageshow', () => {
+      if (document.visibilityState === 'visible') this.resumeFromBackground();
+    });
+  }
+  /** Player left the game: stop music + SFX context immediately. */
+  public pauseForBackground() {
+    if (this.isMusicPlaying || (this.audioPlayer && !this.audioPlayer.paused)) {
+      this.autoPausedByBackground = true;
+    }
+    this.isMusicPlaying = false;
+    try { this.audioPlayer?.pause(); } catch {}
+    try { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {}); } catch {}
+    this.notifyPlayState();
+  }
+  /** Player came back: resume only what backgrounding interrupted. */
+  public resumeFromBackground() {
+    if (!this.autoPausedByBackground) return;
+    this.autoPausedByBackground = false;
+    if (!this.musicEnabled || this.userPaused) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (this.audioPlayer && this.audioPlayer.src && !this.audioPlayer.ended) {
+      this.audioPlayer.volume = this.musicVolume;
+      this.audioPlayer.play().then(() => { this.isMusicPlaying = true; this.notifyPlayState(); }).catch(() => {});
+    } else {
+      this.startContinuousSoundtrack();
+    }
+  }
   public isUserPaused(): boolean { return this.userPaused; }
 
   /** Pause and STAY paused (keeps position). */
@@ -141,6 +184,8 @@ class SoundService {
   /** Resume from where pause left off. */
   public resumeMusic() {
     this.userPaused = false;
+    this.autoPausedByBackground = false;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (!this.musicEnabled) return;
     if (this.audioPlayer && this.audioPlayer.src && !this.audioPlayer.ended) {
       this.audioPlayer.volume = this.musicVolume;
@@ -208,6 +253,7 @@ class SoundService {
 
   public startContinuousSoundtrack() {
     if (!this.musicEnabled || this.userPaused) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (this.isMusicPlaying && this.audioPlayer && !this.audioPlayer.paused) return;
 
     this.ensureGlobalUnlock();
@@ -252,7 +298,7 @@ class SoundService {
         fetch(`/audio/vocal/${track.filename}`).then(r=>r.text()).then(txt=>{
           const url = URL.createObjectURL(new Blob([decodeBase64Audio(txt) as BlobPart], {type:'audio/mp4'}));
           this.blobCache.set(track.filename, url);
-          if (this.getCurrentTrack().filename===track.filename) { player.src=url; if (!this.userPaused) player.play().then(()=>{this.isMusicPlaying=true; this.notifyPlayState();}).catch(()=>{}); }
+          if (this.getCurrentTrack().filename===track.filename) { player.src=url; if (!this.userPaused && document.visibilityState === 'visible') player.play().then(()=>{this.isMusicPlaying=true; this.notifyPlayState();}).catch(()=>{}); }
         }).catch(()=>{});
         return;
       }
@@ -524,4 +570,5 @@ export const soundService = new SoundService();
 // listeners restarted music after the player pressed pause — removed.
 if (typeof window !== 'undefined') {
   soundService.ensureGlobalUnlock();
+  soundService.ensureLifecyclePause();
 }

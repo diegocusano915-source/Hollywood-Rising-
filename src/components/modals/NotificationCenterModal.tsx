@@ -2,7 +2,7 @@
  * HOLLYWOOD RISING - Notification Center (REAL EVENTS ONLY)
  * Shows real alerts derived from the player's actual game state:
  * offers, bids, deadlines, runs, contracts and progress thresholds.
- * Offline alerts are PHONE-ONLY (first ping 40-60 min after leaving, then
+ * Offline alerts are PHONE-ONLY (first ping 30-45 min after leaving, then
  * hourly) — nothing offline is duplicated in here.
  */
 
@@ -147,13 +147,25 @@ export const NotificationCenterModal: React.FC = () => {
             >
               <Zap className="w-3.5 h-3.5 inline mr-1" /> Send test notification
             </button>
+            {isNative && (
+              <button
+                onClick={async () => {
+                  const ok = await notificationService.openExactAlarmSettings();
+                  addToast('Information', ok ? 'Exact timing on' : 'Exact timing setting', ok ? 'First popup lands on time, 30-45 minutes after you leave.' : 'Allow "Alarms & reminders" for Hollywood Rising so the first popup lands on time.');
+                }}
+                className="mt-2 w-full py-2 rounded-xl text-[11px] font-black uppercase tracking-wide transition"
+                style={{ backgroundColor: 'rgba(255,255,255,0.05)', color: '#e5e7eb', border: '1px solid rgba(255,255,255,0.15)' }}
+              >
+                ⏰ Exact timing (alarms &amp; reminders)
+              </button>
+            )}
           </div>
 
           {/* OFFLINE PHONE-ONLY NOTE */}
           <div className="p-3 rounded-2xl border flex items-start gap-2" style={{ borderColor: theme.borderDark, backgroundColor: 'rgba(255,255,255,0.02)' }}>
             <Bell className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
             <p className="text-[11px] text-gray-400 leading-snug">
-              While you're away, alerts go to your phone only — the first one lands 40-60 minutes after you
+              While you're away, alerts go to your phone only — the first one lands 30-45 minutes after you
               leave, then one every hour (real events: bids, feuds, market moves, deadlines). Nothing is
               duplicated in here.
             </p>

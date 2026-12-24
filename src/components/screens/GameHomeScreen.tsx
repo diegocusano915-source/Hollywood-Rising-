@@ -485,7 +485,8 @@ export const GameHomeScreen: React.FC = () => {
                 {/* Production Hub */}
                 <button
                   onClick={() => setActiveModal('booking')}
-                  className="p-4 rounded-xl border text-left bg-black/40 hover:bg-black/60 transition-all group border-white/10 hover:border-purple-400/50 cursor-pointer"
+                  className="p-4 rounded-3xl border text-left transition-all group border-amber-400/50 hover:border-amber-300 cursor-pointer col-span-2"
+                  style={{background:'radial-gradient(circle at top, rgba(250,204,21,0.30), transparent 50%), linear-gradient(135deg, rgba(124,45,18,0.55), rgba(49,46,129,0.55), rgba(0,0,0,0.65))'}}
                 >
                   <div className="flex items-center justify-between mb-2">
                     <Clapperboard className="w-5 h-5 text-purple-400 group-hover:scale-110 transition-transform" />
@@ -499,8 +500,8 @@ export const GameHomeScreen: React.FC = () => {
                       </span>
                     ) : null}
                   </div>
-                  <h4 className="text-sm font-bold text-white">Production Hub</h4>
-                  <p className="text-[10px] text-gray-400 mt-0.5">Active film & series productions</p>
+                  <h4 className="text-base font-black text-white">🎬✨ Production Hub</h4>
+                  <p className="text-[11px] text-amber-200/80 mt-0.5">{activeBookingsCount}/3 filming · posters, progress, queue & fan demand</p>
                 </button>
 
                 {/* Releases / Box Office */}

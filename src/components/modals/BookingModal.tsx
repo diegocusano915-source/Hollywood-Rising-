@@ -255,41 +255,55 @@ export const BookingModal: React.FC = () => {
         fans: Math.max(0, Math.floor((saveData.player.fans || 0) * (1 - res.fanHit))) } });
     triggerFeedback(`🚪 ${res.message}`);
   };
+  // Roadmap 4 #13 (Peter): FULL flashy slate — big poster slots, progress,
+  // queue and fan demand. Replaces the old small-box panel.
+  const progOf = (b: BookedProject) => b.totalFilmingWeeks > 0
+    ? Math.min(100, Math.max(0, Math.round(((b.totalFilmingWeeks - b.weeksRemaining) / b.totalFilmingWeeks) * 100))) : 0;
   const slatePanel = (
-    <div className="mb-4 rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-500/15 via-black/60 to-purple-900/30 p-4">
-      <div className="flex flex-wrap justify-between gap-2">
-        <b className="text-white text-sm">🎬 YOUR SLATE — max {MAX_ACTIVE_PRODUCTIONS} active</b>
-        <span className="text-[10px] text-amber-300 font-black">{slateActive(bookedProjects).length}/{MAX_ACTIVE_PRODUCTIONS} FILMING · {slateQueued(bookedProjects).length} QUEUED</span>
+    <div className="mb-5 rounded-[28px] border border-amber-400/50 overflow-hidden shadow-2xl" style={{background:'radial-gradient(circle at top, rgba(250,204,21,0.35), transparent 45%), linear-gradient(180deg,#1c1917,#020617)'}}>
+      <div className="p-4 sm:p-5">
+        <div className="flex flex-wrap justify-between items-center gap-2">
+          <b className="text-white text-base sm:text-lg">🎬✨ YOUR SLATE</b>
+          <span className="text-[10px] sm:text-[11px] text-amber-300 font-black bg-amber-500/15 border border-amber-400/40 rounded-full px-3 py-1">{slateActive(bookedProjects).length}/{MAX_ACTIVE_PRODUCTIONS} FILMING · {slateQueued(bookedProjects).length} QUEUED · max {MAX_ACTIVE_PRODUCTIONS} active</span>
+        </div>
+        <p className="text-[11px] text-gray-300 mt-1.5">Movies, series and sequels all count. Extra signed work waits in the queue and starts when a slot frees — or abandon a production to start it sooner. Films end at Part 5 · series at Season 10.</p>
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3 mt-4">
+          {[0,1,2].map((i) => { const b = slateActive(bookedProjects)[i]; return (
+            <div key={i} onClick={() => b && setSelectedProjectId(b.id)} className={`rounded-3xl border overflow-hidden ${b ? 'border-amber-400/60 bg-black/60 cursor-pointer' : 'border-dashed border-white/20 bg-white/[0.03]'}`}>
+              {b ? <>
+                <div className="h-24 sm:h-36 relative" style={{background:'linear-gradient(135deg,#7c2d12,#312e81)'}}>
+                  {b.posterUrl ? <img src={b.posterUrl} alt={b.movieTitle} className="absolute inset-0 w-full h-full object-cover" /> : <span className="absolute inset-0 grid place-items-center text-4xl sm:text-5xl">{b.isTvSeries ? '📺' : '🎥'}</span>}
+                  <span className="absolute top-2 left-2 text-[8px] font-black text-black bg-amber-400 rounded-full px-2 py-0.5">SLOT {i+1}</span>
+                  <span className="absolute bottom-2 right-2 text-[9px] font-black text-amber-300 bg-black/70 rounded-full px-2 py-0.5">{progOf(b)}%</span>
+                </div>
+                <div className="p-2.5 sm:p-3">
+                  <b className="block text-[12px] sm:text-sm text-white leading-tight">{b.movieTitle}</b>
+                  <span className="text-[9px] sm:text-[10px] text-gray-400">{b.isTvSeries ? `📺 Season ${b.tvSeason || 1}/10` : b.franchisePart ? `🎞️ Part ${b.franchisePart}/5` : '🎬 Film'} · {b.status} · {b.studio || ''}</span>
+                  <div className="h-2 bg-white/10 rounded-full mt-2 overflow-hidden"><div className="h-full bg-gradient-to-r from-amber-500 to-yellow-300" style={{width:`${progOf(b)}%`}} /></div>
+                  <span className="text-[9px] text-gray-500">{Math.max(0,b.weeksRemaining)} weeks to wrap · Dir: {b.director || 'TBA'}</span>
+                  <button onClick={(e) => { e.stopPropagation(); handleAbandon(b); }} className="mt-2 text-[9px] font-black text-rose-300 border border-rose-400/40 rounded-full px-2.5 py-1 cursor-pointer">🚪 Abandon</button>
+                </div></>
+              : <div className="p-3 min-h-[150px] sm:min-h-[210px] flex flex-col"><span className="text-[8px] font-black text-amber-300">SLOT {i+1}</span><span className="flex-1 grid place-items-center text-3xl opacity-40">🎬</span><span className="block text-[10px] text-gray-500 text-center">Empty — book from Callboard</span></div>}
+            </div>); })}
+        </div>
+        {slateQueued(bookedProjects).length > 0 && (
+          <div className="mt-4 space-y-2">
+            <b className="text-[11px] text-sky-300">⏳ QUEUE — starts automatically when a slot frees</b>
+            {slateQueued(bookedProjects).map((b, i) => (
+              <div key={b.id} className="flex justify-between items-center bg-sky-500/10 border border-sky-400/30 rounded-2xl px-3.5 py-2.5">
+                <span className="text-[12px] text-white"><b className="text-sky-300">#{i+1}</b> {b.movieTitle} <span className="text-gray-400">· {b.studio || ''}</span></span>
+                <button onClick={() => handleAbandon(b)} className="text-[10px] font-black text-rose-300 cursor-pointer">Drop</button>
+              </div>))}
+          </div>)}
+        {releasedMovies.filter((m: any) => !m.sequelOffered && !m.sequelDecisionNotified).slice(0,3).map((m: any) => (
+          <div key={m.id} className="mt-3 bg-black/50 border border-white/10 rounded-2xl px-3.5 py-3">
+            <div className="flex justify-between text-[11px]"><span className="text-white font-bold truncate">🔥 FAN DEMAND · {m.movieTitle}</span><span className="text-amber-300 font-black">{fanDemand(m)}/100</span></div>
+            <div className="h-2 bg-white/10 rounded-full mt-2 overflow-hidden"><div className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400" style={{width:`${fanDemand(m)}%`}} /></div>
+            <span className="text-[10px] text-gray-400">{fanDemandLabel(fanDemand(m))} · studio watching the run — decision lands in your inbox</span>
+          </div>))}
       </div>
-      <p className="text-[10px] text-gray-400 mt-1">Movies, series and sequels all count. Extra signed work waits in the queue and starts when a slot frees — or abandon a production to start it sooner. Films end at Part 5 · series at Season 10.</p>
-      <div className="grid grid-cols-3 gap-2 mt-3">
-        {[0,1,2].map((i) => { const b = slateActive(bookedProjects)[i]; return (
-          <div key={i} className={`rounded-2xl border p-2.5 min-h-[74px] ${b ? 'border-amber-400/50 bg-black/50' : 'border-dashed border-white/15 bg-white/[0.02]'}`}>
-            <span className="text-[8px] font-black text-amber-300">SLOT {i+1}</span>
-            {b ? <><b className="block text-[11px] text-white leading-tight mt-1">{b.movieTitle}</b>
-              <span className="text-[9px] text-gray-400">{b.isTvSeries ? `📺 Season ${b.tvSeason || 1}/10` : b.franchisePart ? `🎞️ Part ${b.franchisePart}/5` : '🎬 Film'} · {b.status}</span>
-              <button onClick={() => handleAbandon(b)} className="mt-2 text-[9px] font-black text-rose-300 border border-rose-400/40 rounded-full px-2 py-1 cursor-pointer">🚪 Abandon</button></>
-            : <span className="block text-[10px] text-gray-600 mt-2">Empty — book from Callboard</span>}
-          </div>); })}
-      </div>
-      {slateQueued(bookedProjects).length > 0 && (
-        <div className="mt-3 space-y-1.5">
-          <b className="text-[10px] text-sky-300">⏳ QUEUE — starts automatically when a slot frees</b>
-          {slateQueued(bookedProjects).map((b, i) => (
-            <div key={b.id} className="flex justify-between items-center bg-sky-500/10 border border-sky-400/30 rounded-xl px-3 py-2">
-              <span className="text-[11px] text-white"><b>#{i+1}</b> {b.movieTitle} <span className="text-gray-400">· {b.studio || ''}</span></span>
-              <button onClick={() => handleAbandon(b)} className="text-[9px] font-black text-rose-300 cursor-pointer">Drop</button>
-            </div>))}
-        </div>)}
-      {releasedMovies.filter((m: any) => !m.sequelOffered && !m.sequelDecisionNotified).slice(0,3).map((m: any) => (
-        <div key={m.id} className="mt-2.5 bg-black/40 border border-white/10 rounded-xl px-3 py-2">
-          <div className="flex justify-between text-[10px]"><span className="text-white font-bold truncate">{m.movieTitle}</span><span className="text-amber-300 font-black">{fanDemand(m)}/100</span></div>
-          <div className="h-1.5 bg-white/10 rounded-full mt-1.5 overflow-hidden"><div className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400" style={{width:`${fanDemand(m)}%`}} /></div>
-          <span className="text-[9px] text-gray-400">{fanDemandLabel(fanDemand(m))} · studio watching the run — decision lands in your inbox</span>
-        </div>))}
     </div>
   );
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90 backdrop-blur-md animate-fadeIn select-none">
       <div
