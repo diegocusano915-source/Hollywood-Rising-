@@ -19,7 +19,7 @@ import {
 } from '../types/game';
 import { Player } from '../types/game';
 import { estimateClaims, fileClaims, processRebateWeek, takeBridgeLoan, complianceCost, pendingRebateTotal } from './rebateEngine';
-export { REBATE_JURISDICTIONS, jurisdictionForLocation, qualifyRebate, bridgeQuote, pendingRebateTotal, CARD_CASHBACK_PCT } from './rebateEngine';
+export { REBATE_JURISDICTIONS, jurisdictionForLocation, qualifyRebate, bridgeQuote, pendingRebateTotal, CARD_CASHBACK_PCT, planRebate, auditRisk, effectiveJurisdiction } from './rebateEngine';
 
 const KEY = 'HR_PERSONAL_STUDIO_V2';
 
@@ -176,6 +176,31 @@ export const LOCATION_CATALOG: StudioLocationInfo[] = [
 export const LOCATION_POOL = LOCATION_CATALOG.map((l) => l.name);
 export function locationInfo(name: string): StudioLocationInfo | null {
   return LOCATION_CATALOG.find((l) => l.name === name) || null;
+}
+
+/** Shoot length implied by budget: $10M indie ~4wks, $100M ~8wks, $300M+ 16wks. */
+export function shootWeeksForBudget(budget: number): number {
+  return Math.max(4, Math.min(16, Math.round(4 + budget / 25000000)));
+}
+
+/**
+ * What the chosen hubs really cost: allocation-weighted weekly location
+ * rate x shoot weeks. Paid from the budget's Location/Set share — if the
+ * hubs cost more than that share, the shoot is underfunded and the
+ * Location score takes the hit (see computeProjectRatings).
+ */
+export function locationShootCost(locations: Array<{ name: string; allocationPct: number }>, shootWeeks: number): number {
+  const weekly = locations.reduce((a, l) => a + (locationInfo(l.name)?.weeklyRate ?? 0) * (l.allocationPct / 100), 0);
+  return Math.round(weekly * shootWeeks);
+}
+
+export function locationBudgetCheck(proj: StudioProject) {
+  const shootWeeks = shootWeeksForBudget(proj.totalBudget || 0);
+  const cost = locationShootCost(proj.locations || [], shootWeeks);
+  const locationBudget = Math.round((proj.totalBudget || 0) * ((proj.allocations?.locationSet || 0) / 100));
+  const overrun = Math.max(0, cost - locationBudget);
+  const penalty = locationBudget > 0 && overrun > 0 ? Math.min(15, Math.round((overrun / locationBudget) * 20)) : 0;
+  return { shootWeeks, cost, locationBudget, overrun, penalty };
 }
 
 // STORAGE
@@ -589,7 +614,9 @@ export function computeProjectRatings(proj: StudioProject, state: PersonalStudio
     ? proj.locations.reduce((a, l) => a + (locationInfo(l.name)?.rating ?? 60) * (l.allocationPct / 100), 0)
     : 0;
   const locationPct = Math.min(100, Math.round((proj.allocations.locationSet || 0) * 0.45 + locRating * 0.55));
-  const locationSet = Math.max(10, locationPct);
+  // Underfunded hubs (weekly rate x shoot weeks > Location/Set budget
+  // share) shoot cheap — the Location score drops for real.
+  const locationSet = Math.max(10, locationPct - locationBudgetCheck(proj).penalty);
 
   // Screenplay: script quality (fixed)
   const screenplay = proj.scriptQuality;

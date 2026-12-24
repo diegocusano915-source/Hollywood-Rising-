@@ -55,7 +55,7 @@ import {
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
 import { StudioOpsPanel } from './StudioOpsPanel';
-import { scriptRivalInterest, runStreamingAuction, jurisdictionForLocation, qualifyRebate, setRebateCompliance } from '../../services/personalStudioEngine';
+import { scriptRivalInterest, runStreamingAuction, jurisdictionForLocation, qualifyRebate, setRebateCompliance, locationBudgetCheck } from '../../services/personalStudioEngine';
 
 interface PersonalStudioViewProps {
   onBack: () => void;
@@ -664,7 +664,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                         <span className="flex flex-wrap gap-x-2 mt-1.5 text-[9px] font-black">
                           <span className="text-amber-300">★ {loc.rating}/100</span>
                           <span className="text-emerald-300">${(loc.weeklyRate/1000000).toFixed(2)}M/wk</span>
-                          {j ? <span className="text-sky-300">{j.ratePct}% rebate · {j.payoutDelayWeeks}wk payout</span> : <span className="text-gray-500">no incentive</span>}
+                          {j ? <span className="text-sky-300">{j.ratePct}% rebate · {j.payoutDelayWeeks}wk payout{j.cap ? ` · cap $${(j.cap/1000000).toFixed(0)}M` : ' · uncapped'}</span> : <span className="text-gray-500">no incentive</span>}
                         </span>
                         {added && <span className="block text-[9px] text-emerald-300 font-black mt-1">✓ Shooting here — {prodProject.locations.find((l) => l.name === loc.name)?.allocationPct}% of shoot</span>}
                       </button>
@@ -674,6 +674,11 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                 <div className={`p-2.5 rounded-xl border text-[10px] font-black ${prodProject.locations.reduce((a, l) => a + l.allocationPct, 0) === 100 ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' : 'text-amber-300 border-amber-500/30 bg-black/40'}`}>
                   Location allocation: {prodProject.locations.reduce((a, l) => a + l.allocationPct, 0)}% {prodProject.locations.reduce((a, l) => a + l.allocationPct, 0) === 100 ? '✓' : '(100% needed)'}
                 </div>
+                {prodProject.locations.length > 0 && (() => { const c = locationBudgetCheck(prodProject); return (
+                  <div className={`p-2.5 rounded-xl border text-[10px] font-bold break-words ${c.overrun > 0 ? 'text-amber-300 border-amber-500/40 bg-amber-500/10' : 'text-gray-300 border-white/10 bg-black/40'}`}>
+                    🎥 {c.shootWeeks}-week shoot at these hubs ≈ ${c.cost.toLocaleString()} location cost vs ${c.locationBudget.toLocaleString()} Location/Set budget share.
+                    {c.overrun > 0 ? ` Underfunded by $${c.overrun.toLocaleString()} — Location score −${c.penalty}. Raise the Location/Set share or pick cheaper hubs.` : ' Covered by your Location/Set share.'}
+                  </div> ); })()}
                 <div className="p-3 rounded-2xl bg-black/40 border border-sky-500/30 space-y-2">
                   <p className="text-[10px] font-black text-sky-300">🧾 TAX REBATE COMPLIANCE — paid months after wrap, audit can cut/deny</p>
                   <label className="block text-[10px] text-gray-400">Local crew {prodProject.localCrewPct ?? 50}% (higher qualifies more places, costs money)

@@ -36,7 +36,7 @@ export const REBATE_JURISDICTIONS: RebateJurisdiction[] = [
   { id: 'czechia', name: 'Czechia', match: ['Prague'], ratePct: 20, cap: 0, minLocalSpend: 500000, localCrewPct: 60, culturalPoints: 8, payoutDelayWeeks: 18, auditStrictness: 50, note: 'Prague stages + 20% back, faster payout.' },
   { id: 'morocco', name: 'Morocco', match: ['Marrakech'], ratePct: 20, cap: 5000000, minLocalSpend: 500000, localCrewPct: 65, culturalPoints: 0, payoutDelayWeeks: 30, auditStrictness: 70, note: 'Desert unit favourite, paperwork heavy.' },
   { id: 'thailand', name: 'Thailand', match: ['Bangkok'], ratePct: 15, cap: 5000000, minLocalSpend: 500000, localCrewPct: 60, culturalPoints: 0, payoutDelayWeeks: 24, auditStrictness: 60, note: '15-20% tiered by local spend.' },
-  { id: 'uae', name: 'UAE (Abu Dhabi model)', match: ['Dubai', 'Doha'], ratePct: 30, cap: 0, minLocalSpend: 2000000, localCrewPct: 40, culturalPoints: 0, payoutDelayWeeks: 16, auditStrictness: 40, note: 'High rate, fast cash, content review.' },
+  { id: 'uae', name: 'UAE (Abu Dhabi model)', match: ['Dubai', 'Doha', 'Abu Dhabi'], ratePct: 30, cap: 0, minLocalSpend: 2000000, localCrewPct: 40, culturalPoints: 0, payoutDelayWeeks: 16, auditStrictness: 40, note: 'High rate, fast cash, content review.' },
   { id: 'hungary-eu', name: 'EU Stage Hub', match: ['Berlin', 'Munich', 'Paris', 'Nice', 'Rome', 'Venice', 'Milan', 'Lisbon', 'Amsterdam', 'Brussels', 'Vienna', 'Warsaw', 'Athens'], ratePct: 25, cap: 12000000, minLocalSpend: 1000000, localCrewPct: 55, culturalPoints: 14, payoutDelayWeeks: 24, auditStrictness: 65, note: 'European cultural-test regimes, modelled as one hub.' },
 ];
 
@@ -61,6 +61,64 @@ export function qualifyRebate(j: RebateJurisdiction, budget: number, allocationP
   let estimated = Math.round(eligibleSpend * j.ratePct / 100);
   if (j.cap > 0) estimated = Math.min(estimated, j.cap);
   return { ok: reasons.length === 0, reasons, eligibleSpend, estimated: reasons.length === 0 ? estimated : 0 };
+}
+
+/** Jurisdiction as it stands this week (politics can lift California). */
+export function effectiveJurisdiction(j: RebateJurisdiction, week: number, year: number): RebateJurisdiction {
+  const bonus = j.id === 'california' ? politicsPolicyEffects(week, year).californiaRebateBonusPct : 0;
+  return bonus ? { ...j, ratePct: j.ratePct + bonus } : j;
+}
+
+/** Audit odds from compliance margin + strictness — same maths fileClaims rolls against. */
+export function auditRisk(j: RebateJurisdiction, localCrewPct: number, culturalPoints: number) {
+  const crewMargin = localCrewPct - j.localCrewPct;
+  const cultureMargin = culturalPoints - j.culturalPoints;
+  const risk = Math.max(0, (j.auditStrictness / 100) * 0.35 - Math.min(0.2, crewMargin * 0.01) - Math.min(0.1, cultureMargin * 0.01));
+  return {
+    deniedPct: risk * 0.35 * 100,
+    reducedPct: risk * 0.65 * 100,
+    cleanPct: (1 - risk) * 100,
+  };
+}
+
+export interface RebatePlan {
+  jurisdiction: RebateJurisdiction | null;
+  ok: boolean; reasons: string[];
+  eligibleSpend: number; uncappedAmount: number; capApplied: boolean;
+  estimatedAmount: number; complianceCost: number; netAfterCompliance: number;
+  audit: { deniedPct: number; reducedPct: number; cleanPct: number } | null;
+  expectedPayout: number; payoutDelayWeeks: number;
+  bridge: { advance: number; fee: number; cashNow: number; interestRatePct: number; estInterest: number } | null;
+}
+
+/**
+ * Tax Incentive Planner: what a shoot in one place really nets — eligible
+ * spend, cap, compliance cost, audit odds, payout delay and bridge terms.
+ * Pure maths over the same rules claims are filed under; nothing is paid here.
+ */
+export function planRebate(locationName: string, budget: number, allocationPct: number, localCrewPct: number, culturalPoints: number, week = 1, year = 2026): RebatePlan {
+  const base = jurisdictionForLocation(locationName);
+  const cost = complianceCost(budget, localCrewPct, culturalPoints);
+  if (!base) {
+    return { jurisdiction: null, ok: false, reasons: ['No production incentive in this jurisdiction'], eligibleSpend: 0, uncappedAmount: 0, capApplied: false, estimatedAmount: 0, complianceCost: cost, netAfterCompliance: -cost, audit: null, expectedPayout: 0, payoutDelayWeeks: 0, bridge: null };
+  }
+  const j = effectiveJurisdiction(base, week, year);
+  const q = qualifyRebate(j, budget, allocationPct, localCrewPct, culturalPoints);
+  const uncappedAmount = Math.round(q.eligibleSpend * j.ratePct / 100);
+  const audit = auditRisk(j, localCrewPct, culturalPoints);
+  // Reduced claims lose 15-50% (avg ~32.5%); denied lose everything.
+  const expectedPayout = Math.round(q.estimated * (1 - audit.deniedPct / 100 - (audit.reducedPct / 100) * 0.325));
+  const advance = Math.round(q.estimated * 0.8);
+  const fee = Math.round(advance * 0.02);
+  return {
+    jurisdiction: j, ok: q.ok, reasons: q.reasons,
+    eligibleSpend: q.eligibleSpend, uncappedAmount,
+    capApplied: j.cap > 0 && uncappedAmount > j.cap,
+    estimatedAmount: q.estimated, complianceCost: cost,
+    netAfterCompliance: q.estimated - cost, audit, expectedPayout,
+    payoutDelayWeeks: j.payoutDelayWeeks,
+    bridge: q.ok && q.estimated > 0 ? { advance, fee, cashNow: advance - fee, interestRatePct: 11, estInterest: Math.round(advance * 0.11 * j.payoutDelayWeeks / 52) } : null,
+  };
 }
 
 /**
@@ -89,9 +147,7 @@ export function estimateClaims(proj: StudioProject, week: number, year: number):
   }
   const claims: StudioRebateClaim[] = [...ineligible];
   for (const { j, pct, locations } of byJur.values()) {
-    // Roadmap 3 #1 politics: a governing Film Jobs Act lifts California's rate.
-    const bonus = j.id === 'california' ? politicsPolicyEffects(week, year).californiaRebateBonusPct : 0;
-    const effJ = bonus ? { ...j, ratePct: j.ratePct + bonus } : j;
+    const effJ = effectiveJurisdiction(j, week, year);
     const q = qualifyRebate(effJ, proj.totalBudget, pct, proj.localCrewPct ?? 50, proj.culturalPoints ?? 0);
     claims.push({
       id: `reb_${proj.id}_${j.id}`, projectId: proj.id, projectTitle: proj.title,
@@ -139,10 +195,8 @@ export function fileClaims(state: PersonalStudioState, proj: StudioProject, week
     claim.status = 'FILED';
     claim.filedAbsWeek = absWeek(week, year);
     claim.payoutAbsWeek = absWeek(week, year) + j.payoutDelayWeeks;
-    const crewMargin = claim.localCrewPct - j.localCrewPct;
-    const cultureMargin = claim.culturalPoints - j.culturalPoints;
     const roll = seeded(claim.id + 'audit');
-    const risk = (j.auditStrictness / 100) * 0.35 - Math.min(0.2, crewMargin * 0.01) - Math.min(0.1, cultureMargin * 0.01);
+    const risk = 1 - auditRisk(j, claim.localCrewPct, claim.culturalPoints).cleanPct / 100;
     if (roll < risk * 0.35) {
       claim.auditOutcome = 'DENIED';
       claim.approvedAmount = 0;
