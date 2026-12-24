@@ -158,6 +158,7 @@ export interface BrandDealOffer {
   isRenewal?: boolean;
   isPoach?: boolean;
   endReason?: string;
+  negotiationRounds?: number; // Roadmap 3 #8: counter-offer rounds used (max 2)
 }
 
 // 4. SPONSORSHIPS

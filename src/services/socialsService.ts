@@ -2134,46 +2134,12 @@ export class SocialsService {
       }
     });
 
-    // 6. Generate New Brand Sponsorship Offers if requirements met
-    const totalFollowersNow = Object.values(state.followers).reduce((a, b) => a + b, 0);
-    // Level 3: Sponsorships only after Fame 800 + 10000 followers + 5 movies + SAG, no spam until Level 3
-    const hasMoviesForSocialSponsor = (player.moviesCompleted || 0) >= 5;
-    const hasSagForSocialSponsor = player.isUnionMember === true;
-    const isIncubation = player.fameXp < 800; // Level 3
-    if (totalFollowersNow >= 10000 && player.fameXp >= 800 && hasMoviesForSocialSponsor && hasSagForSocialSponsor && !isIncubation) {
-      const pendingOffersCount = state.sponsorshipDeals.filter((d) => d.status === 'OFFER').length;
-      if (pendingOffersCount < 1 && Math.random() < 0.15) {
-        const brandNames = ['Gucci', 'Porsche', 'Apple', 'Ferrari', 'Netflix', 'Red Bull', 'Armani', 'Sony'];
-        const chosenBrand = brandNames[Math.floor(Math.random() * brandNames.length)];
-        const newDeal: SponsorshipDeal = {
-          id: `sp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-          brandName: `${chosenBrand} Official`,
-          brandCategory: 'Luxury Fashion',
-          brandLogo: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?w=150',
-          deliverable: `Global Brand Ambassador & 2 Social Posts`,
-          lumpSumPayout: Math.floor(totalFollowersNow * 0.8),
-          weeklyPayout: Math.floor(totalFollowersNow * 0.15),
-          durationWeeks: 4,
-          weeksRemaining: 4,
-          status: 'OFFER',
-          minFollowersRequired: 25000,
-          minFameRequired: 50,
-        };
-        state.sponsorshipDeals.unshift(newDeal);
-        state.messages.unshift({
-          id: `msg_sp_${Date.now()}`,
-          senderName: `${chosenBrand} Partnerships`,
-          senderHandle: `@${chosenBrand.toLowerCase()}_pr`,
-          senderAvatar: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=100&auto=format&fit=crop',
-          senderBadge: 'GOLD',
-          text: `We would love to sponsor you as our Hollywood Brand Ambassador! Check your Sponsorships tab for contract details.`,
-          timestamp: 'Week ' + player.dateWeek,
-          read: false,
-          category: 'BRAND',
-        });
-      }
-    }
+    // 6. Roadmap 3 #8: brand offers live ONLY in the Endorsements hub
+    // (representation brandOffers). The old social sponsorship generator is
+    // removed — it created offers no screen could accept. Legacy ACTIVE
+    // social deals above still pay out honestly until they conclude.
 
+    const totalFollowersNow = Object.values(state.followers).reduce((a, b) => a + b, 0);
     // 7. Update YouTube Channel Stats & Organic Algorithm Simulation
     if (this.hasAccount('youtube', player)) {
       // 7a. Monetization Application Review Processing

@@ -94,28 +94,18 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   },
   {
     id: 'BRAND_PARTNERSHIPS',
-    title: 'Brand Partnerships',
-    subtitle: 'Luxury Endorsements',
+    title: 'Endorsements',
+    subtitle: 'Brand Deals & Sponsorships',
     icon: Handshake,
     color: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10 hover:border-emerald-400',
     badgeText: (s) => {
       const pending = s.brandOffers.filter((b) => b.status === 'OFFER_PENDING').length;
-      return pending > 0 ? `${pending} Offers` : undefined;
+      const active = s.brandOffers.filter((b) => b.status === 'ACTIVE').length;
+      return pending > 0 ? `${pending} Offers` : active > 0 ? `${active} Active` : undefined;
     },
   },
 
   // ROW 2
-  {
-    id: 'SPONSORSHIPS',
-    title: 'Sponsorships',
-    subtitle: 'Major Corporate Deals',
-    icon: Target,
-    color: 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:border-amber-400',
-    badgeText: (s) => {
-      const active = s.brandOffers.filter((sp) => sp.kind === 'SPONSORSHIP' && sp.status === 'ACTIVE').length;
-      return active > 0 ? `${active} Active` : undefined;
-    },
-  },
   {
     id: 'MEDIA_CENTER',
     title: 'Media Center',
@@ -221,7 +211,7 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   {
     id: 'PERSONAL_MANAGERS',
     title: 'Personal Managers',
-    subtitle: 'Franchises, Sponsorships & Money',
+    subtitle: 'Franchises, Brand Deals & Money',
     icon: UserRound,
     color: 'text-purple-400 border-purple-500/50 bg-gradient-to-br from-purple-500/20 via-purple-950/40 to-black hover:border-purple-400',
     badgeText: (_s, p) => {

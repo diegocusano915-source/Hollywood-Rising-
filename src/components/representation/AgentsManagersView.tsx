@@ -510,7 +510,7 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
           </>
         ) : (
           <>
-            <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Nike, Mercedes, Omega), and handle bankroll & interviews. Salary is paid <strong className="text-gray-300">upfront</strong> for the full contract term.</p>
+            <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Velocity Kicks, Meridian, Omegra), and handle bankroll & interviews. Salary is paid <strong className="text-gray-300">upfront</strong> for the full contract term.</p>
             <p>• Breaking a contract early = breach penalty. When contracts end at term, no penalty.</p>
           </>
         )}
