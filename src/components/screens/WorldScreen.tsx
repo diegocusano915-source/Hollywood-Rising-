@@ -33,6 +33,7 @@ import {
   X,
   Clapperboard,
   Handshake,
+  Scale,
   Share2,
 } from 'lucide-react';
 import { THEMES } from '../../theme/colors';
@@ -42,6 +43,8 @@ import { BoxOfficeView } from '../world/BoxOfficeView';
 import { RepresentationView } from '../world/RepresentationView';
 import { StreamingView } from '../world/StreamingView';
 import { BankrollView } from '../world/BankrollView';
+import { CourtView } from '../world/CourtView';
+import { loadCourtState, COURT_FAN_GATE } from '../../services/courtEngine';
 import { RadioTvInterviewsView } from '../world/RadioTvInterviewsView';
 import { PersonalStudioView } from '../world/PersonalStudioView';
 import { SocialsView } from '../world/SocialsView';
@@ -172,6 +175,7 @@ export const WorldScreen: React.FC = () => {
   if (activeFeature === 'REPRESENTATION') return <RepresentationView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'STREAMING') return <StreamingView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'BANKROLL') return <BankrollView onBack={() => setActiveFeature(null)} />;
+  if (activeFeature === 'COURT') return <CourtView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'TV_STATIONS') return <RadioTvInterviewsView initialTab="TV" onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'RADIO_STATIONS') return <RadioTvInterviewsView initialTab="RADIO" onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'PERSONAL_STUDIO') return <PersonalStudioView onBack={() => setActiveFeature(null)} />;
@@ -191,6 +195,7 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
   STOCK_COIN: 'warn',
   PERSONAL_STUDIO: 'warn',
   BANKROLL: 'ok',
+  COURT: 'warn',
 };
 
 
@@ -316,6 +321,17 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
         border: 'border-emerald-500/40',
         glowColor: 'shadow-emerald-600/30',
         iconColor: 'text-emerald-300',
+      },
+      {
+        id: 'COURT' as const,
+        name: 'COURT ⚖️',
+        desc: 'Sue · Jury · Jail',
+        icon: Scale,
+        badge: (() => { try { const cs = loadCourtState(); const live = cs.cases.filter((c) => ['FILED','TRIAL','APPEAL'].includes(c.status)).length; return cs.jailWeeksLeft > 0 ? '🔒 In Jail' : live ? `⚖️ ${live} live case${live > 1 ? 's' : ''}` : (player.fans || 0) >= COURT_FAN_GATE ? 'Docket Live' : '500K Fans'; } catch { return 'Court'; } })(),
+        color: 'from-amber-600/20 via-stone-950/40 to-black',
+        border: 'border-amber-500/40',
+        glowColor: 'shadow-amber-600/30',
+        iconColor: 'text-amber-300',
       },
     ],
     // ROW 5
