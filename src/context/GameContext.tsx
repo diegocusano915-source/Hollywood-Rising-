@@ -1992,7 +1992,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         week: newWeek, year: newYear, cash: Math.max(0, p.money), fans: p.fans || 0,
         scandal: sevW as any, netWorth: summaryW.netWorth, weeklyIncome: summaryW.weeklyIncome,
         releasedMovies: saveData.releasedMovies || [],
+        childAges: Object.fromEntries((saveData.relationships || []).flatMap((r: any) => (r.children || []).map((c: any) => [c.id, c.age]))),
       }, FINANCIAL_ADVISORS);
+      for (const letter of w.inbox || []) newInboxMessages.unshift({
+        id: `msg_estate_lawyer_${Date.now()}`, category: 'FINANCE', sender: letter.sender,
+        senderRole: 'Family Lawyer', subject: letter.subject, body: letter.body,
+        date: dateInfo.fullDateText, read: false, actionRequired: true, dateWeek: newWeek, dateYear: newYear,
+      } as InboxMessage);
       if (w.cashDelta >= 0) syndicationEarnedThisWeek += w.cashDelta; else advisorExpensesThisWeek += -w.cashDelta;
       p.fans = Math.max(0, (p.fans || 0) + w.fanDelta);
       if (w.reputationDelta) p.publicReputation = Math.max(0, Math.min(100, (p.publicReputation ?? 50) + w.reputationDelta));

@@ -8,6 +8,7 @@
  */
 import type { NetworkFullState, RoyaltySource, FinancialAdvisor, FinancialReputationRating } from '../types/network';
 import type { ReleasedMovie } from '../types/game';
+import { processLawyerReview, estateAssets } from './estateEngine';
 
 export const absWeek = (week: number, year: number) => (year - 2026) * 52 + week;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -18,11 +19,13 @@ export interface WealthContext {
   scandal: 'NONE' | 'MINOR' | 'MODERATE' | 'CRITICAL';
   netWorth: number; weeklyIncome: number;
   releasedMovies: ReleasedMovie[];
+  childAges?: Record<string, number>;
   rng?: () => number;
 }
 export interface WealthTickResult {
   cashDelta: number; logs: string[]; txs: { description: string; amount: number; category: string }[];
   fanDelta: number; reputationDelta: number;
+  inbox?: Array<{ sender: string; subject: string; body: string }>;
 }
 
 /* ---------------- SYNDICATION ---------------- */
@@ -308,6 +311,9 @@ export function processWealthWeek(
         if (r.success) { pay(`${kind === 'trust' ? 'Family trust' : 'Foundation'} contribution`, -amt, 'Estate'); out.logs.push(`🏛️ $${amt.toLocaleString()} into the ${kind}.`); }
       } else if (amt > 0) out.logs.push(`🏛️ ${kind} contribution skipped — insufficient cash.`);
     }
+    // Roadmap 3 #14: family lawyer finishes reading (2-5 days) -> inbox letter
+    const letter = processLawyerReview(plan, now, estateAssets(state, ctx.cash), Math.max(0, ctx.netWorth), ctx.childAges || {});
+    if (letter) { (out.inbox = out.inbox || []).push(letter); out.logs.push(`📜 ${letter.sender} wrote to your inbox about your will.`); }
     const a = estateAssessment(state, ctx.netWorth);
     plan.estateTaxEstimate = a.estateTaxEstimate; plan.probateRiskPct = a.probateRiskPct;
     plan.disputeRiskPct = a.disputeRiskPct; plan.legacyScore = a.legacyScore; plan.lastEstateWeek = now;

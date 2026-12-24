@@ -705,6 +705,16 @@ export interface EstatePlan {
   estateTaxEstimate?: number; probateRiskPct?: number; legacyScore?: number;
   disputeRiskPct?: number; lastEstateWeek?: number; totalContributed?: number;
   selectedLawyerId?: string;
+  /** Roadmap 3 #14 estate: assetId -> heirId, heir who carries the name,
+   *  family-lawyer review clock + discrepancies, finalized seal. */
+  assetAssignments?: Record<string, string>;
+  heirChildId?: string;
+  lawyerSubmittedAbsWeek?: number;
+  lawyerReviewDays?: number;
+  lawyerDiscrepancies?: string[];
+  lawyerFixApplied?: boolean;
+  discrepanciesIgnored?: boolean;
+  willFinalized?: boolean;
   lastUpdatedWeek?: number;
   willHistory?: { week: number; event: string }[];
 }

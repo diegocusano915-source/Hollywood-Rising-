@@ -1,640 +1,317 @@
 /**
- * HOLLYWOOD RISING - Estate Planning & Will Management View (Phase 4 Network)
- * Legal Wills, Real Beneficiary Allocations, Conditions, Lawyer Review, History & Philanthropy.
+ * Roadmap 3 #14 — ✨👑 Estate & Legacy (flashy).
+ * Type % per child (must total 100) or Auto-Share Will equal split.
+ * Assign houses/fleet/stocks/investments, family lawyer reads 2–5 days
+ * and writes to inbox, ignore or approve her fix, Accept Will finalized.
  */
-
 import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { NetworkFullState, EstatePlan, HeirItem } from '../../types/network';
-import { NetworkService } from '../../services/networkService';
+import { NetworkService, getWealthBreakdown } from '../../services/networkService';
+import { ArrowLeft } from 'lucide-react';
+import { estateAssessment, contributeEstate, absWeek } from '../../services/wealthProtectionEngine';
 import {
-  FileText,
-  ArrowLeft,
-  Users,
-  Percent,
-  ShieldCheck,
-  History,
-  Award,
-  Heart,
-  AlertTriangle,
-  CheckCircle2,
-  Lock,
-} from 'lucide-react';
-import { THEMES } from '../../theme/colors';
-import { estateAssessment, contributeEstate } from '../../services/wealthProtectionEngine';
+  FAMILY_LAWYERS, formatHugeMoney, autoShare, sharesTotal, sharesValid, splitEstate,
+  estateAssets, assignmentReport, submitToLawyer, resolveDiscrepancies, acceptWill, probateOutlook,
+} from '../../services/estateEngine';
+import { MarketEngineService } from '../../services/marketEngineService';
+import { EmpireService } from '../../services/empireService';
 
-interface EstatePlanningViewProps {
-  onBack: () => void;
-  networkState: NetworkFullState;
-  onUpdateState: (next: NetworkFullState) => void;
-}
+interface Props { onBack: () => void; networkState: NetworkFullState; onUpdateState: (n: NetworkFullState) => void }
 
-// Available Estate Lawyers
-const ESTATE_LAWYERS = [
-  {
-    id: 'lawyer_01',
-    name: 'Arthur Sterling, Esq.',
-    firm: 'Century City Probate Partners',
-    fee: 5000,
-    experience: '15 Years',
-    reputation: 'High',
-    specialization: 'Standard Living Trusts',
-    successRate: '92%',
-  },
-  {
-    id: 'lawyer_02',
-    name: 'Eleanor Vance, Senior Counsel',
-    firm: 'Beverly Hills Family & Estate Law',
-    fee: 15000,
-    experience: '25 Years',
-    reputation: 'Elite',
-    specialization: 'High-Net-Worth Celebrity Wills',
-    successRate: '98%',
-  },
-  {
-    id: 'lawyer_03',
-    name: 'Baron & Rothschild Legal Group',
-    firm: 'Rodeo Drive Estate Counsel',
-    fee: 35000,
-    experience: '40 Years',
-    reputation: 'Premier',
-    specialization: 'Offshore Wealth & Contest Protection',
-    successRate: '99.9%',
-  },
-];
-
-export const EstatePlanningView: React.FC<EstatePlanningViewProps> = ({
-  onBack,
-  networkState,
-  onUpdateState,
-}) => {
-  const { player, settings, persistNow, saveData, updateSave } = useGame();
-  const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
-
-  const [activeTab, setActiveTab] = useState<
-    'OVERVIEW' | 'HEIRS' | 'ALLOCATIONS' | 'CONDITIONS' | 'LEGAL_REVIEW' | 'HISTORY'
-  >('OVERVIEW');
-
+export const EstatePlanningView: React.FC<Props> = ({ onBack, networkState, onUpdateState }) => {
+  const { player, saveData, updateSave } = useGame();
+  const [tab, setTab] = useState<'SHARE' | 'ASSETS' | 'LAWYER' | 'TRUST'>('SHARE');
   const [feedback, setFeedback] = useState<string | null>(null);
-
-  const finSummary = NetworkService.calculateFinancialSummary(networkState, player.money);
-  const estatePlan: EstatePlan = networkState.estatePlan || {
-    willCreated: false,
-    status: 'NOT_STARTED',
-    spousePct: 0,
-    childrenPct: 0,
-    charityPct: 0,
-    trustFundBalance: 0,
-    foundationName: `${player.lastName} Family Foundation`,
-    foundationBalance: 0,
-    foundationImpactScore: 0,
-    heirAllocations: [],
-    willHistory: [],
+  const plan: EstatePlan = networkState.estatePlan || {
+    willCreated: false, status: 'NOT_STARTED', spousePct: 0, childrenPct: 0, charityPct: 0,
+    trustFundBalance: 0, foundationName: `${player.lastName} Family Foundation`,
+    foundationBalance: 0, foundationImpactScore: 0, heirAllocations: [], willHistory: [],
   };
+  const heirs: HeirItem[] = plan.heirAllocations || [];
+  const wealth = getWealthBreakdown(networkState, player.money);
+  const estateValue = Math.max(0, wealth.total);
+  const assess = estateAssessment(networkState, estateValue);
+  const probate = probateOutlook(plan, estateValue);
+  const total = sharesTotal(heirs);
+  const valid = sharesValid(heirs);
 
-  const heirsList: HeirItem[] = estatePlan.heirAllocations || [];
-  const assess = estateAssessment(networkState, finSummary.netWorth);
+  // Real family only: spouse + actual children from relationships
+  const rels = saveData.relationships || [];
+  const partner = rels.find((r) => r.id === player.activeRelationshipId)
+    || rels.find((r) => ['Married', 'Family', 'Engaged', 'Partner'].includes(r.stage));
+  const kids = rels.flatMap((r) => (r.children || []).map((c) => ({ ...c, parentName: r.name })));
+  const childAges: Record<string, number> = Object.fromEntries(kids.map((c) => [c.id, c.age]));
+  const options: Array<{ id: string; name: string; relation: string }> = [
+    ...(partner ? [{ id: `spouse_${partner.id}`, name: partner.name, relation: 'Spouse' }] : []),
+    ...kids.map((c) => ({ id: c.id, name: c.name, relation: 'Child' })),
+    { id: 'heir_charity', name: 'Motion Picture & Television Fund', relation: 'Charity' },
+    { id: 'heir_foundation', name: plan.foundationName && !plan.foundationName.startsWith('undefined') ? plan.foundationName : `${player.lastName || 'Star'} Family Foundation`, relation: 'Foundation' },
+  ];
+
+  // Assignable assets incl. live stocks/crypto + empire holdings
+  const extra: Array<{ id: string; name: string; kind: string; value: number }> = [];
+  try {
+    const m = MarketEngineService.getMarketState();
+    for (const st of m.stocks || []) if ((st.playerSharesOwned || 0) > 0)
+      extra.push({ id: `stock_${st.ticker || st.id}`, name: `${st.name || st.ticker} shares`, kind: 'Stocks', value: Math.round(st.playerSharesOwned * st.sharePrice) });
+    for (const c of m.cryptoCoins || []) if ((c.playerHoldings || 0) > 0)
+      extra.push({ id: `crypto_${c.symbol || c.id}`, name: `${c.name || c.symbol}`, kind: 'Crypto', value: Math.round(c.playerHoldings * c.price) });
+  } catch { /* market not started */ }
+  try {
+    const es = EmpireService.getState();
+    for (const b of es?.businesses || []) if (b.status !== 'Bankrupt' && b.status !== 'Sold')
+      extra.push({ id: `biz_${b.id}`, name: b.name, kind: 'Business', value: Math.round((b.totalValuation || 0) - (b.debt || 0)) });
+    for (const r of es?.realEstate || [])
+      extra.push({ id: `cre_${r.id}`, name: r.name, kind: 'Commercial property', value: Math.round((r.currentValuation || 0) - (r.mortgageBalance || 0)) });
+  } catch { /* empire not started */ }
+  const assets = estateAssets(networkState, player.money, extra);
+  const report = assignmentReport(plan, assets, estateValue);
+  const split = splitEstate(estateValue, heirs);
+
+  const save = (nextPlan: EstatePlan, msg?: string, cashDelta = 0) => {
+    const next: NetworkFullState = JSON.parse(JSON.stringify(networkState));
+    next.estatePlan = { ...nextPlan, lastUpdatedWeek: player.dateWeek || 1,
+      willHistory: msg ? [{ week: player.dateWeek || 1, event: msg }, ...(nextPlan.willHistory || [])].slice(0, 40) : nextPlan.willHistory };
+    if (cashDelta && next.bankAccount) next.bankAccount.transactionHistory = [
+      { id: `tx_estate_${Date.now()}`, description: msg || 'Estate', amount: Math.abs(cashDelta), type: cashDelta >= 0 ? 'INCOME' as const : 'EXPENSE' as const, category: 'Estate', week: player.dateWeek || 1 },
+      ...(next.bankAccount.transactionHistory || [])].slice(0, 200);
+    NetworkService.saveState(next); onUpdateState(next);
+    if (cashDelta) updateSave({ ...saveData, player: { ...saveData.player, money: Math.max(0, player.money + cashDelta) } });
+    if (msg) setFeedback(msg);
+  };
+  const draft = (patch: Partial<EstatePlan>): EstatePlan => ({
+    ...plan, ...patch,
+    status: plan.status === 'OFFICIALLY_REGISTERED' || plan.status === 'SENT_TO_LAWYER' ? 'WRITTEN_DRAFT' : plan.status === 'NOT_STARTED' ? 'WRITTEN_DRAFT' : plan.status,
+    willFinalized: false,
+  });
+
+  const addHeir = (o: { id: string; name: string; relation: string }) => {
+    if (heirs.some((h) => h.id === o.id)) return;
+    save(draft({ heirAllocations: [...heirs, { ...o, percentage: 0, condition: 'None' }] }), `Added ${o.name} (${o.relation}).`);
+  };
+  const autoShareWill = () => {
+    const targets = heirs.length ? heirs : options.filter((o) => o.relation === 'Child' || o.relation === 'Spouse')
+      .map((o) => ({ ...o, percentage: 0, condition: 'None' }));
+    if (!targets.length) { setFeedback('No spouse or children yet — add a beneficiary first, then Auto-Share.'); return; }
+    const shares = autoShare(targets.map((h) => h.id));
+    save(draft({ heirAllocations: targets.map((h) => ({ ...h, percentage: shares[h.id] })) }),
+      `✨ Auto-Share Will: ${targets.length} beneficiaries, equal shares, exactly 100% — no mistake.`);
+  };
+  const sendLawyer = (lawyerId: string) => {
+    const nextPlan: EstatePlan = JSON.parse(JSON.stringify(plan));
+    const r = submitToLawyer(nextPlan, lawyerId, absWeek(player.dateWeek || 1, player.dateYear || 2026), player.money);
+    if (r.success) save(nextPlan, r.message, r.cashDelta); else setFeedback(r.message);
+  };
+  const resolve = (choice: 'ignore' | 'fix') => {
+    const nextPlan: EstatePlan = JSON.parse(JSON.stringify(plan));
+    const r = resolveDiscrepancies(nextPlan, choice, childAges);
+    if (r.success) save(nextPlan, r.message); else setFeedback(r.message);
+  };
+  const accept = () => {
+    const nextPlan: EstatePlan = JSON.parse(JSON.stringify(plan));
+    const r = acceptWill(nextPlan);
+    if (!r.success) { setFeedback(r.message); return; }
+    save(nextPlan, r.message);
+    // Sync dynasty: heir + child shares drive succession
+    const childShares: Record<string, number> = {};
+    for (const h of heirs) if (h.relation === 'Child') childShares[h.id] = h.percentage;
+    updateSave({ ...saveData, player: { ...saveData.player, dynasty: {
+      ...(saveData.player.dynasty || { generation: 1, deathAge: 90 }),
+      willFinalized: true, willFinalizedWeek: player.dateWeek, willFinalizedYear: player.dateYear,
+      heirChildId: plan.heirChildId || kids[0]?.id, shares: childShares,
+    } } });
+  };
   const contribute = (kind: 'trust' | 'foundation', amount: number) => {
     const next: NetworkFullState = JSON.parse(JSON.stringify(networkState));
     const r = contributeEstate(next, kind, amount, player.money);
     if (r.success) {
-      next.bankAccount.transactionHistory = [{ id: `tx_estate_${Date.now()}`, description: r.message, amount, type: 'EXPENSE' as const, category: 'Estate', week: player.dateWeek || 1 }, ...(next.bankAccount.transactionHistory || [])].slice(0, 200);
       NetworkService.saveState(next); onUpdateState(next);
       updateSave({ ...saveData, player: { ...saveData.player, money: Math.max(0, player.money + r.cashDelta) } });
     }
     setFeedback(r.message);
   };
-  const historyList = estatePlan.willHistory || [];
 
-  // Generate real potential heirs from player's actual context
-  const getPotentialHeirOptions = () => {
-    const options: { id: string; name: string; relation: string }[] = [];
-
-    if ((player as any).partnerName) {
-      options.push({ id: 'heir_partner', name: (player as any).partnerName, relation: 'Spouse' });
-    }
-    if ((player as any).childrenNames && (player as any).childrenNames.length > 0) {
-      ((player as any).childrenNames as string[]).forEach((childName, idx) => {
-        options.push({ id: `heir_child_${idx}`, name: childName, relation: 'Child' });
-      });
-    }
-    if (player.representation?.manager?.name) {
-      options.push({ id: 'heir_manager', name: player.representation.manager.name, relation: 'Manager' });
-    }
-
-    // Standard options always accessible
-    options.push(
-      { id: 'heir_charity', name: 'Motion Picture & Television Fund Charity', relation: 'Charity' },
-      { id: 'heir_foundation', name: estatePlan.foundationName || 'Family Foundation', relation: 'Foundation' },
-      { id: 'heir_studio', name: `${player.lastName} Independent Studio LLC`, relation: 'Studio' }
-    );
-
-    return options;
-  };
-
-  const potentialHeirOptions = getPotentialHeirOptions();
-
-  // Allocation math
-  const totalAllocatedPct = heirsList.reduce((sum, h) => sum + (h.percentage || 0), 0);
-  const remainingAllocationPct = 100 - totalAllocatedPct;
-
-  const logWillEvent = (eventText: string, updatedPlan: EstatePlan) => {
-    const newHistory = [
-      { week: player.dateWeek || 1, event: eventText },
-      ...(updatedPlan.willHistory || []),
-    ];
-
-    const nextState: NetworkFullState = {
-      ...networkState,
-      estatePlan: {
-        ...updatedPlan,
-        willHistory: newHistory,
-        lastUpdatedWeek: player.dateWeek || 1,
-      },
-    };
-
-    NetworkService.saveState(nextState);
-    onUpdateState(nextState);
-  };
-
-  const handleAddHeir = (option: { id: string; name: string; relation: string }) => {
-    if (heirsList.some((h) => h.id === option.id)) {
-      setFeedback(`${option.name} is already added as an heir!`);
-      setTimeout(() => setFeedback(null), 3000);
-      return;
-    }
-
-    const newHeir: HeirItem = {
-      id: option.id,
-      name: option.name,
-      relation: option.relation,
-      percentage: 0,
-      condition: 'None',
-    };
-
-    const nextPlan = {
-      ...estatePlan,
-      heirAllocations: [...heirsList, newHeir],
-      status: estatePlan.status === 'NOT_STARTED' ? ('WRITTEN_DRAFT' as const) : estatePlan.status,
-    };
-
-    logWillEvent(`Added ${option.name} (${option.relation}) to Will heirs list.`, nextPlan);
-    setFeedback(`ADDED HEIR: ${option.name} (${option.relation}).`);
-    setTimeout(() => setFeedback(null), 3000);
-  };
-
-  const handleRemoveHeir = (heirId: string) => {
-    const target = heirsList.find((h) => h.id === heirId);
-    const updatedHeirs = heirsList.filter((h) => h.id !== heirId);
-
-    const nextPlan = {
-      ...estatePlan,
-      heirAllocations: updatedHeirs,
-    };
-
-    logWillEvent(`Removed ${target?.name || 'Heir'} from Will allocations.`, nextPlan);
-    setFeedback(`REMOVED HEIR from estate plan.`);
-    setTimeout(() => setFeedback(null), 3000);
-  };
-
-  const handleUpdatePercentage = (heirId: string, pct: number) => {
-    const updatedHeirs = heirsList.map((h) => {
-      if (h.id === heirId) {
-        return { ...h, percentage: Math.max(0, Math.min(100, pct)) };
-      }
-      return h;
-    });
-
-    const nextPlan = {
-      ...estatePlan,
-      heirAllocations: updatedHeirs,
-      status: 'WRITTEN_DRAFT' as const,
-    };
-
-    const nextState: NetworkFullState = {
-      ...networkState,
-      estatePlan: nextPlan,
-    };
-
-    NetworkService.saveState(nextState);
-    onUpdateState(nextState);
-  };
-
-  const handleUpdateCondition = (heirId: string, cond: string) => {
-    const updatedHeirs = heirsList.map((h) => {
-      if (h.id === heirId) {
-        return { ...h, condition: cond };
-      }
-      return h;
-    });
-
-    const nextPlan = {
-      ...estatePlan,
-      heirAllocations: updatedHeirs,
-    };
-
-    logWillEvent(`Updated inheritance conditions for heir.`, nextPlan);
-    setFeedback(`Updated inheritance condition.`);
-    setTimeout(() => setFeedback(null), 2500);
-  };
-
-  const handleSelectLawyer = (lawyer: typeof ESTATE_LAWYERS[0]) => {
-    if (player.money < lawyer.fee) {
-      setFeedback(`Insufficient funds! Legal fee is $${lawyer.fee.toLocaleString()}`);
-      setTimeout(() => setFeedback(null), 3000);
-      return;
-    }
-
-    if (totalAllocatedPct !== 100) {
-      setFeedback(`Cannot submit to lawyer: Beneficiary allocations must equal exactly 100% (Currently: ${totalAllocatedPct}%).`);
-      setTimeout(() => setFeedback(null), 3500);
-      return;
-    }
-
-    player.money -= lawyer.fee;
-    persistNow();
-    const nextPlan: EstatePlan = {
-      ...estatePlan,
-      selectedLawyerId: lawyer.id,
-      status: 'SENT_TO_LAWYER',
-      lawyerReviewNotes: `Reviewed by ${lawyer.name} (${lawyer.firm}). Tax shelters & probate compliance verified with ${lawyer.successRate} defense rating.`,
-    };
-
-    logWillEvent(`Submitted Will to ${lawyer.name} for legal review ($${lawyer.fee.toLocaleString()} retainer).`, nextPlan);
-    setFeedback(`SUBMITTED TO ${lawyer.name.toUpperCase()} FOR LEGAL REVIEW!`);
-    setTimeout(() => setFeedback(null), 3500);
-  };
-
-  const handleFinalizeAndRegister = () => {
-    if (totalAllocatedPct !== 100) {
-      setFeedback(`Allocations must equal 100% to officially register!`);
-      setTimeout(() => setFeedback(null), 3000);
-      return;
-    }
-
-    const nextPlan: EstatePlan = {
-      ...estatePlan,
-      willCreated: true,
-      status: 'OFFICIALLY_REGISTERED',
-    };
-
-    logWillEvent(`Will officially registered with California Probate Court & Beverly Hills Bar Association.`, nextPlan);
-    setFeedback(`WILL OFFICIALLY REGISTERED & SEALED! Legally binding estate protection active.`);
-    setTimeout(() => setFeedback(null), 3500);
-  };
+  const statusLabel = plan.status === 'OFFICIALLY_REGISTERED' ? '👑 WILL FINALIZED ✓'
+    : plan.status === 'SENT_TO_LAWYER' ? `📜 LAWYER READING (${plan.lawyerReviewDays || 3} DAYS)`
+    : plan.status === 'CORRECTIONS_PENDING' ? '⚖️ LAWYER FOUND DISCREPANCIES'
+    : plan.status === 'LAWYER_REVIEWED' ? '✅ LAWYER APPROVED — ACCEPT TO FINALIZE'
+    : plan.status === 'WRITTEN_DRAFT' ? '✍️ DRAFT' : 'NO WILL YET';
 
   return (
-    <div
-      className="min-h-screen w-full flex flex-col p-3 sm:p-5 select-none overflow-y-auto pb-28 space-y-4"
-      style={{ backgroundColor: theme.background }}
-    >
-      {/* Top Navigation */}
-      <div className="flex items-center justify-between gap-2">
-        <button
-          onClick={onBack}
-          className="px-4 py-2.5 rounded-2xl bg-black/60 hover:bg-black/80 border border-white/10 text-white text-xs font-black flex items-center gap-2 transition-all cursor-pointer shadow-lg"
-        >
-          <ArrowLeft className="w-4 h-4 text-amber-400" />
-          <span>Back to Network</span>
-        </button>
+    <div className="min-h-screen w-full p-3 sm:p-5 pb-28 space-y-4 text-white"
+      style={{ background: 'radial-gradient(circle at top, rgba(168,85,247,.45), transparent 40%), linear-gradient(180deg,#1e1b4b,#020617)' }}>
+      <button onClick={onBack} className="px-4 py-2.5 rounded-2xl bg-black/60 border border-purple-400/40 text-xs font-black flex items-center gap-2 cursor-pointer">
+        <ArrowLeft className="w-4 h-4 text-amber-300" /> Back to Network
+      </button>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-black text-amber-300 bg-amber-500/10 px-3 py-1.5 rounded-xl border border-amber-500/30 flex items-center gap-1.5">
-            <FileText className="w-4 h-4 text-amber-400" />
-            Beverly Hills Estate Counsel
-          </span>
+      <div className="rounded-[28px] p-5 border border-purple-300/50 shadow-[0_0_45px_rgba(168,85,247,.45)]"
+        style={{ background: 'linear-gradient(135deg,#7c3aed,#111827 70%)' }}>
+        <div className="text-[10px] font-black tracking-[.25em] text-purple-200">✨👑 ESTATE &amp; LEGACY ✨</div>
+        <h1 className="text-2xl font-black mt-1">Your Dynasty</h1>
+        <div className="text-[10px] font-black text-purple-200 mt-3">ESTATE VALUE</div>
+        <div className="text-4xl font-black text-amber-300">{formatHugeMoney(estateValue)}</div>
+        <div className="text-xs font-bold text-purple-100 mt-1">
+          {statusLabel} · Legacy {assess.legacyScore}/100 · Probate ~{probate.weeks} wks / {formatHugeMoney(probate.cost)}
+        </div>
+        <div className="text-[11px] text-purple-200 mt-1">
+          Cash {formatHugeMoney(wealth.cash)} · Houses {formatHugeMoney(wealth.properties)} · Fleet {formatHugeMoney(wealth.vehicles)} ·
+          Bank {formatHugeMoney(wealth.bank)} · Empire/stocks {formatHugeMoney(wealth.empire)} · Debt −{formatHugeMoney(wealth.debt)}
         </div>
       </div>
 
-      {/* Header Banner */}
-      <div
-        className="rounded-3xl p-5 border shadow-2xl space-y-2 relative overflow-hidden"
-        style={{ backgroundColor: theme.headers, borderColor: theme.borderDark }}
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-amber-500/20 border border-amber-400/40">
-              <FileText className="w-7 h-7 text-amber-400" />
-            </div>
-            <div>
-              <span className="text-[10px] font-black text-amber-400 uppercase tracking-widest block">
-                LEGAL WILL & ESTATE PLANNING
-              </span>
-              <h1 className="text-xl sm:text-2xl font-black text-white">ESTATE & INHERITANCE</h1>
-            </div>
-          </div>
+      {feedback && <div className="p-3.5 rounded-2xl bg-purple-500/25 border border-purple-300/50 text-purple-100 text-xs font-black text-center">{feedback}</div>}
+      {plan.lawyerReviewNotes && <div className="p-3 rounded-2xl bg-black/50 border border-amber-400/30 text-amber-200 text-xs font-bold">⚖️ {plan.lawyerReviewNotes}</div>}
 
-          <div className="text-right bg-black/50 px-4 py-2 rounded-2xl border border-white/10">
-            <span className="text-[9px] text-gray-400 font-extrabold uppercase block">Legal Status</span>
-            <span className="text-xs font-black text-emerald-400 uppercase">
-              {estatePlan.status || 'NOT_STARTED'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {feedback && (
-        <div className="p-3.5 rounded-2xl bg-amber-500/20 border border-amber-500/50 text-amber-300 text-xs font-black shadow-lg text-center">
-          {feedback}
-        </div>
-      )}
-
-      {/* SUB-TABS */}
-      <div className="flex flex-wrap gap-1.5 p-1.5 rounded-2xl bg-black/60 border border-white/10 text-xs font-black">
-        {[
-          { id: 'OVERVIEW', label: 'Overview' },
-          { id: 'HEIRS', label: `Heirs (${heirsList.length})` },
-          { id: 'ALLOCATIONS', label: `Allocations (${totalAllocatedPct}%)` },
-          { id: 'CONDITIONS', label: 'Conditions' },
-          { id: 'LEGAL_REVIEW', label: 'Legal Review' },
-          { id: 'HISTORY', label: 'History Log' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`px-3 py-2 rounded-xl transition-all cursor-pointer ${
-              activeTab === tab.id
-                ? 'bg-amber-400 text-black font-black shadow-lg'
-                : 'text-gray-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            {tab.label}
-          </button>
+      <div className="flex flex-wrap gap-1.5 p-1.5 rounded-2xl bg-black/60 border border-purple-400/30 text-xs font-black">
+        {([['SHARE', `📜 Share (${total}%)`], ['ASSETS', `🏠 Assets (${assets.length})`], ['LAWYER', '⚖️ Family Lawyer'], ['TRUST', '🏛️ Trust & Probate']] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)} className={`px-3 py-2 rounded-xl cursor-pointer ${tab === id ? 'bg-gradient-to-r from-purple-500 to-amber-400 text-black' : 'text-purple-200'}`}>{label}</button>
         ))}
       </div>
 
-      {/* TAB 1: OVERVIEW */}
-            <div className="p-4 rounded-3xl border border-violet-500/30 bg-violet-500/10 space-y-2 text-xs">
-        <div className="flex flex-wrap justify-between gap-2 font-black text-white"><span>LEGACY SCORE {assess.legacyScore}/100</span><span>ESTATE TAX EST. ${assess.estateTaxEstimate.toLocaleString()}</span><span>DISPUTE RISK {assess.disputeRiskPct}%</span><span>PROBATE RISK {assess.probateRiskPct}%</span></div>
-        <div className="text-gray-300">Heirs allocated {assess.allocated}% (aim 100%). Trust ${(estatePlan.trustFundBalance || 0).toLocaleString()} · Foundation ${(estatePlan.foundationBalance || 0).toLocaleString()} · impact {Math.round(estatePlan.foundationImpactScore || 0)}</div>
-        <div className="grid grid-cols-2 gap-2">
-          <button onClick={() => contribute('trust', Math.min(100000, player.money))} className="py-2 rounded-xl bg-violet-500/20 text-violet-200 border border-violet-400/40 font-black">FUND TRUST $100K</button>
-          <button onClick={() => contribute('foundation', Math.min(100000, player.money))} className="py-2 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 font-black">FUND FOUNDATION $100K</button>
-        </div>
-      </div>
-{activeTab === 'OVERVIEW' && (
-        <div className="space-y-4">
-          <div className="p-5 rounded-3xl border border-white/10 bg-black/50 space-y-4 shadow-xl">
-            <h2 className="text-xs font-black text-amber-400 uppercase">Estate Summary Overview</h2>
-
-            {!estatePlan.willCreated && estatePlan.status === 'NOT_STARTED' ? (
-              <div className="p-6 rounded-2xl bg-black/70 border border-white/10 text-center space-y-2">
-                <AlertTriangle className="w-8 h-8 text-amber-400 mx-auto opacity-80" />
-                <h3 className="text-sm font-black text-white">No Will Has Been Created.</h3>
-                <p className="text-xs text-gray-400 max-w-md mx-auto">
-                  Protect your career assets, real estate, and fortune against probate court disputes by drafting a legal will.
-                </p>
-                <button
-                  onClick={() => setActiveTab('HEIRS')}
-                  className="px-5 py-2.5 rounded-2xl bg-amber-400 text-black font-black text-xs hover:scale-102 transition-all cursor-pointer shadow-lg mt-2 inline-block"
-                >
-                  START DRAFTING WILL & ASSIGN HEIRS
+      {tab === 'SHARE' && (
+        <div className="space-y-3">
+          <button onClick={autoShareWill} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-300 via-yellow-400 to-purple-500 text-black font-black text-sm shadow-[0_0_25px_rgba(250,204,21,.5)] cursor-pointer">
+            ✨ AUTO-SHARE WILL — equal split, exactly 100%
+          </button>
+          <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-2">
+            <b className="text-xs text-purple-200">ADD BENEFICIARIES (real family only)</b>
+            {options.map((o) => (
+              <div key={o.id} className="flex justify-between items-center text-xs p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <span><b>{o.name}</b> <span className="text-amber-300 font-bold">{o.relation}{childAges[o.id] !== undefined ? ` · age ${childAges[o.id]}` : ''}</span></span>
+                <button disabled={heirs.some((h) => h.id === o.id)} onClick={() => addHeir(o)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-black disabled:opacity-40 cursor-pointer">
+                  {heirs.some((h) => h.id === o.id) ? 'ADDED' : '+ ADD'}
                 </button>
               </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold block uppercase">Estate Value</span>
-                  <span className="text-base font-black text-emerald-400">${finSummary.totalAssets.toLocaleString()}</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold block uppercase">Current Net Worth</span>
-                  <span className="text-base font-black text-amber-300">${finSummary.netWorth.toLocaleString()}</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold block uppercase">Number of Heirs</span>
-                  <span className="text-base font-black text-sky-300">{heirsList.length}</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold block uppercase">Legal Status</span>
-                  <span className="text-xs font-black text-emerald-400 uppercase">{estatePlan.status}</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold block uppercase">Review Status</span>
-                  <span className="text-xs font-black text-sky-300">
-                    {estatePlan.selectedLawyerId ? 'Lawyer Reviewed' : 'Pending Review'}
-                  </span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold block uppercase">Last Updated</span>
-                  <span className="text-xs font-black text-gray-300">
-                    {estatePlan.lastUpdatedWeek ? `Week ${estatePlan.lastUpdatedWeek}` : 'Not Saved'}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: HEIRS */}
-      {activeTab === 'HEIRS' && (
-        <div className="p-5 rounded-3xl border border-white/10 bg-black/50 space-y-4 shadow-xl">
-          <div className="border-b border-white/10 pb-3">
-            <h2 className="text-sm font-black text-amber-400 uppercase">Select Real Estate Beneficiaries</h2>
-            <p className="text-xs text-gray-400">Only real contacts, relatives, managers, and charities in your life are eligible.</p>
+            ))}
+            {!kids.length && <p className="text-[11px] text-purple-300">No children yet — kids come from your relationship (after ~1 year married). Charity/foundation can still inherit.</p>}
           </div>
 
-          <div className="space-y-3">
-            <span className="text-xs font-black text-white uppercase block">Available Contacts & Entities</span>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {potentialHeirOptions.map((opt) => {
-                const isAlreadyAdded = heirsList.some((h) => h.id === opt.id);
-                return (
-                  <div
-                    key={opt.id}
-                    className="p-3 rounded-2xl bg-black/70 border border-white/10 flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <h4 className="font-black text-white">{opt.name}</h4>
-                      <span className="text-[10px] text-amber-400 font-bold block">{opt.relation}</span>
-                    </div>
-                    <button
-                      onClick={() => handleAddHeir(opt)}
-                      disabled={isAlreadyAdded}
-                      className={`px-3 py-1.5 rounded-xl font-black text-xs transition-all cursor-pointer ${
-                        isAlreadyAdded
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 cursor-default'
-                          : 'bg-amber-400 text-black hover:scale-102'
-                      }`}
-                    >
-                      {isAlreadyAdded ? 'ADDED' : '+ ADD HEIR'}
-                    </button>
+          <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-3">
+            <div className="flex justify-between text-xs font-black">
+              <span>TYPE % PER CHILD / BENEFICIARY</span>
+              <span className={valid ? 'text-emerald-300' : 'text-rose-300'}>{total}% / 100% {valid ? '✓' : `(${Math.round((100 - total) * 100) / 100}% left)`}</span>
+            </div>
+            {heirs.length === 0 && <p className="text-xs text-purple-300 italic">No beneficiaries yet. Add family above or press Auto-Share Will.</p>}
+            {heirs.map((h) => {
+              const part = split.find((s) => s.id === h.id);
+              return (
+                <div key={h.id} className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2 text-xs">
+                  <div className="flex justify-between items-center gap-2">
+                    <span><b>{h.name}</b> <span className="text-amber-300 font-bold">{h.relation}</span>
+                      {plan.heirChildId === h.id && <span className="text-amber-300 font-black"> 👑 HEIR</span>}</span>
+                    <span className="flex items-center gap-1">
+                      <input type="number" min="0" max="100" step="0.01" value={h.percentage || 0}
+                        onChange={(e) => save(draft({ heirAllocations: heirs.map((x) => x.id === h.id ? { ...x, percentage: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : x) }))}
+                        className="w-20 bg-black/80 border border-purple-300/40 rounded-xl px-2 py-1.5 font-black text-amber-300 text-right outline-none" />
+                      <b>%</b>
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {heirsList.length > 0 && (
-            <div className="pt-4 border-t border-white/10 space-y-2">
-              <span className="text-xs font-black text-emerald-400 uppercase block">Current Designated Heirs</span>
-              {heirsList.map((heir) => (
-                <div key={heir.id} className="p-3 rounded-2xl bg-black/80 border border-emerald-500/30 flex justify-between items-center text-xs">
-                  <div>
-                    <h4 className="font-black text-white">{heir.name}</h4>
-                    <span className="text-[10px] text-gray-400">{heir.relation}</span>
+                  <div className="flex justify-between text-[11px] text-purple-200">
+                    <span>Inherits ≈ <b className="text-emerald-300">{formatHugeMoney(part?.amount || 0)}</b></span>
+                    <span className="flex gap-2">
+                      {h.relation === 'Child' && <button onClick={() => save(draft({ heirChildId: h.id }), `👑 ${h.name} named heir — carries the family name.`)} className="text-amber-300 font-black cursor-pointer">MAKE HEIR</button>}
+                      <button onClick={() => save(draft({ heirAllocations: heirs.filter((x) => x.id !== h.id) }), `Removed ${h.name}.`)} className="text-rose-300 font-black cursor-pointer">REMOVE</button>
+                    </span>
                   </div>
-                  <button
-                    onClick={() => handleRemoveHeir(heir.id)}
-                    className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-black hover:bg-rose-500/30 cursor-pointer"
-                  >
-                    REMOVE
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: ALLOCATIONS */}
-      {activeTab === 'ALLOCATIONS' && (
-        <div className="p-5 rounded-3xl border border-white/10 bg-black/50 space-y-4 shadow-xl">
-          <div className="flex items-center justify-between border-b border-white/10 pb-3">
-            <div>
-              <h2 className="text-sm font-black text-amber-400 uppercase">Manual Inheritance Allocations</h2>
-              <p className="text-xs text-gray-400">Total allocations must equal exactly 100%.</p>
-            </div>
-            <div className="text-right">
-              <span className="text-[10px] text-gray-400 font-bold block uppercase">Remaining</span>
-              <span className={`text-base font-black ${remainingAllocationPct === 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {remainingAllocationPct}%
-              </span>
-            </div>
-          </div>
-
-          {heirsList.length === 0 ? (
-            <p className="text-xs text-gray-400 italic">No heirs added yet. Add heirs in the Heirs tab first.</p>
-          ) : (
-            <div className="space-y-3">
-              {heirsList.map((heir) => (
-                <div key={heir.id} className="p-3.5 rounded-2xl bg-black/70 border border-white/10 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <h4 className="font-black text-white">{heir.name}</h4>
-                    <span className="text-[10px] text-amber-400 font-bold">{heir.relation}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={heir.percentage || 0}
-                      onChange={(e) => handleUpdatePercentage(heir.id, Number(e.target.value))}
-                      className="w-20 bg-black/90 border border-white/20 rounded-xl px-3 py-1.5 text-xs font-black text-amber-300 outline-none text-right"
-                    />
-                    <span className="text-xs font-black text-gray-400">%</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 4: CONDITIONS */}
-      {activeTab === 'CONDITIONS' && (
-        <div className="p-5 rounded-3xl border border-white/10 bg-black/50 space-y-4 shadow-xl">
-          <div className="border-b border-white/10 pb-3">
-            <h2 className="text-sm font-black text-amber-400 uppercase">Inheritance Legal Conditions</h2>
-            <p className="text-xs text-gray-400">Set optional requirements before funds are disbursed to beneficiaries.</p>
-          </div>
-
-          <div className="space-y-3">
-            {heirsList.map((heir) => (
-              <div key={heir.id} className="p-4 rounded-2xl bg-black/70 border border-white/10 space-y-2 text-xs">
-                <div className="flex justify-between items-center">
-                  <h4 className="font-black text-white">{heir.name} ({heir.relation})</h4>
-                  <span className="text-emerald-400 font-black">{heir.percentage}% Allocation</span>
-                </div>
-
-                <div className="space-y-1">
-                  <span className="text-[10px] text-gray-400 font-bold uppercase block">Condition Clause</span>
-                  <select
-                    value={heir.condition || 'None'}
-                    onChange={(e) => handleUpdateCondition(heir.id, e.target.value)}
-                    className="w-full bg-black/90 border border-white/20 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none"
-                  >
-                    <option value="None">None (Immediate Inheritance)</option>
-                    <option value="Reach Age 25">Reach Age 25</option>
-                    <option value="Graduate University">Graduate University</option>
-                    <option value="Remain Married">Remain Married</option>
-                    <option value="Maintain Studio Ownership">Maintain Studio Ownership</option>
-                    <option value="Achieve Career Requirement">Achieve Career Requirement</option>
+                  <select value={h.condition || 'None'}
+                    onChange={(e) => save(draft({ heirAllocations: heirs.map((x) => x.id === h.id ? { ...x, condition: e.target.value } : x) }))}
+                    className="w-full bg-black/80 border border-white/15 rounded-xl px-2 py-2 font-bold outline-none">
+                    <option value="None">No condition (immediate)</option>
+                    <option value="Reach Age 25">Trust until age 25</option>
+                    <option value="Graduate University">Graduate university</option>
+                    <option value="Remain Married">Remain married</option>
+                    <option value="Maintain Studio Ownership">Maintain studio ownership</option>
                   </select>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* TAB 5: LEGAL REVIEW */}
-      {activeTab === 'LEGAL_REVIEW' && (
-        <div className="p-5 rounded-3xl border border-amber-500/30 bg-black/50 space-y-4 shadow-xl">
-          <div className="border-b border-white/10 pb-3">
-            <h2 className="text-sm font-black text-amber-400 uppercase">Beverly Hills Estate Attorneys</h2>
-            <p className="text-xs text-gray-400">Choose a specialized law firm to review, certify, and protect your estate against disputes.</p>
+      {tab === 'ASSETS' && (
+        <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-3 text-xs">
+          <b className="text-purple-200">ASSIGN HOUSES / FLEET / STOCKS / INVESTMENTS</b>
+          <p className="text-purple-300">Assigned assets count toward that heir's % — cash equalizes the rest, so nobody is short-changed.</p>
+          {assets.length === 0 && <p className="italic text-purple-300">No assignable assets yet — buy a house, fleet, stocks or bank investments first.</p>}
+          {assets.map((a) => (
+            <div key={a.id} className="flex justify-between items-center gap-2 p-2.5 rounded-xl bg-white/5 border border-white/10">
+              <span><b>{a.name}</b> <span className="text-purple-300">{a.kind}</span><br /><span className="text-emerald-300 font-black">{formatHugeMoney(a.value)}</span></span>
+              <select value={(plan.assetAssignments || {})[a.id] || ''}
+                onChange={(e) => save(draft({ assetAssignments: { ...(plan.assetAssignments || {}), [a.id]: e.target.value } }))}
+                className="bg-black/80 border border-purple-300/40 rounded-xl px-2 py-2 font-bold outline-none max-w-[45%]">
+                <option value="">Split by %</option>
+                {heirs.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+              </select>
+            </div>
+          ))}
+          {report.map((r) => (
+            <div key={r.heir.id} className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-400/30">
+              <b>{r.heir.name}</b> {r.heir.percentage}% target {formatHugeMoney(r.target)} · assigned {formatHugeMoney(r.assignedValue)} ·
+              cash equalization <b className={r.equalization >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{r.equalization >= 0 ? '+' : ''}{formatHugeMoney(r.equalization)}</b>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'LAWYER' && (
+        <div className="space-y-3 text-xs">
+          <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-2">
+            <b className="text-purple-200">HOW IT WORKS</b>
+            <p className="text-purple-200">1. Shares total exactly 100% (type them or Auto-Share). 2. Send to your family lawyer — she/he reads it over <b>2–5 days</b> and writes to your <b>inbox</b> at End Week. 3. If there are discrepancies, <b>ignore</b> them or tell the lawyer to <b>go ahead and fix</b> the will. 4. Press <b>Accept Will</b> — finalized &amp; sealed.</p>
           </div>
-
-          <div className="space-y-3">
-            {ESTATE_LAWYERS.map((lawyer) => (
-              <div key={lawyer.id} className="p-4 rounded-2xl bg-black/70 border border-white/10 space-y-3 text-xs">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <h3 className="font-black text-white text-sm">{lawyer.name}</h3>
-                    <span className="text-[10px] text-sky-400 font-bold block">{lawyer.firm}</span>
-                  </div>
-                  <span className="text-emerald-400 font-black text-sm">${lawyer.fee.toLocaleString()}</span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-[10px] text-gray-300 font-bold bg-black/60 p-2 rounded-xl border border-white/5">
-                  <div>Exp: {lawyer.experience}</div>
-                  <div>Defense: {lawyer.successRate}</div>
-                  <div>Rep: {lawyer.reputation}</div>
-                </div>
-
-                <button
-                  onClick={() => handleSelectLawyer(lawyer)}
-                  className="w-full py-2.5 rounded-xl bg-amber-400 text-black font-black text-xs hover:scale-102 transition-all cursor-pointer shadow-lg"
-                >
-                  HIRE & SUBMIT FOR REVIEW (${lawyer.fee.toLocaleString()})
-                </button>
+          {FAMILY_LAWYERS.map((l) => (
+            <div key={l.id} className="p-4 rounded-3xl bg-black/50 border border-amber-400/25 space-y-2">
+              <div className="flex justify-between"><span><b className="text-sm">{l.name}</b><br /><span className="text-sky-300 font-bold">{l.firm}</span><br /><span className="text-purple-300">{l.blurb}</span></span>
+                <b className="text-emerald-300">{formatHugeMoney(l.fee)}</b></div>
+              <button onClick={() => sendLawyer(l.id)} disabled={plan.status === 'SENT_TO_LAWYER'}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-300 to-purple-500 text-black font-black disabled:opacity-40 cursor-pointer">
+                {plan.status === 'SENT_TO_LAWYER' && plan.selectedLawyerId === l.id ? `📜 READING YOUR WILL (${plan.lawyerReviewDays} DAYS)…` : 'SEND WILL TO FAMILY LAWYER'}
+              </button>
+            </div>
+          ))}
+          {plan.status === 'CORRECTIONS_PENDING' && (
+            <div className="p-4 rounded-3xl bg-rose-500/10 border border-rose-400/40 space-y-2">
+              <b className="text-rose-200">⚖️ LAWYER FOUND DISCREPANCIES</b>
+              {(plan.lawyerDiscrepancies || []).map((d, i) => <p key={i} className="text-rose-100">{i + 1}. {d}</p>)}
+              <div className="grid grid-cols-2 gap-2">
+                <button onClick={() => resolve('ignore')} className="py-2.5 rounded-xl bg-black/60 border border-white/25 font-black cursor-pointer">IGNORE — PROCEED AS WRITTEN</button>
+                <button onClick={() => resolve('fix')} className="py-2.5 rounded-xl bg-gradient-to-r from-emerald-300 to-sky-400 text-black font-black cursor-pointer">LAWYER, GO AHEAD &amp; FIX IT</button>
               </div>
-            ))}
-          </div>
-
-          {estatePlan.status === 'SENT_TO_LAWYER' && (
-            <button
-              onClick={handleFinalizeAndRegister}
-              className="w-full py-3 rounded-2xl bg-emerald-400 text-black font-black text-xs hover:scale-102 transition-all cursor-pointer shadow-lg mt-3"
-            >
-              OFFICIALLY REGISTER WITH STATE PROBATE COURT
+            </div>
+          )}
+          {plan.status === 'LAWYER_REVIEWED' && (
+            <button onClick={accept} className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-300 via-amber-300 to-purple-500 text-black font-black text-base shadow-[0_0_30px_rgba(52,211,153,.5)] cursor-pointer">
+              👑 ACCEPT WILL — FINALIZE &amp; SEAL
             </button>
           )}
+          {plan.status === 'OFFICIALLY_REGISTERED' && <div className="p-4 rounded-3xl bg-emerald-500/15 border border-emerald-300/40 font-black text-emerald-200">👑 Will finalized &amp; sealed. Editing shares/assets starts a new draft for lawyer review.</div>}
         </div>
       )}
 
-      {/* TAB 6: HISTORY */}
-      {activeTab === 'HISTORY' && (
-        <div className="p-5 rounded-3xl border border-white/10 bg-black/50 space-y-3 shadow-xl">
-          <h2 className="text-xs font-black text-amber-400 uppercase flex items-center gap-2">
-            <History className="w-4 h-4" />
-            Will & Estate Permanence Log
-          </h2>
-
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-            {historyList.length === 0 ? (
-              <p className="text-xs text-gray-400 italic">No edits recorded yet.</p>
-            ) : (
-              historyList.map((item, idx) => (
-                <div key={idx} className="p-2.5 rounded-2xl bg-black/60 border border-white/5 text-xs text-gray-300 font-bold flex justify-between items-center">
-                  <span>{item.event}</span>
-                  <span className="text-[10px] text-amber-400 font-black">Week {item.week}</span>
-                </div>
-              ))
-            )}
+      {tab === 'TRUST' && (
+        <div className="space-y-3 text-xs">
+          <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-2">
+            <b className="text-purple-200">🏛️ FAMILY TRUST &amp; FOUNDATION</b>
+            <p>Trust <b className="text-emerald-300">{formatHugeMoney(plan.trustFundBalance || 0)}</b> · Foundation <b className="text-emerald-300">{formatHugeMoney(plan.foundationBalance || 0)}</b> (impact {Math.round(plan.foundationImpactScore || 0)})</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => contribute('trust', Math.min(100000, player.money))} className="py-2.5 rounded-xl bg-purple-500/25 border border-purple-300/50 font-black cursor-pointer">FUND TRUST $100K</button>
+              <button onClick={() => contribute('foundation', Math.min(100000, player.money))} className="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-300/50 font-black cursor-pointer">FUND FOUNDATION $100K</button>
+            </div>
+          </div>
+          <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-1">
+            <b className="text-purple-200">⚖️ PROBATE OUTLOOK</b>
+            <p>Registered will: {probate.registered ? '✅' : '❌'} · Trust shield: {probate.trustShield ? '✅' : '❌'}</p>
+            <p>Probate ≈ <b>{probate.weeks} weeks</b>, cost ≈ <b className="text-rose-300">{formatHugeMoney(probate.cost)}</b> ({probate.costPct}% of estate)</p>
+            <p>Estate tax est. {formatHugeMoney(assess.estateTaxEstimate)} · Dispute risk {assess.disputeRiskPct}%{plan.discrepanciesIgnored ? ' (raised — lawyer notes ignored)' : ''} · Probate risk {assess.probateRiskPct}%</p>
+            <p className="text-purple-300">No finalized will + several kids = property fight at succession. Finalized will + trust = fast, cheap, no fight.</p>
+          </div>
+          <div className="p-4 rounded-3xl bg-black/50 border border-white/10 space-y-1">
+            <b className="text-purple-200">📜 WILL HISTORY</b>
+            {(plan.willHistory || []).length === 0 && <p className="italic text-purple-300">No edits yet.</p>}
+            {(plan.willHistory || []).slice(0, 12).map((h, i) => <p key={i} className="text-purple-100">Week {h.week}: {h.event}</p>)}
           </div>
         </div>
       )}

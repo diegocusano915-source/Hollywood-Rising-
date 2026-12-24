@@ -747,23 +747,7 @@ export const RelationshipsModal: React.FC = () => {
                   {(partner.children || []).length > 0 && (
                     <div className="space-y-1.5 pt-1">
                       <b className="text-[8px] font-black text-gray-400 block">📜 WILL {player.dynasty?.willFinalized ? '— FINALIZED ✓' : '— NOT FINALIZED (kids may fight over property)'}</b>
-                      <select value={heirId || player.dynasty?.heirChildId || ''} onChange={(e) => setHeirId(e.target.value)} className="w-full p-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-[9px] font-bold">
-                        <option value="">Choose heir…</option>
-                        {(partner.children || []).map((c) => <option key={c.id} value={c.id}>{c.name} (age {c.age})</option>)}
-                      </select>
-                      <label className="flex items-center gap-2 text-[8.5px] text-gray-300 cursor-pointer">
-                        <input type="checkbox" checked={equalShares} onChange={(e) => setEqualShares(e.target.checked)} className="accent-amber-400" />
-                        Equal shares for all kids {equalShares ? '' : '(heir gets 60%, rest split)'}
-                      </label>
-                      <button onClick={() => {
-                        const kids = partner.children || [];
-                        const heir = heirId || player.dynasty?.heirChildId || kids[0]?.id;
-                        const shares: Record<string, number> = {};
-                        kids.forEach((c) => { shares[c.id] = equalShares ? 100 / kids.length : (c.id === heir ? 60 : 40 / Math.max(1, kids.length - 1)); });
-                        const res = RelationshipEngine.finalizeWill(player, heir, shares);
-                        showFb(res.message, res.success);
-                        if (res.success && res.updatedPlayer) updateSave({ ...saveData, player: { ...saveData.player, ...res.updatedPlayer } });
-                      }} className="w-full py-2.5 rounded-lg bg-amber-400 text-black text-[9px] font-black cursor-pointer">FINALIZE WILL WITH LAWYER ($5,000)</button>
+                      <p className="text-[8.5px] text-gray-300">Share % per child (or Auto-Share equal), assign houses/fleet/stocks, and let the family lawyer review it in <b className="text-amber-300">Network → Estate Planning</b>. Accept the will there to finalize — no probate fight.</p>
                       <p className="text-[7px] text-gray-600">When your time comes, your heir takes over the family tree and continues the dynasty.</p>
                     </div>
                   )}
