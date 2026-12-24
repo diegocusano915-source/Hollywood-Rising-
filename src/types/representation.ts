@@ -228,7 +228,19 @@ export interface FanClubState {
   projects?: { id: string; kind: 'CHARITY' | 'BILLBOARD' | 'SCREENING'; title: string; goal: number; raised: number; weeksLeft: number; totalWeeks: number; status: 'ACTIVE' | 'COMPLETED' | 'FAILED'; startedAbsWeek: number }[];
   conventions?: { name: string; absWeek: number; attendance: number; revenue: number; cost: number; profit: number }[];
   presaleBoostPct?: number; totalDuesEarned?: number; totalPerkCosts?: number;
+  // Roadmap 4 #5: libraries, demands, polls, drops, leaderboard, rival clubs
+  library?: FanLibraryItem[]; demands?: FanDemand[]; polls?: FanPoll[];
+  drops?: FanDrop[]; leaderboard?: FanLeader[]; rivalClubs?: RivalFanClub[];
+  battles?: FanBattle[]; clubScore?: number; totalLaunchRevenue?: number;
+  demandsDone?: number; demandsIgnored?: number; lastTickAbsWeek?: number;
 }
+export interface FanLibraryItem { id:string; kind:'PHOTO'|'VIDEO'|'FILM'|'BEHIND'|'ART'; title:string; absWeek:number; views:number; likes:number; revenue:number }
+export interface FanDemand { id:string; kind:string; title:string; detail:string; createdAbsWeek:number; deadlineAbsWeek:number; status:'PENDING'|'DONE'|'IGNORED'|'EXPIRED'; cost:number; fanReward:number; fanPenalty:number; moneyReward:number }
+export interface FanPoll { id:string; question:string; options:{label:string;votes:number}[]; status:'OPEN'|'CLOSED'; createdAbsWeek:number; endsAbsWeek:number; endorsed?:number }
+export interface FanDrop { id:string; kind:'MERCH'|'TICKETS'|'EXCLUSIVE'|'FUNDRAISER'|'QNA'; title:string; price:number; cost:number; unitsSold:number; revenue:number; weeksLeft:number; status:'LIVE'|'ENDED'; createdAbsWeek:number }
+export interface FanLeader { name:string; gender:string; portrait:string; tier:FanClubTierId; points:number }
+export interface RivalFanClub { id:string; name:string; star:string; members:number; heat:number; wins:number; losses:number }
+export interface FanBattle { id:string; rival:string; absWeek:number; won:boolean; prize:number; fansDelta:number; headline:string }
 
 // 7. MERCHANDISE
 export type MerchProductCategory = 'Shirts' | 'Hoodies' | 'Caps' | 'Posters' | 'Accessories' | 'Movie Memorabilia';

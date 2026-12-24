@@ -354,8 +354,9 @@ export class RepresentationService {
         scandalSeverity: activeScandal ? activeScandal.severity : null,
         reputation: state.reputation.publicReputation,
       });
-      weeklyEarnings += tick.dues;
+      weeklyEarnings += tick.dues + (tick.launchRevenue || 0);
       weeklyExpenses += tick.perkCosts;
+      if (tick.fanDelta) player.fans = Math.max(0, (player.fans || 0) + tick.fanDelta);
       notifications.push(...tick.notifications);
       if (freshRelease && releasedMovies?.length) {
         const latest = releasedMovies[0];
