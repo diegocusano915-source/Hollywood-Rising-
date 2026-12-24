@@ -54,6 +54,7 @@ import { loadAcqState, saveAcqState, processAcquisitionsWeek } from '../services
 import { loadStreamingState, saveStreamingState, processStreamingRoyaltiesWeek, processBidsWeekly, processNpcLicensingWeek, drainNpcSigningBonuses } from '../services/streamingEngine';
 import { RepresentationService } from '../services/representationService';
 import { backendAudit, commissionSplit, normalizeAgentCommission, normalizeManagerCommission, agentPitchPlan, weeklyTeamReview, proratedBreachPenalty, seededRng as repSeededRng } from '../services/representationRealisticService';
+import { processTeamWeek, capContractWeeks } from '../services/representationTeamEngine';
 import { ExclusivityService } from '../services/exclusivityService';
 import { LockCategory } from '../types/exclusivity';
 import { LivingWorldService, processFilmingLocationsWeek } from '../services/livingWorldService';
@@ -1508,14 +1509,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, message: 'You already have a signed talent agent. Terminate that contract first.' };
     }
 
-    const contractWeeks = agent.contractLengthWeeks || 52;
+    const contractWeeks = capContractWeeks(agent.contractLengthWeeks); // max 4 years
     const signedAgent: AgentInfo = {
       ...agent,
       signed: true,
+      contractLengthWeeks: contractWeeks,
       weeksRemaining: contractWeeks,
       signedWeek: saveData.player.dateWeek,
       signedYear: saveData.player.dateYear,
-      lastPitchWeek: 0,
+      lastPitchWeek: 0, offers: [], reports: [],
       commissionPercent: normalizeAgentCommission(agent.commissionPercent),
     };
 
@@ -1569,7 +1571,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, message: 'You already have a signed personal manager. Terminate that contract first.' };
     }
 
-    const contractWeeks = manager.contractLengthWeeks || 52;
+    const contractWeeks = capContractWeeks(manager.contractLengthWeeks); // max 4 years
     // Real managers take 10-15% commission and NO salary — they eat when you eat.
     const yearly = 0;
     const totalCost = 0;
@@ -1582,7 +1584,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         manager: {
           ...manager,
           signed: true,
-          weeksRemaining: contractWeeks,
+          contractLengthWeeks: contractWeeks,
+          weeksRemaining: contractWeeks, offers: [], reports: [],
           signedWeek: saveData.player.dateWeek,
           signedYear: saveData.player.dateYear,
           commissionPercent: normalizeManagerCommission(manager.commissionPercent, manager.tier || 1),
@@ -1861,6 +1864,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...p.representation,
           manager: { ...p.representation.manager, weeksRemaining: newWeeks },
         };
+      }
+    }
+
+    // Roadmap 4 #8 — agent/manager real weekly work: offers + reports (once)
+    {
+      const absW = newYear * 52 + newWeek;
+      if (p.representation?.agent?.signed) {
+        const r = processTeamWeek('agent', p.representation.agent, absW, p.fameXp || 0);
+        p.representation = { ...p.representation, agent: r.person };
+        r.logs.forEach((l) => repContracts.push(l));
+      }
+      if (p.representation?.manager?.signed) {
+        const r = processTeamWeek('manager', p.representation.manager, absW, p.fameXp || 0);
+        p.representation = { ...p.representation, manager: r.person };
+        r.logs.forEach((l) => repContracts.push(l));
       }
     }
 
@@ -3736,11 +3754,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      // Always show baseline activity
-      if (mgrActivity.length === 0) {
-        mgrActivity.push('📋 Reviewing your contracts and pitching studios on your behalf');
-      }
-      signedMgr.activity = mgrActivity;
+      // Roadmap 4 #8: no baseline filler — engine report is the activity;
+      // only prepend real money events from this week.
+      signedMgr.activity = [...mgrActivity, ...((signedMgr as any).activity || [])].slice(0, 4);
       signedMgr.totalCommissionEarned = signedMgr.totalCommissionEarned || 0;
       p.representation = { ...p.representation, manager: signedMgr };
     }

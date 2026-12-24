@@ -85,6 +85,7 @@ export interface AgentInfo {
   signedWeek?: number;
   signedYear?: number;
   lastPitchWeek?: number;
+  offers?: any[]; reports?: any[]; activity?: string[]; totalOffersSourced?: number; totalDealsSourced?: number; totalCommissionEarned?: number; lastTeamWeek?: number; gender?: string;
 }
 
 export interface ManagerInfo {
@@ -111,6 +112,7 @@ export interface ManagerInfo {
   activity?: string[];
   totalDealsSourced?: number;
   totalCommissionEarned?: number;
+  offers?: any[]; reports?: any[]; totalOffersSourced?: number; lastTeamWeek?: number; gender?: string;
 }
 
 export interface PlayerRepresentation {
