@@ -75,6 +75,7 @@ export interface StockCompany {
   status: string;
   weeksSinceListing?: number;
   weakStreak?: number;
+  delistWarning?: boolean;
   listedWeek?: number;
   listedYear?: number;
   institutionalOwnershipPct?: number;
@@ -326,14 +327,30 @@ function ensureStudioSlates(stocks: StockCompany[], week: number, year: number):
 
 const LOCAL_STORAGE_KEY = 'HOLLYWOOD_RISING_MARKET_ENGINE_V2';
 
+/** Roadmap 4 #10 — Peter: coins launch/delist every 10-15 weeks, studios similar. */
+export const LISTING_CADENCE_MIN = 10;
+export const LISTING_CADENCE_MAX = 15;
+export function nextListingWeek(absWeek: number, rng: () => number = Math.random): number {
+  return absWeek + LISTING_CADENCE_MIN + Math.floor(rng() * (LISTING_CADENCE_MAX - LISTING_CADENCE_MIN + 1));
+}
+/** Twisted-name migration for saves created before Roadmap 4 #10. */
+export const TWISTED_STOCK_NAMES: Record<string, { name: string; ticker: string }> = {
+  disney: { name: 'Dizney Kingdom Co', ticker: 'DIZ' },
+  netflix: { name: 'Netflicks Inc', ticker: 'NFLK' },
+  wbd: { name: 'Warner Broz Discovery', ticker: 'WBZ' },
+  paramount: { name: 'Paramountain Global', ticker: 'PRMT' },
+  sony: { name: 'Sonyx Group Corp', ticker: 'SNYX' },
+  a24: { name: 'A25 Indie Films Inc', ticker: 'A25' },
+};
+
 // INITIAL GROUNDED STOCK LIST
 const INITIAL_STOCKS: StockCompany[] = [
   {
     id: 'disney',
-    name: 'Walt Disney Co',
-    ticker: 'DIS',
+    name: 'Dizney Kingdom Co',
+    ticker: 'DIZ',
     industry: 'Entertainment Conglomerate',
-    ceo: 'Bob Iger',
+    ceo: 'Rob Tiger',
     logo: '🎬',
     sharePrice: 112.45,
     prevPrice: 110.0,
@@ -370,10 +387,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'netflix',
-    name: 'Netflix Inc',
-    ticker: 'NFLX',
+    name: 'Netflicks Inc',
+    ticker: 'NFLK',
     industry: 'Streaming Giant',
-    ceo: 'Ted Sarandos & Greg Peters',
+    ceo: 'Ned Sarandon & Gregg Peters',
     logo: '🔴',
     sharePrice: 685.1,
     prevPrice: 693.4,
@@ -410,10 +427,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'wbd',
-    name: 'Warner Bros. Discovery',
-    ticker: 'WBD',
+    name: 'Warner Broz Discovery',
+    ticker: 'WBZ',
     industry: 'Studio & Cable Media',
-    ceo: 'David Zaslav',
+    ceo: 'Davis Zaslow',
     logo: '🛡️',
     sharePrice: 8.25,
     prevPrice: 8.1,
@@ -450,10 +467,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'paramount',
-    name: 'Paramount Global',
-    ticker: 'PARA',
+    name: 'Paramountain Global',
+    ticker: 'PRMT',
     industry: 'Film & TV Studio',
-    ceo: 'David Ellison (Skydance)',
+    ceo: 'Davis Elliston (Skydanse)',
     logo: '🏔️',
     sharePrice: 11.8,
     prevPrice: 11.2,
@@ -490,10 +507,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'sony',
-    name: 'Sony Group Corp',
-    ticker: 'SONY',
+    name: 'Sonyx Group Corp',
+    ticker: 'SNYX',
     industry: 'Entertainment & Gaming',
-    ceo: 'Kenichiro Yoshida',
+    ceo: 'Kenji Yoshino',
     logo: '🎮',
     sharePrice: 88.5,
     prevPrice: 86.2,
@@ -530,10 +547,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'a24',
-    name: 'A24 Indie Films Inc',
-    ticker: 'A24',
+    name: 'A25 Indie Films Inc',
+    ticker: 'A25',
     industry: 'Independent Cinema',
-    ceo: 'Daniel Katz & David Fenkel',
+    ceo: 'Daniel Katzman & Davis Fenkel',
     logo: '👁️',
     sharePrice: 42.0,
     prevPrice: 40.5,
@@ -570,10 +587,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'nvda',
-    name: 'Nvidia AI Systems',
-    ticker: 'NVDA',
+    name: 'Nvidya AI Systems',
+    ticker: 'NVDY',
     industry: 'Artificial Intelligence & Visual Tech',
-    ceo: 'Jensen Huang',
+    ceo: 'Jensen Hwang',
     logo: '⚡',
     sharePrice: 125.0,
     prevPrice: 120.5,
@@ -610,10 +627,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'amc',
-    name: 'AMC Entertainment',
-    ticker: 'AMC',
+    name: 'AMSee Entertainment',
+    ticker: 'AMSE',
     industry: 'Retail & Cinema Chains',
-    ceo: 'Adam Aron',
+    ceo: 'Adam Aaronson',
     logo: '🍿',
     sharePrice: 4.85,
     prevPrice: 5.0,
@@ -651,10 +668,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'universal',
-    name: 'Universal Pictures',
+    name: 'Universe Pictures',
     ticker: 'UVX',
     industry: 'Film & TV Studio',
-    ceo: 'Donna Langley',
+    ceo: 'Donna Langford',
     logo: '🌐',
     sharePrice: 62.4,
     prevPrice: 60.8,
@@ -689,10 +706,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'lionsgate',
-    name: 'Lionsgate Films',
-    ticker: 'LGF',
+    name: 'Liongate Films',
+    ticker: 'LNGT',
     industry: 'Independent Cinema',
-    ceo: 'Jon Feltheimer',
+    ceo: 'Jon Feldheimer',
     logo: '🦁',
     sharePrice: 9.7,
     prevPrice: 9.3,
@@ -727,10 +744,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'blumhouse',
-    name: 'Blumhouse Productions',
-    ticker: 'BLUM',
+    name: 'Blumhaus Productions',
+    ticker: 'BLMH',
     industry: 'Independent Cinema',
-    ceo: 'Jason Blum',
+    ceo: 'Jason Blume',
     logo: '👻',
     sharePrice: 17.3,
     prevPrice: 15.9,
@@ -765,10 +782,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'legendary',
-    name: 'Legendary Entertainment',
+    name: 'Legendair Entertainment',
     ticker: 'LGND',
     industry: 'Film & TV Studio',
-    ceo: 'Josh Grode',
+    ceo: 'Josh Grodin',
     logo: '🐉',
     sharePrice: 41.8,
     prevPrice: 39.5,
@@ -803,10 +820,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'mgm',
-    name: 'Amazon MGM Studios',
-    ticker: 'AMGM',
+    name: 'Amazoon Studios',
+    ticker: 'AMZN2',
     industry: 'Streaming Giant',
-    ceo: 'Jennifer Salke',
+    ceo: 'Jennifer Salkin',
     logo: '🦁',
     sharePrice: 88.9,
     prevPrice: 87.1,
@@ -841,10 +858,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'searchlight',
-    name: 'Searchlight Pictures',
+    name: 'Searchlite Pictures',
     ticker: 'SLGT',
     industry: 'Independent Cinema',
-    ceo: 'Matthew Greenfield',
+    ceo: 'Matthew Greenfeld',
     logo: '🔎',
     sharePrice: 28.6,
     prevPrice: 27.9,
@@ -879,10 +896,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'applefilms',
-    name: 'Apple Original Films',
-    ticker: 'APLF',
+    name: 'Apfel Original Films',
+    ticker: 'APFL',
     industry: 'Streaming Giant',
-    ceo: 'Matt Dentler',
+    ceo: 'Matt Dentley',
     logo: '🍎',
     sharePrice: 214.5,
     prevPrice: 209.8,
@@ -917,10 +934,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'crunchyroll',
-    name: 'Crunchyroll Studios',
-    ticker: 'CRNY',
+    name: 'Crunchy Reel Studios',
+    ticker: 'CRRL',
     industry: 'Entertainment & Gaming',
-    ceo: 'Rahul Purini',
+    ceo: 'Rahul Purani',
     logo: '🍥',
     sharePrice: 33.2,
     prevPrice: 31.4,
@@ -955,10 +972,10 @@ const INITIAL_STOCKS: StockCompany[] = [
   },
   {
     id: 'neon',
-    name: 'NEON Films',
-    ticker: 'NEON',
+    name: 'NEONN Films',
+    ticker: 'NEONN',
     industry: 'Independent Cinema',
-    ceo: 'Tom Quinn',
+    ceo: 'Tom Quill',
     logo: '🌕',
     sharePrice: 12.1,
     prevPrice: 11.2,
@@ -1455,7 +1472,7 @@ export class MarketEngineService {
             this.state.cryptoRegime = { type: 'NEUTRAL', weeksRemaining: 6, weeksTotal: 6, strength: 1 };
           }
           if (typeof this.state.nextCryptoListingWeek !== 'number') {
-            this.state.nextCryptoListingWeek = (this.state.currentYear || 2026) * 52 + (this.state.currentWeek || 1) + 10 + Math.floor(Math.random() * 3);
+            this.state.nextCryptoListingWeek = nextListingWeek((this.state.currentYear || 2026) * 52 + (this.state.currentWeek || 1));
           }
           if (typeof this.state.pendingCryptoGains !== 'number') this.state.pendingCryptoGains = 0;
           if (typeof this.state.pendingCryptoLosses !== 'number') this.state.pendingCryptoLosses = 0;
@@ -1471,9 +1488,14 @@ export class MarketEngineService {
           });
           // ---- STUDIO MARKET MIGRATION (v4) ----
           // Legacy saves: append the new launch studios (dedup by ticker)
-          const knownTickers = new Set(this.state.stocks.map((s) => s.ticker));
+          // Roadmap 4 #10: twist real-brand names in old saves (CP), keep positions
+          for (const st of this.state.stocks) {
+            const tw = TWISTED_STOCK_NAMES[st.id];
+            if (tw) { st.name = tw.name; st.ticker = tw.ticker; }
+          }
+          const knownIds = new Set(this.state.stocks.map((s) => s.id));
           for (const st of INITIAL_STOCKS) {
-            if (!knownTickers.has(st.ticker)) {
+            if (!knownIds.has(st.id)) {
               const fresh = JSON.parse(JSON.stringify(st));
               fresh.playerSharesOwned = 0;
               fresh.playerAvgBuyPrice = 0;
@@ -1483,7 +1505,7 @@ export class MarketEngineService {
           }
           ensureStudioSlates(this.state.stocks, this.state.currentWeek || 1, this.state.currentYear || 2026);
           if (typeof this.state.nextStudioLaunchWeek !== 'number') {
-            this.state.nextStudioLaunchWeek = (this.state.currentYear || 2026) * 52 + (this.state.currentWeek || 1) + 10 + Math.floor(Math.random() * 3);
+            this.state.nextStudioLaunchWeek = nextListingWeek((this.state.currentYear || 2026) * 52 + (this.state.currentWeek || 1));
           }
           return this.state;
         }
@@ -1522,10 +1544,10 @@ export class MarketEngineService {
       ],
       cryptoRegime: { type: 'BULL', weeksRemaining: 8, weeksTotal: 8, strength: 1.1 },
       cryptoWire: [],
-      nextCryptoListingWeek: 2026 * 52 + 1 + 11,
+      nextCryptoListingWeek: 2026 * 52 + 1 + 12,
       pendingCryptoGains: 0,
       pendingCryptoLosses: 0,
-      nextStudioLaunchWeek: 2026 * 52 + 1 + 11,
+      nextStudioLaunchWeek: 2026 * 52 + 1 + 13,
       whales: FULL_WHALE_ROSTER,
       news: [
         {
@@ -1674,7 +1696,7 @@ export class MarketEngineService {
 
       // Total Change % calculation
       const calculatedChangePct = (cycleMultiplier + healthScore * 0.02 + indStrength * 0.015 + newsModifier + randomVariance) * 100;
-      const roundedChangePct = Math.round(calculatedChangePct * 100) / 100;
+      const roundedChangePct = Math.max(-25, Math.min(25, Math.round(calculatedChangePct * 100) / 100));
 
       const prevPrice = stock.sharePrice;
       const newPrice = Math.max(0.1, Math.round(prevPrice * (1 + roundedChangePct / 100) * 100) / 100);
@@ -1708,7 +1730,7 @@ export class MarketEngineService {
 
     // 2b. STUDIO SLATE LIFECYCLE — real productions progress weekly; casting
     //     stages ship NPC roles to the player's callboard; releases roll box
-    //     office and move the studio's stock. New studios list every 10-12 wks.
+    //     office and move the studio's stock. New studios list every 10-15 wks.
     const studioCastingCalls: StudioCastingCall[] = [];
     const studioEvents: Array<{ kind: string; subject: string; body: string; important: boolean }> = [];
 
@@ -1834,9 +1856,9 @@ export class MarketEngineService {
       };
     });
 
-    // 2c. NEW STUDIO LAUNCH — every 10-12 weeks a new studio lists directly
+    // 2c. NEW STUDIO LAUNCH — every 10-15 weeks a new studio lists directly
     if (typeof s.nextStudioLaunchWeek !== 'number') {
-      s.nextStudioLaunchWeek = playerYear * 52 + playerWeek + 10 + Math.floor(Math.random() * 3);
+      s.nextStudioLaunchWeek = nextListingWeek(playerYear * 52 + playerWeek);
     }
     if (playerYear * 52 + playerWeek >= s.nextStudioLaunchWeek) {
       const fresh = generateEndlessStudio(new Set(s.stocks.map((x) => x.ticker))) as StockCompany;
@@ -1861,7 +1883,27 @@ export class MarketEngineService {
         body: `A new studio just listed on Wall Street West.\n\n• ${fresh.name} (${fresh.ticker})\n• Industry: ${fresh.industry}\n• Share price: $${fresh.sharePrice}\n• Market cap: $${capM}M\n• CEO: ${fresh.ceo}\n\n${fresh.history}\n\nThe studio already has ${fresh.slate.length} productions in its pipeline — its casting calls will appear on your Callboard. Shares are tradable now.`,
         important: false,
       });
-      s.nextStudioLaunchWeek = playerYear * 52 + playerWeek + 10 + Math.floor(Math.random() * 3);
+      // Roadmap 4 #10 ROTATION (studios similar to coins): weakest seasoned
+      // public studio gets a delist warning; still weakest next cycle it is
+      // acquired/delisted and shareholders are paid a 25% premium for real.
+      const seasoned = s.stocks.filter((x) => x.status === 'Public' && x.id !== fresh.id && (x.weeksSinceListing || 0) >= 10);
+      if (seasoned.length > 8) {
+        const health = (x: StockCompany) => (x.slateHealth ?? 60) + (x.changePct || 0) + Math.log10(Math.max(1, x.marketCap)) - (x.weakStreak || 0) * 8;
+        const weakest = [...seasoned].sort((a, b) => health(a) - health(b))[0];
+        if (weakest.delistWarning) {
+          const payout = Math.floor((weakest.playerSharesOwned || 0) * weakest.sharePrice * 1.25);
+          if (payout > 0) (s as any)._delistPayouts = ((s as any)._delistPayouts || 0) + payout;
+          weakest.status = 'Acquired';
+          weakest.playerSharesOwned = 0;
+          weakest.news = [`${weakest.name} (${weakest.ticker}) acquired in the exchange rotation — shareholders paid a 25% premium.`, ...(weakest.news || [])].slice(0, 5);
+          headlineNews.push(`🤝 STUDIO DELISTED: ${weakest.name} (${weakest.ticker}) acquired after two weak cycles${payout > 0 ? ` — your shares paid out $${payout.toLocaleString()} at a 25% premium` : ''}.`);
+          studioEvents.push({ kind: 'STUDIO_DELISTED', subject: `🤝 ${weakest.name} acquired — delisted from Wall Street West`, body: `${weakest.name} (${weakest.ticker}) was the weakest seasoned studio for two listing cycles and has been acquired and delisted.${payout > 0 ? `\n\nYour shares were bought out at a 25% premium: $${payout.toLocaleString()} credited to your bank.` : ''}`, important: payout > 0 });
+        } else {
+          weakest.delistWarning = true;
+          headlineNews.push(`STUDIO DELIST REVIEW: ${weakest.name} (${weakest.ticker}) is the weakest seasoned studio — recover by the next listing cycle or face acquisition.`);
+        }
+      }
+      s.nextStudioLaunchWeek = nextListingWeek(playerYear * 52 + playerWeek);
     }
 
     // 3. PROCESS CRYPTOCURRENCY MARKET — LIVING MARKET EDITION
@@ -1996,7 +2038,7 @@ export class MarketEngineService {
         else { changePct -= 50 + Math.random() * 50; eventLabel = 'RUG PULL ATTEMPT — team wallets moving'; }
       }
 
-      changePct = Math.round(changePct * 100) / 100;
+      changePct = Math.max(-85, Math.min(180, Math.round(changePct * 100) / 100));
       const prevPrice = coin.price;
       const newPrice = Math.max(0.000001, Math.round(prevPrice * (1 + changePct / 100) * 1000000) / 1000000);
       const newMarketCap = Math.round(newPrice * coin.circulatingSupply);
@@ -2113,9 +2155,9 @@ export class MarketEngineService {
       s.playerCoinPrevRank = myRank;
     }
 
-    // ---- 3c. NEW LISTINGS — every 10-12 weeks, GOOD market caps ----
+    // ---- 3c. NEW LISTINGS — every 10-15 weeks, GOOD market caps ----
     if (typeof s.nextCryptoListingWeek !== 'number') {
-      s.nextCryptoListingWeek = playerYear * 52 + playerWeek + 10 + Math.floor(Math.random() * 3);
+      s.nextCryptoListingWeek = nextListingWeek(playerYear * 52 + playerWeek);
     }
     if (playerYear * 52 + playerWeek >= s.nextCryptoListingWeek) {
       const freshCoins = generateCoinBatch(1 + Math.floor(Math.random() * 2), 40000000, 350000000, s.cryptoCoins, playerWeek, playerYear);
@@ -2130,8 +2172,29 @@ export class MarketEngineService {
           important: false,
         });
       }
-      // schedule the next listing 10-12 weeks out
-      s.nextCryptoListingWeek = playerYear * 52 + playerWeek + 10 + Math.floor(Math.random() * 3);
+      // Roadmap 4 #10 ROTATION: every 10-15 week listing cycle the weakest
+      // seasoned coin faces delist review; still weakest next cycle = removed
+      // with holder payout at a 40% discount (same terms as health delists).
+      const eligible = s.cryptoCoins.filter((c) => (c.status === 'Active') && !c.isMyCoin && (c.weeksSinceListing || 0) >= 10 && !freshCoins.some((f) => f.id === c.id));
+      if (eligible.length > 8) {
+        const health = (c: CryptoCoin) => (c.change7d || 0) + (c.communityStrength || 0) * 0.4 + Math.log10(Math.max(1, c.marketCap)) * 2;
+        const weakest = [...eligible].sort((a, b) => health(a) - health(b))[0];
+        if (weakest.delistWarning) {
+          const payout = Math.floor((weakest.playerHoldings || 0) * weakest.price * 0.6);
+          if (payout > 0) (s as any)._delistPayouts = ((s as any)._delistPayouts || 0) + payout;
+          weakest.status = 'Delisted';
+          s.cryptoCoins = s.cryptoCoins.filter((c) => c.id !== weakest.id);
+          pushWire({ kind: 'DELISTED', symbol: weakest.symbol, title: `${weakest.name} DELISTED in exchange rotation`, sub: `Weakest coin two cycles running${payout > 0 ? ` · your holdings force-sold, $${payout.toLocaleString()} credited` : ''}` });
+          headlineNews.push(`DELISTED: $${weakest.symbol} (${weakest.name}) removed in the 10-15 week exchange rotation.`);
+          cryptoEvents.push({ kind: 'DELISTED', subject: `❌ DELISTED: ${weakest.name} (${weakest.symbol}) — rotation removal`, body: `${weakest.name} was the weakest seasoned coin on the Star Exchange for two listing cycles and has been removed to make room for new listings.${payout > 0 ? `\n\nYour holdings were auto-liquidated at a 40% discount. Proceeds credited: $${payout.toLocaleString()}` : ''}`, important: payout > 0 });
+        } else {
+          weakest.delistWarning = true;
+          pushWire({ kind: 'DELIST_VOTE', symbol: weakest.symbol, title: `${weakest.name} under delist review`, sub: 'Weakest seasoned coin this cycle · recover by next listing or be removed' });
+          headlineNews.push(`DELIST REVIEW: $${weakest.symbol} (${weakest.name}) is the weakest seasoned coin — recover by the next listing cycle or face removal.`);
+        }
+      }
+      // schedule the next listing 10-15 weeks out
+      s.nextCryptoListingWeek = nextListingWeek(playerYear * 52 + playerWeek);
     }
 
     s.cryptoWire = wire;
@@ -2308,7 +2371,7 @@ export class MarketEngineService {
     }
 
     // (Crypto listings are handled by the living market section above —
-    // every 10-12 weeks with real market caps, wire events and inbox alerts)
+    // every 10-15 weeks with real market caps, wire events and inbox alerts)
 
     // ENDLESS MARKET (v2): infinite stock bankruptcies, acquisitions
     try {
@@ -3181,6 +3244,8 @@ export function processEndlessMarket(s: any, playerWeek: number, playerYear: num
     const bankrupt = st.weakStreak >= 6 && (st.debt || 0) > (st.revenue || 1) * 6;
     if (bankrupt) {
       st.status = 'Bankrupt';
+      if ((st.playerSharesOwned || 0) > 0) news.push(`💥 Your ${st.playerSharesOwned} ${st.ticker} shares are wiped out in the bankruptcy.`);
+      st.playerSharesOwned = 0;
       st.news = `${st.name} (${st.ticker}) declares BANKRUPTCY. Shareholders wiped out.`;
       news.push(`💥 BANKRUPT: ${st.name} (${st.ticker}) collapsed under massive debt. Stock is worthless.`);
     }
@@ -3195,6 +3260,9 @@ export function processEndlessMarket(s: any, playerWeek: number, playerYear: num
     if (acquirers.length > 0 && Math.random() < 0.5) {
       const acquirer = acquirers[Math.floor(Math.random() * acquirers.length)];
       target.status = 'Acquired';
+      const payout = Math.floor((target.playerSharesOwned || 0) * (target.sharePrice || 0) * 1.25);
+      if (payout > 0) { (s as any)._delistPayouts = ((s as any)._delistPayouts || 0) + payout; news.push(`💵 Your ${target.ticker} shares paid out $${payout.toLocaleString()} at a 25% acquisition premium.`); }
+      target.playerSharesOwned = 0;
       target.news = `${target.name} (${target.ticker}) acquired by ${acquirer.name} — shareholders paid a 25% premium.`;
       news.push(`🤝 ACQUISITION: ${acquirer.name} (${acquirer.ticker}) acquired ${target.name} (${target.ticker})!`);
     }

@@ -3,12 +3,13 @@
  * Terminal-style studio exchange. Studios are REAL production engines:
  * live slates progress weekly, casting stages ship NPC roles to the
  * Callboard, releases roll box office and move the stock, and new studios
- * list every 10-12 weeks. Player can buy/sell shares in all of them.
+ * list every 10-15 weeks. Player can buy/sell shares in all of them.
  */
 
 import React, { useState, useEffect } from 'react';
 import { useGame } from '../../context/GameContext';
 import { ArrowLeft, Search } from 'lucide-react';
+import { studioRankings, studioWarEvents, fameTierLabel, poachCost, resolveStudioWar } from '../../services/studioRankingsEngine';
 import {
   MarketEngineService,
   StockCompany,
@@ -75,7 +76,7 @@ export const StarStocksView: React.FC<StarStocksViewProps> = ({ onBack }) => {
   const { player, persistNow } = useGame();
 
   const [marketState, setMarketState] = useState<EconomyMarketState>(() => MarketEngineService.getMarketState());
-  const [activeTab, setActiveTab] = useState<'MARKET' | 'LAUNCHES' | 'PORTFOLIO' | 'TX'>('MARKET');
+  const [activeTab, setActiveTab] = useState<'MARKET' | 'RANKINGS' | 'LAUNCHES' | 'PORTFOLIO' | 'TX'>('MARKET');
   const [selected, setSelected] = useState<StockCompany | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<'SLATE' | 'GAINERS' | 'LOSERS' | 'CAP' | 'NEW'>('SLATE');
@@ -154,6 +155,27 @@ export const StarStocksView: React.FC<StarStocksViewProps> = ({ onBack }) => {
     .sort((a, b) => (a.weeksSinceListing || 0) - (b.weeksSinceListing || 0))
     .slice(0, 5);
   const stockTxs = marketState.transactions.filter((t) => t.assetType === 'STOCK' || t.assetType === 'IPO').slice(0, 30);
+  const absWeek = player.dateYear * 52 + player.dateWeek;
+  const league = studioRankings(absWeek);
+  const warEvents = studioWarEvents(absWeek);
+  const [warDone, setWarDone] = useState<string>(() => { try { return localStorage.getItem('HR_STUDIO_WAR_WEEK') || ''; } catch { return ''; } });
+  const declareWar = (st: typeof league[number]) => {
+    if (warDone === String(absWeek)) { showFb('⚔️ One studio war per week — next week, next rival.'); return; }
+    const res = resolveStudioWar(player.fameXp || 0, st, absWeek);
+    player.fameXp = Math.max(0, (player.fameXp || 0) + res.fameDelta);
+    player.fans = Math.max(0, (player.fans || 0) + res.fansDelta);
+    try { localStorage.setItem('HR_STUDIO_WAR_WEEK', String(absWeek)); } catch {}
+    setWarDone(String(absWeek)); persistNow(); showFb(res.message);
+  };
+  const poach = (st: typeof league[number]) => {
+    const cost = poachCost(st.tier);
+    if (player.money < cost) { showFb(`❌ Poaching ${st.name}'s top talent costs $${(cost / 1e6).toFixed(1)}M.`); return; }
+    player.money -= cost;
+    const fameGain = st.tier === 'MAJOR' ? 10 : st.tier === 'MINI_MAJOR' ? 6 : 3;
+    player.fameXp = (player.fameXp || 0) + fameGain;
+    player.fans = (player.fans || 0) + fameGain * 900;
+    persistNow(); showFb(`🎯 Poached ${st.name}'s head of production for $${(cost / 1e6).toFixed(1)}M — +${fameGain} fame, +${(fameGain * 900).toLocaleString()} fans.`);
+  };
 
   return (
     <div className="min-h-screen w-full flex flex-col p-3 sm:p-5 select-none overflow-y-auto pb-28 space-y-3" style={{ backgroundColor: '#050608' }}>
@@ -337,7 +359,7 @@ export const StarStocksView: React.FC<StarStocksViewProps> = ({ onBack }) => {
 
             {/* tabs */}
             <div className="flex gap-1.5 px-3 pb-3 overflow-x-auto">
-              {([['MARKET', 'Market', stocks.length], ['LAUNCHES', 'Launches', upcomingIpos.length + recentListings.length], ['PORTFOLIO', 'Portfolio', positions.length], ['TX', 'History', stockTxs.length]] as const).map(([id, label, n]) => (
+              {([['MARKET', 'Market', stocks.length], ['RANKINGS', '🏆 50 Studios', 50], ['LAUNCHES', 'Launches', upcomingIpos.length + recentListings.length], ['PORTFOLIO', 'Portfolio', positions.length], ['TX', 'History', stockTxs.length]] as const).map(([id, label, n]) => (
                 <button key={id} onClick={() => setActiveTab(id)}
                   className={`px-3.5 py-2 rounded-lg text-[10px] font-black whitespace-nowrap cursor-pointer ${activeTab === id ? 'bg-[#f0b90b] text-[#1a1206]' : 'bg-[#080a0e] text-[#8b96a8] border border-[#161b24]'}`}>
                   {label}{n > 0 ? ` (${n})` : ''}
@@ -399,13 +421,57 @@ export const StarStocksView: React.FC<StarStocksViewProps> = ({ onBack }) => {
             </>
           )}
 
+          {/* RANKINGS TAB — 50 NPC studios competition */}
+          {activeTab === 'RANKINGS' && (
+            <div className="space-y-3">
+              <div className="rounded-2xl p-4 border border-amber-400/40" style={{ background: 'radial-gradient(circle at top, rgba(240,185,11,.35), transparent 55%), linear-gradient(180deg,#1a1206,#050608)' }}>
+                <b className="text-sm text-white block">🏆✨ 50 NPC STUDIOS — COMPETITION LEAGUE</b>
+                <span className="text-[10px] text-amber-200/90 font-mono">Fame · slate · box-office momentum · fans · awards — table moves every End Week. Declare war or poach talent.</span>
+                <div className="grid grid-cols-3 gap-1.5 mt-3 text-center">
+                  <div className="bg-black/50 border border-amber-400/30 rounded-lg py-2"><span className="text-[7px] text-amber-200/70 block">👑 #1 STUDIO</span><b className="text-[10px] text-white">{league[0].name}</b></div>
+                  <div className="bg-black/50 border border-amber-400/30 rounded-lg py-2"><span className="text-[7px] text-amber-200/70 block">⭐ TOP FAME</span><b className="text-[10px] text-white">{Math.max(...league.map((x) => x.fame))}/1000</b></div>
+                  <div className="bg-black/50 border border-amber-400/30 rounded-lg py-2"><span className="text-[7px] text-amber-200/70 block">⚔️ YOUR FAME</span><b className="text-[10px] text-white">{player.fameXp || 0} XP</b></div>
+                </div>
+              </div>
+              <div className="rounded-2xl border border-[#161b24] bg-[#0b0d12] p-3 space-y-2">
+                <b className="text-[10px] tracking-[1.5px] text-[#8b96a8]">🗞️ STUDIO WARS WIRE — THIS WEEK</b>
+                {warEvents.map((e) => (
+                  <div key={e.kind} className="bg-[#0e1118] border border-[#161b24] rounded-lg px-3 py-2.5">
+                    <b className="text-[11px] text-gray-100 block">{e.icon} {e.title}</b>
+                    <span className="text-[9.5px] text-[#8b96a8]">{e.body}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="rounded-2xl border border-[#161b24] bg-[#0b0d12] overflow-hidden">
+                {league.map((st) => (
+                  <div key={st.id} className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[#12161e] last:border-b-0">
+                    <b className={`w-8 text-center font-mono text-[12px] shrink-0 ${st.rank === 1 ? 'text-[#f0b90b]' : st.rank <= 3 ? 'text-amber-200' : 'text-[#59616e]'}`}>#{st.rank}</b>
+                    <div className="flex-1 min-w-0">
+                      <b className="text-[11.5px] text-gray-100 block truncate">{st.name} <span className="text-[7px] font-black text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded px-1.5 py-0.5 align-middle">{st.tier.replace('_', ' ')}</span></b>
+                      <span className="text-[8px] text-[#59616e] font-mono block truncate">CEO {st.ceo} · {fameTierLabel(st.fame)} · slate {st.slateStrength} · {st.fansM}M fans · {st.awards} awards</span>
+                      <span className="text-[8px] text-[#8b96a8] block truncate">{st.headline}</span>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <b className="text-[11px] font-mono text-gray-100 block">⭐{st.fame}</b>
+                      <span className={`text-[9px] font-black font-mono ${st.movement > 0 ? 'text-[#2ecc8f]' : st.movement < 0 ? 'text-[#f6465d]' : 'text-[#59616e]'}`}>{st.movement > 0 ? `▲${st.movement}` : st.movement < 0 ? `▼${-st.movement}` : '—'}</span>
+                    </div>
+                    <div className="flex flex-col gap-1 shrink-0">
+                      <button onClick={() => declareWar(st)} className="px-2 py-1 rounded-md text-[8px] font-black bg-rose-500/15 border border-rose-400/40 text-rose-200 cursor-pointer">⚔️ WAR</button>
+                      <button onClick={() => poach(st)} className="px-2 py-1 rounded-md text-[8px] font-black bg-sky-500/15 border border-sky-400/40 text-sky-200 cursor-pointer">🎯 ${(poachCost(st.tier) / 1e6).toFixed(1)}M</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* LAUNCHES TAB */}
           {activeTab === 'LAUNCHES' && (
             <div className="rounded-2xl border border-[#161b24] bg-[#0b0d12] p-4 space-y-4">
               <div>
                 <div className="flex justify-between items-center mb-2">
                   <b className="text-[10px] tracking-[1.5px] text-[#8b96a8]">🚀 IPO RUNWAY</b>
-                  <span className="text-[8px] text-[#59616e] font-mono">NEW STUDIOS EVERY 10-12 WKS</span>
+                  <span className="text-[8px] text-[#59616e] font-mono">NEW STUDIOS EVERY 10-15 WKS · WEAKEST DELISTED</span>
                 </div>
                 {upcomingIpos.length === 0 ? (
                   <p className="text-[10px] text-[#59616e] font-mono py-2">No IPOs filed. New companies file regularly.</p>
