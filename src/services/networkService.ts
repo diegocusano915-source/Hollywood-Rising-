@@ -33,11 +33,12 @@ import {
 import { Player, ReleasedMovie } from '../types/game';
 import { EmpireService } from './empireService';
 import { MarketEngineService } from './marketEngineService';
-import { netWorthBreakdown, personalPropertyWeek } from './empireRealisticService';
+import { netWorthBreakdown } from './empireRealisticService';
 import * as Bank from './bankService';
 import { processWealthWeek } from './wealthProtectionEngine';
 import { RepresentationService } from './representationService';
 import { effectiveWeeklyPay, migrateActiveJob } from './jobsEngine';
+import { ensureProperty, processRealEstateWeek, staffWeeklyWages } from './realEstateEngine';
 export { JOBS_CATALOG } from './jobsEngine';
 
 const STORAGE_KEY = 'HOLLYWOOD_NETWORK_STATE_V1';
@@ -196,7 +197,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 1,
     bathrooms: 1,
     sqft: 650,
-    imageUrl: 'https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=800',
+    imageUrl: '/assets/properties/house-01.svg',
     description: 'Cozy modern studio apartment near the Arts District.',
     isOwned: false,
   },
@@ -213,7 +214,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 1,
     bathrooms: 1,
     sqft: 800,
-    imageUrl: 'https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?w=800',
+    imageUrl: '/assets/properties/house-02.svg',
     description: 'Trendy apartment with reservoir views popular with indie filmmakers.',
     isOwned: false,
   },
@@ -230,7 +231,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 2,
     bathrooms: 1,
     sqft: 920,
-    imageUrl: 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=800',
+    imageUrl: '/assets/properties/house-03.svg',
     description: 'Convenient flat minutes away from Warner Bros and Disney soundstages.',
     isOwned: false,
   },
@@ -247,7 +248,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 2,
     bathrooms: 2,
     sqft: 1050,
-    imageUrl: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=800',
+    imageUrl: '/assets/properties/house-04.svg',
     description: 'High-ceiling loft near Sony Pictures Studios.',
     isOwned: false,
   },
@@ -264,7 +265,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 2,
     bathrooms: 2,
     sqft: 1150,
-    imageUrl: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800',
+    imageUrl: '/assets/properties/house-05.svg',
     description: 'Charming historic cottage situated right on the Venice Canals.',
     isOwned: false,
   },
@@ -281,7 +282,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 2,
     bathrooms: 2,
     sqft: 1100,
-    imageUrl: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=800',
+    imageUrl: '/assets/properties/house-06.svg',
     description: 'Sleek high-rise condo near movie theaters and UCLA campus.',
     isOwned: false,
   },
@@ -298,7 +299,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 2,
     bathrooms: 2,
     sqft: 1200,
-    imageUrl: 'https://images.unsplash.com/photo-1502005229762-cf1b2da7c5d6?w=800',
+    imageUrl: '/assets/properties/house-01.svg',
     description: 'Prime location off the Sunset Strip with private balcony.',
     isOwned: false,
   },
@@ -315,7 +316,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 2,
     bathrooms: 2,
     sqft: 1180,
-    imageUrl: 'https://images.unsplash.com/photo-1493809842364-78817add7ffb?w=800',
+    imageUrl: '/assets/properties/house-02.svg',
     description: 'Breezy apartment steps from the ocean and promenade.',
     isOwned: false,
   },
@@ -332,7 +333,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 3,
     bathrooms: 2,
     sqft: 1650,
-    imageUrl: 'https://images.unsplash.com/photo-1518780664697-55e3ad937233?w=800',
+    imageUrl: '/assets/properties/house-03.svg',
     description: 'Classic 1920s bungalow with lush green yard and porch.',
     isOwned: false,
   },
@@ -349,7 +350,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 3,
     bathrooms: 2.5,
     sqft: 1500,
-    imageUrl: 'https://images.unsplash.com/photo-1568605117036-5fe5e7bab0b7?w=800',
+    imageUrl: '/assets/properties/house-04.svg',
     description: 'Spacious three-story townhome in quiet neighborhood.',
     isOwned: false,
   },
@@ -368,7 +369,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 4,
     bathrooms: 3.5,
     sqft: 3200,
-    imageUrl: 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=800',
+    imageUrl: '/assets/properties/house-09.svg',
     description: 'Gated hillside residence featuring pool and valley views.',
     isOwned: false,
   },
@@ -385,7 +386,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 4,
     bathrooms: 4,
     sqft: 3800,
-    imageUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=800',
+    imageUrl: '/assets/properties/house-10.svg',
     description: 'Sleek architectural home popular with network actors.',
     isOwned: false,
   },
@@ -402,7 +403,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 4,
     bathrooms: 4.5,
     sqft: 4200,
-    imageUrl: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=800',
+    imageUrl: '/assets/properties/house-07.svg',
     description: 'Ocean view home with private garden and outdoor kitchen.',
     isOwned: false,
   },
@@ -419,7 +420,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 5,
     bathrooms: 5,
     sqft: 4800,
-    imageUrl: 'https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?w=800',
+    imageUrl: '/assets/properties/house-08.svg',
     description: 'Prestigious tree-lined estate with swimming pool and spa.',
     isOwned: false,
   },
@@ -436,7 +437,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 4,
     bathrooms: 4.5,
     sqft: 4100,
-    imageUrl: 'https://images.unsplash.com/photo-1600585154526-990dced4db0d?w=800',
+    imageUrl: '/assets/properties/house-09.svg',
     description: 'Luxury coastal living with sunset ocean vistas.',
     isOwned: false,
   },
@@ -455,7 +456,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 5,
     bathrooms: 6,
     sqft: 6500,
-    imageUrl: 'https://images.unsplash.com/photo-1613977257363-707ba9348227?w=800',
+    imageUrl: '/assets/properties/house-11.svg',
     description: 'Iconic cantilevered glass mansion overlooking the entire city.',
     isOwned: false,
   },
@@ -472,7 +473,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 6,
     bathrooms: 7,
     sqft: 7200,
-    imageUrl: 'https://images.unsplash.com/photo-1613490493576-7fde63acd811?w=800',
+    imageUrl: '/assets/properties/house-12.svg',
     description: 'Exclusive beach enclave with direct sand access and private deck.',
     isOwned: false,
   },
@@ -489,7 +490,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 6,
     bathrooms: 8,
     sqft: 8500,
-    imageUrl: 'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?w=800',
+    imageUrl: '/assets/properties/house-13.svg',
     description: 'Gated Mediterranean estate featuring screening room and tennis court.',
     isOwned: false,
   },
@@ -506,7 +507,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 7,
     bathrooms: 9,
     sqft: 10500,
-    imageUrl: 'https://images.unsplash.com/photo-1512915922686-57c11dde9b6b?w=800',
+    imageUrl: '/assets/properties/house-11.svg',
     description: 'Ultra-private guarded estate with wine cellar and infinity pool.',
     isOwned: false,
   },
@@ -516,7 +517,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     id: 'prop_20',
     name: 'Holmby Hills Mega Mansion',
     location: 'Holmby Hills, CA',
-    tier: 'Elite',
+    tier: 'Highest',
     price: 45000000,
     downPayment: 9000000,
     weeklyMortgage: 57920,
@@ -525,7 +526,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 9,
     bathrooms: 14,
     sqft: 18500,
-    imageUrl: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?w=800',
+    imageUrl: '/assets/properties/house-15.svg',
     description: 'Legendary Hollywood trophy estate once owned by studio founders.',
     isOwned: false,
   },
@@ -533,7 +534,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     id: 'prop_21',
     name: 'French Riviera Cap-Ferrat Chateau',
     location: 'Cap-Ferrat, France',
-    tier: 'Elite',
+    tier: 'Highest',
     price: 68000000,
     downPayment: 13600000,
     weeklyMortgage: 87520,
@@ -542,7 +543,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 10,
     bathrooms: 12,
     sqft: 22000,
-    imageUrl: 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?w=800',
+    imageUrl: '/assets/properties/house-16.svg',
     description: 'Palatial Mediterranean estate overlooking Monaco and Cannes.',
     isOwned: false,
   },
@@ -550,7 +551,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     id: 'prop_22',
     name: 'Private Hawaiian Island Compound',
     location: 'Maui, Hawaii',
-    tier: 'Elite',
+    tier: 'Highest',
     price: 110000000,
     downPayment: 22000000,
     weeklyMortgage: 141570,
@@ -559,7 +560,7 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
     bedrooms: 12,
     bathrooms: 16,
     sqft: 30000,
-    imageUrl: 'https://images.unsplash.com/photo-1540555700478-4be289fbecef?w=800',
+    imageUrl: '/assets/properties/house-14.svg',
     description: 'Secluded 50-acre island sanctuary with helipad and private marina.',
     isOwned: false,
   },
@@ -1262,7 +1263,8 @@ export const createInitialNetworkState = (player: Player): NetworkFullState => {
       ],
       activeHealthEvents: [],
     },
-    properties: INITIAL_PROPERTIES,
+    properties: INITIAL_PROPERTIES.map(ensureProperty),
+    propertyAgent: null,
     vehicles: INITIAL_VEHICLES,
     bankAccount: {
       checkingBalance: player.money,
@@ -1355,7 +1357,8 @@ export const NetworkService = {
           healthState: parsed.healthState
             ? { ...defaultState.healthState, ...parsed.healthState }
             : defaultState.healthState,
-          properties: Array.isArray(parsed.properties) ? parsed.properties : defaultState.properties,
+          properties: Array.isArray(parsed.properties) ? parsed.properties.map(ensureProperty) : defaultState.properties,
+          propertyAgent: parsed.propertyAgent || null,
           vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : defaultState.vehicles,
           bankAccount: parsed.bankAccount
             ? {
@@ -1546,17 +1549,18 @@ export const NetworkService = {
       weeklyIncome += effectiveWeeklyPay(job);
     });
 
-    // Property rental income & upkeep/mortgage
+    // Property rental income & upkeep/mortgage/staff/lease (Roadmap 3 #11)
     (state.properties || []).forEach((p) => {
       if (p.isOwned) {
         weeklyExpenses += p.weeklyUpkeep || 0;
-        if (p.isMortgaged) {
-          weeklyExpenses += p.weeklyMortgage || 0;
-        }
-        if (p.isRentedOut) {
-          weeklyIncome += p.weeklyRentIncome || 0;
+        if (p.isMortgaged) weeklyExpenses += p.weeklyMortgage || 0;
+        if (p.tenant) {
+          const commission = state.propertyAgent ? Math.floor(p.tenant.weeklyRent * state.propertyAgent.commissionPct / 100) : 0;
+          weeklyIncome += p.tenant.weeklyRent - commission;
         }
       }
+      if (p.isOwned || p.lease) weeklyExpenses += staffWeeklyWages(p);
+      if (p.lease) weeklyExpenses += p.lease.weeklyRent;
     });
 
     // Vehicles upkeep
@@ -1887,25 +1891,18 @@ export const NetworkService = {
     // 1. Jobs are paid ONCE in GameContext End Week (jobsEngine).
     //    This tick used to decrement weeks/totalEarned again while its
     //    cashDelta was discarded by the caller — double-burning contracts.
-    // 2. Process Properties — realistic physics (phase appreciation,
-    //    vacancy/default, repairs, mortgage interest/principal)
+    // 2. Process Properties — Roadmap 3 #11 real estate engine
+    //    (staff duties/wages, tenants/vacancy/damage, player lease,
+    //     NPC buyers competing, property agent, mortgage, condition)
     {
       let rePhase: 'Hot' | 'Stable' | 'Cooling' | 'Slump' = 'Stable';
       try { rePhase = EmpireService.getState(player).realEstateMarket?.phase || 'Stable'; } catch { /* keep Stable */ }
-      nextState.properties.forEach((p) => {
-        if (!p.isOwned) return;
-        const r = personalPropertyWeek(p, rePhase, 'NONE');
-        p.price = r.newPrice;
-        p.occupancyRate = r.occupancy;
-        if (p.isMortgaged) {
-          p.mortgageRemaining = r.mortgage.newBalance;
-          if (r.mortgage.newBalance <= 0) p.isMortgaged = false;
-        }
-        cashDelta -= r.upkeep + r.mortgage.payment;
-        cashDelta += r.rentCollected;
-        if (r.rentCollected > 0) logs.push(`🏡 Collected $${r.rentCollected.toLocaleString()} rental income from ${p.name}.`);
-        if (r.log) logs.push(r.log);
-      });
+      const absWeek = ((player.dateYear || 2026) * 52) + (player.dateWeek || 1) + 1;
+      const re = processRealEstateWeek(nextState.properties || [], nextState.propertyAgent || null, rePhase, absWeek);
+      nextState.properties = re.properties;
+      nextState.propertyAgent = re.agent;
+      cashDelta += re.cashDelta;
+      logs.push(...re.logs);
     }
 
     // 3. Process Vehicles (Maintenance & Depreciation/Appreciation)
