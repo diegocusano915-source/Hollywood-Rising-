@@ -12,6 +12,7 @@ import { processFanClubWeek, engageFanClub } from './fanClubEngine';
 import { processRoadmap12Week, ensureRoadmap12 } from './roadmap12Engine';
 import { processDealsWeek, migrateSponsorships, makeOffer, tierForPlayer, conflictCheck, absWeekOf } from './endorsementEngine';
 import { websiteWeek, ensureWebsite } from './playerWebsiteEngine';
+import { ensureLawFirm, processLawFirmWeek } from './lawFirmEngine';
 import {
   RepresentationFullState,
   PRAgencyTier,
@@ -264,10 +265,24 @@ export class RepresentationService {
         if (budget >= state.pr.weeklyRetainerFee) { prCharged = state.pr.weeklyRetainerFee; budget -= prCharged; weeklyExpenses += prCharged; }
         else notifications.push(`⚠️ Insufficient funds for PR Retainer ($${state.pr.weeklyRetainerFee.toLocaleString()}). Not charged; PR paused this week.`);
       }
-      if (state.lawFirm.hiredFirmTier !== 'None' && state.lawFirm.weeklyRetainerFee > 0) {
-        if (budget >= state.lawFirm.weeklyRetainerFee) { lawCharged = state.lawFirm.weeklyRetainerFee; budget -= lawCharged; weeklyExpenses += lawCharged; }
-        else notifications.push(`⚠️ Insufficient funds for Legal Retainer ($${state.lawFirm.weeklyRetainerFee.toLocaleString()}). Not charged; legal paused this week.`);
-      }
+      // Law payroll is charged once by the Law Firm engine tick below.
+    }
+    // LAW FIRM (Roadmap 4 #6): staff payroll, case files, investigations.
+    let lawOffshoreDelta = 0; let lawComplianceDelta = 0;
+    {
+      ensureLawFirm(state.lawFirm);
+      const lt = processLawFirmWeek(state.lawFirm, {
+        absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026),
+        fameXp: player.fameXp || 0, fans: player.fans || 0, money: player.money || 0,
+        scandals: state.pr.scandals,
+      });
+      lawCharged = lt.payroll;
+      weeklyEarnings += lt.earnings; weeklyExpenses += lt.expenses;
+      notifications.push(...lt.notifications);
+      if (lt.repDelta) state.reputation.publicReputation = Math.max(0, Math.min(100, state.reputation.publicReputation + lt.repDelta));
+      if (lt.trustDelta) state.reputation.publicTrust = Math.max(0, Math.min(100, state.reputation.publicTrust + lt.trustDelta));
+      if (lt.fanDelta) player.fans = Math.max(0, (player.fans || 0) + lt.fanDelta);
+      lawOffshoreDelta = lt.offshoreRiskDelta; lawComplianceDelta = lt.taxComplianceDelta;
     }
     // Lawsuits resolve: lawyer defends (win chance by tier) or settles
     // discounted; no lawyer = full demanded amount eventually collected.
@@ -379,7 +394,9 @@ export class RepresentationService {
 
     // 7a-2. ROADMAP 12: law matters / intl / VIP / tax reserve (real state)
     {
-      ensureRoadmap12(state);
+      const r12state = ensureRoadmap12(state);
+      if (lawOffshoreDelta) r12state.offshoreRisk = Math.max(0, Math.min(100, r12state.offshoreRisk + lawOffshoreDelta));
+      if (lawComplianceDelta) r12state.taxCompliance = Math.max(0, Math.min(100, r12state.taxCompliance + lawComplianceDelta));
       const t12 = processRoadmap12Week(state, {
         absWeek: absWeekOf(player.dateWeek || 1, player.dateYear || 2026),
         fameXp: player.fameXp || 0, fans: player.fans || 0, money: player.money || 0,

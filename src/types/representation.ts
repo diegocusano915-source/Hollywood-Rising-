@@ -113,6 +113,10 @@ export interface TrademarkItem {
   registrationCost: number;
 }
 
+export type LawSpecialty = 'WILL'|'ENTERTAINMENT'|'SOCIAL'|'FAMILY'|'CRIMINAL'|'IP'|'OFFSHORE_TAX'|'PARALEGAL'|'INVESTIGATOR';
+export interface LawStaffMember { id:string; name:string; gender:'Male'|'Female'; portrait:string; specialty:LawSpecialty; quality:number; weeklyWage:number; casesWon:number; hiredAbsWeek:number; }
+export interface LegalCaseFile { id:string; kind:'CONTRACT'|'DEFAMATION'|'FAMILY'|'CRIMINAL'|'IP'|'WILL'|'TAX'|'LAWSUIT_DEFENCE'; title:string; specialty:LawSpecialty; assignedName:string; status:'INTAKE'|'EVIDENCE'|'FILED'|'COURT_READY'|'WON'|'SETTLED'|'LOST'; evidence:number; strength:number; openedAbsWeek:number; potentialRecovery:number; costPaid:number; courtReady:boolean; resolutionNote?:string; }
+export interface LegalInvestigation { id:string; kind:'SCANDAL'|'SMEAR'|'IP_THEFT'|'IMPERSONATION'|'BACKEND_FRAUD'|'STALKER'|'TAX_AUDIT'|'CUSTODY'|'ALIBI'; subject:string; investigatorName:string; status:'ACTIVE'|'COMPLETE'; evidence:number; startedAbsWeek:number; costPaid:number; finding?:'FALSE'|'EXAGGERATED'|'TRUE'|'EVIDENCE_FOUND'|'INCONCLUSIVE'; recovery?:number; }
 export interface LawFirmState {
   hiredFirmTier: LawFirmTier;
   weeklyRetainerFee: number;
@@ -120,6 +124,14 @@ export interface LawFirmState {
   lawsuits: LawsuitItem[];
   contractsReviewedCount: number;
   willsReviewed: boolean;
+  // Roadmap 4 #6
+  staff?: LawStaffMember[];
+  caseFiles?: LegalCaseFile[];
+  investigations?: LegalInvestigation[];
+  totalLegalSpend?: number;
+  totalRecovered?: number;
+  casesWonTotal?: number;
+  lastTickAbsWeek?: number;
 }
 
 // 3. BRAND PARTNERSHIPS
