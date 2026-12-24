@@ -10,7 +10,7 @@ import { useGame } from '../../context/GameContext';
 import { NetworkFullState } from '../../types/network';
 import { NetworkService, getWealthBreakdown } from '../../services/networkService';
 import * as Bank from '../../services/bankService';
-import { ArrowLeft, Bell, Search, AlertTriangle, TrendingUp, Landmark, CreditCard, Target, Receipt, Home } from 'lucide-react';
+import { ArrowLeft, Bell, Search, AlertTriangle, TrendingUp, Landmark, CreditCard, Target, Receipt, Home, Crown, Users, Gem } from 'lucide-react';
 
 interface Props { onBack: () => void; networkState: NetworkFullState; onUpdateState: (n: NetworkFullState) => void; }
 
@@ -26,7 +26,8 @@ const signed = (v: number) => `${v >= 0 ? '+' : '−'}$${Math.abs(Math.round(v))
 
 export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState }) => {
   const { player, saveData, updateSave } = useGame();
-  const [tab, setTab] = useState<'HOME' | 'LOANS' | 'CARDS' | 'GOALS' | 'ACTIVITY'>('HOME');
+  const [tab, setTab] = useState<'HOME' | 'LOANS' | 'INVEST' | 'CARDS' | 'STAFF' | 'GOALS' | 'ACTIVITY'>('HOME');
+  const [investAmt, setInvestAmt] = useState('10000'); const [cdAmt, setCdAmt] = useState('25000');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [query, setQuery] = useState(''); const [catFilter, setCatFilter] = useState('ALL');
   const [moveAmt, setMoveAmt] = useState('5000');
@@ -53,16 +54,6 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
   const patchBank = (patch: Partial<typeof bank>, moneyDelta = 0) =>
     commit({ ...networkState, bankAccount: { ...bank, ...patch } }, moneyDelta);
 
-  const moveSavings = (dir: 1 | -1) => {
-    const amt = Number(moveAmt); if (!amt || amt <= 0) return;
-    if (dir === 1 && player.money < amt) return say('Insufficient cash.');
-    if (dir === -1 && bank.savingsBalance < amt) return say('Insufficient savings.');
-    patchBank({
-      savingsBalance: bank.savingsBalance + dir * amt,
-      transactionHistory: [Bank.tx(dir === 1 ? 'Transfer to Savings' : 'Withdrawal from Savings', dir === 1 ? -amt : amt, 'TRANSFER', 'SAVINGS', week), ...(bank.transactionHistory || [])].slice(0, 200),
-    }, -dir * amt);
-    say(dir === 1 ? `Moved ${$(amt)} to savings.` : `Moved ${$(amt)} to checking.`);
-  };
 
   const accept = (id: string) => {
     const r = NetworkService.acceptLoanOffer(networkState, id, player);
@@ -70,7 +61,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
     say(r.message);
   };
   const payoff = (id: string) => {
-    const r = NetworkService.repayLoanEarly(networkState, id, player.money);
+    const r = NetworkService.repayLoanEarly(networkState, id, player.money, week);
     if (r.success) commit(r.nextState, -r.cashDeducted);
     say(r.message);
   };
@@ -101,14 +92,13 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
     const amt = Math.min(5000, Math.max(100, Math.floor(c.limit * 0.02)));
     const bal = bank.cardBalances?.[c.id] || 0;
     if (bal + amt > c.limit) return say('Over limit — pay balance down first.');
-    const cb = Bank.cashbackForCharge(c.id, amt);
+    const fee = Math.round(amt * 0.05);
     patchBank({
       cardBalances: { ...(bank.cardBalances || {}), [c.id]: bal + amt },
-      cardCashbackPending: { ...(bank.cardCashbackPending || {}), [c.id]: (bank.cardCashbackPending?.[c.id] || 0) + cb },
       cardUsageCount: (bank.cardUsageCount || 0) + 1,
-      transactionHistory: [Bank.tx(`${c.name} purchase`, -amt, 'EXPENSE', 'CREDIT_CARD', week), ...(bank.transactionHistory || [])].slice(0, 200),
-    });
-    say(`Charged ${$(amt)} to ${c.name}${cb ? ` · +${$(cb)} cashback pending (statement credit every 4 wks)` : ''}. Minimum ${$(Bank.cardMinimumPayment(bal + amt))}/wk auto-pays.`);
+      transactionHistory: [Bank.tx(`${c.name} cash advance (5% fee)`, amt - fee, 'INCOME', 'CREDIT_CARD', week), ...(bank.transactionHistory || [])].slice(0, 200),
+    }, amt - fee);
+    say(`Cash advance ${$(amt - fee)} to checking (5% fee ${$(fee)}). Balance ${$(bal + amt)} at 24% APR — minimum ${$(Bank.cardMinimumPayment(bal + amt))}/wk auto-pays.`);
   };
   const payCard = (c: typeof CARD_TIERS[0]) => {
     const bal = bank.cardBalances?.[c.id] || 0; if (bal <= 0) return say('No balance.');
@@ -142,9 +132,54 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
   const unsecuredDebt = (bank.activeLoans || []).filter((l) => !l.collateralId).reduce((s, l) => s + l.balanceRemaining, 0)
     + Object.values(bank.cardBalances || {}).reduce((a, b) => a + b, 0);
 
+  const relationship = Bank.relationshipBalance(bank, player.money);
+  const tier = Bank.privateTierFor(relationship);
+  const tierInfo = Bank.privateTierInfo(tier);
+  const nextTier = Bank.PRIVATE_TIERS.find((r) => r.minRelationship > relationship);
+  const tax = Bank.taxStatement(bank, week);
+  const cloneBank = () => JSON.parse(JSON.stringify(bank)) as typeof bank;
+  const commitBank = (nextBank: typeof bank, moneyDelta = 0) => commit({ ...networkState, bankAccount: nextBank }, moneyDelta);
+  const withTx = (b: typeof bank, txs: any[]) => { b.transactionHistory = [...txs, ...(b.transactionHistory || [])].slice(0, 200); return b; };
+
+  const transfer = (dest: 'savingsBalance' | 'businessBalance' | 'offshoreBalance', label: string, dir: 1 | -1) => {
+    const amt = Number(moveAmt); if (!amt || amt <= 0) return say('Enter an amount.');
+    if (dir === 1 && player.money < amt) return say('Insufficient checking cash.');
+    if (dir === -1 && (bank[dest] || 0) < amt) return say(`Insufficient ${label} balance.`);
+    patchBank({
+      [dest]: (bank[dest] || 0) + dir * amt,
+      transactionHistory: [Bank.tx(dir === 1 ? `Transfer to ${label}` : `Withdrawal from ${label}`, dir === 1 ? -amt : amt, 'TRANSFER', label.toUpperCase(), week), ...(bank.transactionHistory || [])].slice(0, 200),
+    } as any, -dir * amt);
+    say(dir === 1 ? `Moved ${$(amt)} to ${label}.` : `Moved ${$(amt)} to checking.`);
+  };
+  const openCd = (termWeeks: number) => {
+    const amt = Number(cdAmt); if (!amt || amt < 1000) return say('CD minimum is $1,000.');
+    if (player.money < amt) return say('Insufficient checking cash for that CD.');
+    const b = cloneBank(); const cd = Bank.openCertificate(b, amt, termWeeks, week, relationship);
+    commitBank(withTx(b, [Bank.tx(`CD opened — ${termWeeks} wks at ${cd.apyPct}% APY`, -amt, 'TRANSFER', 'CD', week)]), -amt);
+    say(`CD locked: ${$(amt)} at ${cd.apyPct}% for ${termWeeks} weeks. Matures week ${cd.maturesWeek}.`);
+  };
+  const breakCd = (id: string) => { const b = cloneBank(); const r = Bank.breakCertificate(b, id, week); if (r.success) commitBank(withTx(b, r.txs)); say(r.message); };
+  const buyInv = (catalogId: string) => {
+    const amt = Number(investAmt); if (!amt || amt < 500) return say('Minimum investment is $500.');
+    if (player.money < amt) return say('Insufficient checking cash.');
+    const b = cloneBank(); const r = Bank.buyInvestment(b, catalogId, amt, week);
+    if (r.success) commitBank(withTx(b, [Bank.tx(`Investment purchase`, -amt, 'TRANSFER', 'INVESTMENT', week)]), -amt);
+    say(r.message);
+  };
+  const sellInv = (id: string, all: boolean) => {
+    const pos = (bank.investments || []).find((i) => i.id === id); if (!pos) return;
+    const amt = all ? pos.value : Number(investAmt);
+    const b = cloneBank(); const r = Bank.sellInvestment(b, id, amt, week);
+    if (r.success) commitBank(withTx(b, r.txs), r.netCash);
+    say(r.message);
+  };
+  const hire = (candidateId: string) => { const b = cloneBank(); const r = Bank.hireBankStaff(b, candidateId, week, relationship); if (r.success) commitBank(b); say(r.message); };
+  const fire = (role: 'MANAGER' | 'ADVISOR' | 'OFFICER') => { const b = cloneBank(); const m = Bank.fireBankStaff(b, role); commitBank(b); say(m); };
+
   const TABS = [
     { id: 'HOME', label: 'Home', Icon: Home }, { id: 'LOANS', label: 'Loans', Icon: Landmark },
-    { id: 'CARDS', label: 'Cards', Icon: CreditCard }, { id: 'GOALS', label: 'Goals', Icon: Target },
+    { id: 'INVEST', label: 'Invest', Icon: TrendingUp }, { id: 'CARDS', label: 'Cards', Icon: CreditCard },
+    { id: 'STAFF', label: 'Your Banker', Icon: Users }, { id: 'GOALS', label: 'Goals', Icon: Target },
     { id: 'ACTIVITY', label: 'Activity', Icon: Receipt },
   ] as const;
 
@@ -153,9 +188,9 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
       <div className="max-w-2xl mx-auto space-y-4">
         <div className="flex items-center justify-between">
           <button onClick={onBack} className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-gray-200 text-xs font-black flex items-center gap-2 cursor-pointer">
-            <ArrowLeft className="w-4 h-4 text-emerald-300" /> Back
+            <ArrowLeft className="w-4 h-4 text-amber-300" /> Back
           </button>
-          <span className="text-sm font-black tracking-widest text-gray-100">🏦 HOLLYWOOD BANK</span>
+          <span className="text-sm font-black tracking-widest text-amber-200">✨🏦 CROWN PRIVATE BANK ✨</span>
           <button onClick={() => setShowAlerts(!showAlerts)} className="relative p-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
             <Bell className="w-4 h-4 text-gray-200" />
             {unread > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-black rounded-full px-1.5 py-0.5">{unread}</span>}
@@ -175,17 +210,18 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
         )}
 
         {/* Balance + card visual */}
-        <div className="rounded-3xl p-5 text-white shadow-2xl" style={{ background: 'linear-gradient(135deg,#0f2e22,#14532d 45%,#052e16)' }}>
+        <div className="rounded-3xl p-5 text-amber-950 shadow-[0_0_45px_rgba(250,204,21,0.35)] border border-amber-200/60" style={{ background: 'radial-gradient(circle at top right, rgba(255,255,255,0.55), transparent 40%), linear-gradient(135deg,#fde68a,#facc15 40%,#b45309 85%)' }}>
           <div className="flex justify-between items-start">
             <div>
-              <p className="text-[10px] tracking-[3px] text-emerald-200/70 font-black">CHECKING {Bank.accountNumberFor(player.firstName + player.lastName)}</p>
+              <p className="text-[10px] tracking-[3px] text-amber-900/80 font-black">👑 {tier.toUpperCase()} TIER · CHECKING {Bank.accountNumberFor(player.firstName + player.lastName)}</p>
               <p className="text-4xl font-black font-mono mt-1">{$(player.money)}</p>
-              <p className="text-[11px] text-emerald-100/80 mt-1">Savings {$(bank.savingsBalance)} · Net worth {$(wealth.total)} · Debt {$(wealth.debt)}</p>
+              <p className="text-[11px] text-amber-900 font-bold mt-1">Savings {$(bank.savingsBalance)} · CDs {$(Bank.cdTotal(bank))} · Investments {$(Bank.investmentsTotal(bank))}</p>
+              <p className="text-[11px] text-amber-900/80 mt-0.5">At Crown {$(relationship)} · Net worth {$(wealth.total)} · Debt {$(wealth.debt)}{nextTier ? ` · ${$(nextTier.minRelationship - relationship)} to ${nextTier.tier}` : ' · 💎 top tier'}</p>
             </div>
             <div className="text-right">
-              <p className="text-[10px] tracking-widest text-emerald-200/70 font-black">CREDIT SCORE</p>
+              <p className="text-[10px] tracking-widest text-amber-900/80 font-black">CREDIT SCORE</p>
               <p className="text-3xl font-black font-mono">{bank.creditScore}</p>
-              <p className="text-[10px] font-black text-emerald-200">{Bank.scoreBand(bank.creditScore)} · {bank.reputationRating}</p>
+              <p className="text-[10px] font-black text-amber-900">{Bank.scoreBand(bank.creditScore)} · {bank.reputationRating}</p>
             </div>
           </div>
           <div className="h-2 rounded-full mt-4" style={{ background: 'linear-gradient(90deg,#ef4444,#f59e0b,#22c55e)' }}>
@@ -195,8 +231,8 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
           </div>
           <div className="grid grid-cols-4 gap-2 mt-4 text-center">
             {[['INCOME/WK', signed(fin.weeklyIncome)], ['SPEND/WK', signed(-fin.weeklyExpenses)], ['DEBT DUE/WK', $(debtWeekly)], ['DTI', `${dti}%`]].map(([k, v]) => (
-              <div key={k} className="bg-black/25 rounded-xl py-2 px-1">
-                <p className="text-[8px] tracking-widest text-emerald-200/60 font-black">{k}</p>
+              <div key={k} className="bg-black/35 text-amber-50 rounded-xl py-2 px-1">
+                <p className="text-[8px] tracking-widest text-amber-100/70 font-black">{k}</p>
                 <p className="text-xs font-black font-mono">{v}</p>
               </div>
             ))}
@@ -204,11 +240,11 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
           {bank.bankruptcy && <p className="mt-3 text-[11px] font-black text-red-200 bg-red-500/20 border border-red-400/40 rounded-xl px-3 py-2">⚠ Bankruptcy on file — no new credit until week {bank.bankruptcy.untilWeek}.</p>}
         </div>
 
-        {feedback && <div className="p-3 rounded-xl bg-emerald-400/10 border border-emerald-400/40 text-emerald-200 text-xs font-bold text-center">{feedback}</div>}
+        {feedback && <div className="p-3 rounded-xl bg-amber-400/10 border border-amber-400/40 text-amber-200 text-xs font-bold text-center">{feedback}</div>}
 
         <div className="flex gap-1.5 overflow-x-auto">
           {TABS.map(({ id, label, Icon }) => (
-            <button key={id} onClick={() => setTab(id)} className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-[11px] font-black whitespace-nowrap cursor-pointer border ${tab === id ? 'bg-emerald-400 text-emerald-950 border-emerald-400' : 'bg-white/5 text-gray-300 border-white/10'}`}>
+            <button key={id} onClick={() => setTab(id)} className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-[11px] font-black whitespace-nowrap cursor-pointer border ${tab === id ? 'bg-amber-400 text-amber-950 border-amber-400' : 'bg-white/5 text-gray-300 border-white/10'}`}>
               <Icon className="w-3.5 h-3.5" /> {label}
             </button>
           ))}
@@ -217,13 +253,13 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
         {tab === 'HOME' && (
           <div className="space-y-3">
             <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
-              <p className="text-[10px] tracking-[2px] text-gray-400 font-black flex items-center gap-1.5"><TrendingUp className="w-3.5 h-3.5 text-emerald-300" /> CASHFLOW FORECAST — NEXT 8 WEEKS</p>
+              <p className="text-[10px] tracking-[2px] text-gray-400 font-black flex items-center gap-1.5"><TrendingUp className="w-3.5 h-3.5 text-amber-300" /> CASHFLOW FORECAST — NEXT 8 WEEKS</p>
               <p className="text-[11px] text-gray-400 mt-1">At {signed(fin.weeklyNetChange)}/wk net (income − spend − debt due). Real flows only.</p>
               <div className="flex items-end gap-1.5 h-24 mt-3">
                 {forecast.map((f) => (
                   <div key={f.weekOffset} className="flex-1 flex flex-col items-center gap-1">
                     <span className="text-[8px] font-mono text-gray-400">{f.projectedCash >= 1000 ? `${Math.round(f.projectedCash / 1000)}k` : f.projectedCash}</span>
-                    <div className={`w-full rounded-t-md ${f.projectedCash >= 0 ? 'bg-emerald-400/80' : 'bg-red-400/80'}`} style={{ height: `${Math.max(4, (Math.abs(f.projectedCash) / maxForecast) * 64)}px` }} />
+                    <div className={`w-full rounded-t-md ${f.projectedCash >= 0 ? 'bg-amber-400/80' : 'bg-red-400/80'}`} style={{ height: `${Math.max(4, (Math.abs(f.projectedCash) / maxForecast) * 64)}px` }} />
                     <span className="text-[8px] text-gray-500">+{f.weekOffset}w</span>
                   </div>
                 ))}
@@ -231,25 +267,51 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
               {forecast.some((f) => f.projectedCash < 0) && <p className="text-[11px] text-red-300 font-bold mt-2">⚠ Forecast goes negative — cut spend, clear debt, or earn more before then.</p>}
             </div>
 
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-4 space-y-3">
-              <p className="text-[10px] tracking-[2px] text-gray-400 font-black">MOVE MONEY — SAVINGS {$(bank.savingsBalance)} ({((bank.savingsApy || 0.025) * 100).toFixed(1)}% APY)</p>
-              <div className="flex gap-2">
-                <input type="number" value={moveAmt} onChange={(e) => setMoveAmt(e.target.value)} className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono text-white outline-none" />
-                <button onClick={() => moveSavings(1)} className="px-4 py-2.5 rounded-xl bg-emerald-400 text-emerald-950 text-xs font-black cursor-pointer">→ Savings</button>
-                <button onClick={() => moveSavings(-1)} className="px-4 py-2.5 rounded-xl bg-white/10 text-gray-100 text-xs font-black cursor-pointer">← Checking</button>
+            <div className="bg-white/5 border border-amber-400/25 rounded-2xl p-4 space-y-3">
+              <p className="text-[10px] tracking-[2px] text-amber-200 font-black flex items-center gap-1.5"><Crown className="w-3.5 h-3.5" /> ACCOUNTS & TRANSFERS — {tier} tier: {tierInfo.perk}</p>
+              <div className="grid grid-cols-2 gap-2">
+                {([['💰 Checking', player.money, 'spendable cash'], ['🐷 Savings', bank.savingsBalance, `${((bank.savingsApy || 0.025) * 100).toFixed(2)}% APY`], ['💼 Business', bank.businessBalance, 'operating account'], ['🌍 Offshore', bank.offshoreBalance, `${((bank.offshoreApy || 0.04) * 100).toFixed(1)}% APY · 20% tax withheld`], ['🔒 CDs locked', Bank.cdTotal(bank), 'see certificates below'], ['📈 Investments', Bank.investmentsTotal(bank), 'equities · bonds · funds']] as [string, number, string][]).map(([k, v, note]) => (
+                  <div key={k} className="bg-black/30 border border-white/10 rounded-2xl p-3">
+                    <p className="text-[9px] tracking-widest text-gray-400 font-black">{k.toUpperCase()}</p>
+                    <p className="text-base font-black font-mono text-gray-100">{$(v)}</p>
+                    <p className="text-[9px] text-gray-500">{note}</p>
+                  </div>
+                ))}
               </div>
+              <div className="flex gap-2">
+                <input type="number" value={moveAmt} onChange={(e) => setMoveAmt(e.target.value)} className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono text-white outline-none" aria-label="Transfer amount" />
+              </div>
+              {([['savingsBalance', 'Savings'], ['businessBalance', 'Business'], ['offshoreBalance', 'Offshore']] as const).map(([dest, label]) => (
+                <div key={dest} className="flex gap-2 items-center">
+                  <span className="text-[11px] font-black text-gray-300 w-20">{label}</span>
+                  <button onClick={() => transfer(dest, label, 1)} className="flex-1 py-2 rounded-xl bg-amber-400 text-amber-950 text-[11px] font-black cursor-pointer">Checking → {label}</button>
+                  <button onClick={() => transfer(dest, label, -1)} className="flex-1 py-2 rounded-xl bg-white/10 text-gray-100 text-[11px] font-black cursor-pointer">{label} → Checking</button>
+                </div>
+              ))}
               <button onClick={() => patchBank({ autoSaveEnabled: !bank.autoSaveEnabled })} className="text-[11px] font-black text-gray-300 cursor-pointer">
-                Auto-save 10% of income: <span className={bank.autoSaveEnabled ? 'text-emerald-300' : 'text-gray-500'}>{bank.autoSaveEnabled ? 'ON' : 'OFF'}</span>
+                Auto-save 10% of weekly income: <span className={bank.autoSaveEnabled ? 'text-amber-300' : 'text-gray-500'}>{bank.autoSaveEnabled ? 'ON' : 'OFF'}</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {[['Business', bank.businessBalance], ['Investments', bank.investmentBalance], ['Offshore', bank.offshoreBalance], ['Card balances', Object.values(bank.cardBalances || {}).reduce((a, b) => a + b, 0)]].map(([k, v]) => (
-                <div key={k as string} className="bg-white/5 border border-white/10 rounded-2xl p-3">
-                  <p className="text-[9px] tracking-widest text-gray-500 font-black">{(k as string).toUpperCase()}</p>
-                  <p className="text-base font-black font-mono text-gray-100">{$(v as number)}</p>
+            <div className="bg-white/5 border border-amber-400/25 rounded-2xl p-4 space-y-3">
+              <p className="text-[10px] tracking-[2px] text-amber-200 font-black flex items-center gap-1.5"><Gem className="w-3.5 h-3.5" /> CERTIFICATES OF DEPOSIT — LOCKED, HIGHER INTEREST</p>
+              <p className="text-[11px] text-gray-400">Cash locks until maturity, then principal + interest (15% tax withheld) lands in savings. Break early: forfeit interest + 1% fee.</p>
+              <div className="flex gap-2">
+                <input type="number" value={cdAmt} onChange={(e) => setCdAmt(e.target.value)} className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono text-white outline-none" aria-label="CD amount" />
+                {Bank.CD_TERMS.map((t) => (
+                  <button key={t.termWeeks} onClick={() => openCd(t.termWeeks)} className="px-3 py-2.5 rounded-xl bg-amber-400 text-amber-950 text-[11px] font-black cursor-pointer whitespace-nowrap">{t.label}<br />{Bank.cdApyPct(bank, t.termWeeks, relationship)}%</button>
+                ))}
+              </div>
+              {(bank.certificates || []).map((cd) => (
+                <div key={cd.id} className="flex justify-between items-center bg-black/30 border border-white/10 rounded-xl px-3 py-2.5 gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-black text-gray-100">🔒 {$(cd.principal)} CD · {cd.apyPct}% APY · {cd.status}</p>
+                    <p className="text-[10px] text-gray-400">Accrued {$(cd.accruedInterest)} · matures week {cd.maturesWeek}</p>
+                  </div>
+                  {cd.status === 'ACTIVE' && <button onClick={() => breakCd(cd.id)} className="px-3 py-2 rounded-lg bg-red-500/20 border border-red-400/40 text-red-200 text-[10px] font-black cursor-pointer shrink-0">Break early</button>}
                 </div>
               ))}
+              {(bank.certificates || []).length === 0 && <p className="text-[11px] text-gray-500">No CDs yet — lock spare cash for a better rate than savings.</p>}
             </div>
 
             {catTotals.length > 0 && (
@@ -258,7 +320,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                 {catTotals.map(([c, v]) => (
                   <div key={c} className="flex justify-between text-xs py-1 border-b border-white/5 last:border-0">
                     <span className="text-gray-300 font-bold">{c}</span>
-                    <span className={`font-mono font-black ${v >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>{signed(v)}</span>
+                    <span className={`font-mono font-black ${v >= 0 ? 'text-amber-300' : 'text-red-300'}`}>{signed(v)}</span>
                   </div>
                 ))}
               </div>
@@ -268,7 +330,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
 
         {tab === 'LOANS' && (
           <div className="space-y-3">
-            <p className="text-[11px] text-gray-400">Multiple loans allowed — the limit is debt-to-income. Yours: <b className="text-gray-100">{dti}%</b> ({$(debtWeekly)}/wk due vs {$(fin.weeklyIncome)}/wk income). Miss 4 payments = default; secured loans lose the collateral.</p>
+            <p className="text-[11px] text-gray-400">Personal, mortgage, fleet and studio loans — multiple allowed, the limit is debt-to-income. A loan officer cuts APR and adds DTI room; your {tier} tier discounts origination fees. Yours: <b className="text-gray-100">{dti}%</b> ({$(debtWeekly)}/wk due vs {$(fin.weeklyIncome)}/wk income). Miss 4 payments = default; secured loans lose the collateral.</p>
             {(bank.activeLoans || []).map((loan) => {
               const q = Bank.refinanceQuote(loan, bank.creditScore);
               const payoffQ = Bank.payoffQuote(loan, week);
@@ -282,10 +344,10 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                     </div>
                     <p className="text-base font-black font-mono text-gray-100 shrink-0">{$(loan.balanceRemaining)}</p>
                   </div>
-                  <div className="h-1.5 bg-white/10 rounded-full mt-3 overflow-hidden"><div className="h-full bg-emerald-400 rounded-full" style={{ width: `${pct}%` }} /></div>
+                  <div className="h-1.5 bg-white/10 rounded-full mt-3 overflow-hidden"><div className="h-full bg-amber-400 rounded-full" style={{ width: `${pct}%` }} /></div>
                   <p className="text-[10px] text-gray-400 font-mono mt-2">{pct}% repaid · {$(loan.weeklyPayment)}/wk · {loan.interestRatePct}% APR · {loan.weeksRemaining} wks left · interest paid {$(loan.totalInterestPaid || 0)}</p>
                   <div className="flex gap-2 mt-3">
-                    <button onClick={() => payoff(loan.id)} className="flex-1 py-2.5 rounded-xl bg-emerald-400 text-emerald-950 text-[11px] font-black cursor-pointer">Pay off {$(payoffQ.amount)}{payoffQ.fee ? ` (incl. ${$(payoffQ.fee)} fee)` : ''}</button>
+                    <button onClick={() => payoff(loan.id)} className="flex-1 py-2.5 rounded-xl bg-amber-400 text-amber-950 text-[11px] font-black cursor-pointer">Pay off {$(payoffQ.amount)}{payoffQ.fee ? ` (incl. ${$(payoffQ.fee)} fee)` : ''}</button>
                     <button onClick={() => refi(loan.id)} className={`flex-1 py-2.5 rounded-xl text-[11px] font-black cursor-pointer border ${q.worthwhile ? 'bg-amber-400 text-amber-950 border-amber-400' : 'bg-white/5 text-gray-400 border-white/10'}`}>
                       Refinance {q.apr}%{q.worthwhile ? ` · save ${$(q.savesWeekly)}/wk` : ''}
                     </button>
@@ -301,18 +363,18 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
               const preview = previewId === o.id;
               const p = Bank.loanPreview(o.principal, o.interestRatePct, o.weeksLength, (o.originationFee || 0) / Math.max(1, o.principal));
               return (
-                <div key={o.id} className={`bg-white/5 border rounded-2xl p-4 ${block ? 'border-white/5 opacity-70' : 'border-emerald-400/30'}`}>
+                <div key={o.id} className={`bg-white/5 border rounded-2xl p-4 ${block ? 'border-white/5 opacity-70' : 'border-amber-400/30'}`}>
                   <div className="flex justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-black text-gray-100">{o.kind?.replace('_', ' ')} · {$(o.principal)}</p>
                       <p className="text-[10px] text-gray-400">{o.lender} — {o.lenderTagline}</p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-base font-black font-mono text-emerald-300">{o.interestRatePct}% APR</p>
+                      <p className="text-base font-black font-mono text-amber-300">{o.interestRatePct}% APR</p>
                       <p className="text-[10px] text-gray-400 font-mono">{$(o.weeklyPayment)}/wk × {o.weeksLength}</p>
                     </div>
                   </div>
-                  <p className="text-[11px] text-gray-400 mt-1.5">{o.description}{o.collateralRequired ? ' Collateral: owned property.' : ''}</p>
+                  <p className="text-[11px] text-gray-400 mt-1.5">{o.description}{o.collateralRequired ? (o.kind === 'FLEET' ? ' Collateral: an owned fleet asset.' : ' Collateral: owned property.') : ''}</p>
                   {preview && (
                     <div className="bg-black/40 rounded-xl p-3 mt-2 text-[11px] font-mono text-gray-300 space-y-1">
                       <p className="flex justify-between"><span>You receive</span><b>{$(p.cashReceived)}</b></p>
@@ -325,7 +387,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                   {block && <p className="text-[11px] text-red-300 font-bold mt-2 flex gap-1.5"><AlertTriangle className="w-3.5 h-3.5 shrink-0" />{block}</p>}
                   <div className="flex gap-2 mt-3">
                     <button onClick={() => setPreviewId(preview ? null : o.id)} className="px-4 py-2.5 rounded-xl bg-white/10 text-gray-100 text-[11px] font-black cursor-pointer">{preview ? 'Hide' : 'Preview terms'}</button>
-                    <button onClick={() => accept(o.id)} disabled={!!block} className={`flex-1 py-2.5 rounded-xl text-[11px] font-black ${block ? 'bg-white/5 text-gray-500 cursor-not-allowed' : 'bg-emerald-400 text-emerald-950 cursor-pointer'}`}>
+                    <button onClick={() => accept(o.id)} disabled={!!block} className={`flex-1 py-2.5 rounded-xl text-[11px] font-black ${block ? 'bg-white/5 text-gray-500 cursor-not-allowed' : 'bg-amber-400 text-amber-950 cursor-pointer'}`}>
                       {block ? 'Not eligible' : `Accept — receive ${$(p.cashReceived)}`}
                     </button>
                   </div>
@@ -358,9 +420,90 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
           </div>
         )}
 
+
+        {tab === 'INVEST' && (
+          <div className="space-y-3">
+            <p className="text-[11px] text-gray-400">Managed portfolios — <b className="text-gray-100">equities, bonds and funds</b>. Values move every week and <b className="text-red-300">can fall</b>. Selling withholds {Bank.CAPITAL_GAINS_TAX_PCT}% tax on gains only. A wealth advisor improves drift and calms swings.</p>
+            <div className="flex gap-2 items-center bg-white/5 border border-amber-400/25 rounded-2xl p-3">
+              <span className="text-[11px] font-black text-gray-300">Amount $</span>
+              <input type="number" value={investAmt} onChange={(e) => setInvestAmt(e.target.value)} className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono text-white outline-none" aria-label="Investment amount" />
+            </div>
+            {Bank.INVESTMENT_CATALOG.map((item) => (
+              <div key={item.id} className="bg-white/5 border border-white/10 rounded-2xl p-4">
+                <div className="flex justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-black text-gray-100">{item.kind === 'EQUITY' ? '📈' : item.kind === 'BOND' ? '🏛️' : '🧺'} {item.name}</p>
+                    <p className="text-[10px] text-gray-400">{item.kind} · expected ~{item.driftPct}%/yr · volatility {item.volPct}%</p>
+                    <p className="text-[11px] text-gray-400 mt-1">{item.blurb}</p>
+                  </div>
+                  <button onClick={() => buyInv(item.id)} className="px-4 py-2.5 rounded-xl bg-amber-400 text-amber-950 text-[11px] font-black cursor-pointer shrink-0 self-start">Buy {$(Number(investAmt) || 0)}</button>
+                </div>
+              </div>
+            ))}
+            <p className="text-[10px] tracking-[2px] text-gray-400 font-black pt-1">YOUR POSITIONS — {$(Bank.investmentsTotal(bank))}</p>
+            {(bank.investments || []).map((pos) => {
+              const gain = pos.value - pos.invested;
+              return (
+                <div key={pos.id} className="bg-black/30 border border-amber-400/25 rounded-2xl p-4">
+                  <div className="flex justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-black text-gray-100">{pos.name}</p>
+                      <p className="text-[10px] text-gray-400">Invested {$(pos.invested)} · since week {pos.openedWeek}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-base font-black font-mono text-gray-100">{$(pos.value)}</p>
+                      <p className={`text-[10px] font-mono font-black ${gain >= 0 ? 'text-amber-300' : 'text-red-300'}`}>{signed(gain)}</p>
+                    </div>
+                  </div>
+                  <div className="flex gap-2 mt-3">
+                    <button onClick={() => sellInv(pos.id, false)} className="flex-1 py-2.5 rounded-xl bg-white/10 text-gray-100 text-[11px] font-black cursor-pointer">Sell {$(Number(investAmt) || 0)}</button>
+                    <button onClick={() => sellInv(pos.id, true)} className="flex-1 py-2.5 rounded-xl bg-amber-400 text-amber-950 text-[11px] font-black cursor-pointer">Sell all {$(pos.value)}</button>
+                  </div>
+                </div>
+              );
+            })}
+            {(bank.investments || []).length === 0 && <p className="text-xs text-gray-500 bg-white/5 rounded-xl p-3">No positions yet. Bonds are the calm start; equities swing.</p>}
+          </div>
+        )}
+
+        {tab === 'STAFF' && (
+          <div className="space-y-3">
+            <p className="text-[11px] text-gray-400">Your private bank team. Retainers auto-pay weekly from checking — <b className="text-gray-100">if cash can't cover it, they resign</b>. Perks are real and listed on each person.</p>
+            {(['MANAGER', 'ADVISOR', 'OFFICER'] as const).map((role) => {
+              const current = bank.bankStaff?.[role];
+              const label = role === 'MANAGER' ? '👔 Bank Manager' : role === 'ADVISOR' ? '📊 Wealth Advisor' : '🤝 Loan Officer';
+              return (
+                <div key={role} className="space-y-2">
+                  <p className="text-[10px] tracking-[2px] text-amber-200 font-black pt-1">{label.toUpperCase()}{current ? ` — ${current.name} · ${'★'.repeat(current.quality)} · ${$(current.weeklyFee)}/wk · ${current.weeksServed || 0} wks served` : ' — seat empty'}</p>
+                  {current && <button onClick={() => fire(role)} className="px-4 py-2 rounded-xl bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-black cursor-pointer">Release {current.name}</button>}
+                  {Bank.BANK_STAFF_CATALOG.filter((c) => c.role === role).map((c) => {
+                    const locked = relationship < c.minRelationship;
+                    const isCurrent = current?.candidateId === c.id;
+                    return (
+                      <div key={c.id} className={`bg-white/5 border rounded-2xl p-4 ${isCurrent ? 'border-amber-400/60' : 'border-white/10'} ${locked ? 'opacity-60' : ''}`}>
+                        <div className="flex justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-black text-gray-100">{c.name} <span className="text-amber-300">{'★'.repeat(c.quality)}</span></p>
+                            <p className="text-[11px] text-gray-400">{c.duty}</p>
+                            <p className="text-[10px] text-gray-500">{locked ? `Serves clients with ${$(c.minRelationship)}+ at Crown (yours ${$(relationship)})` : 'Available now'}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-sm font-black font-mono text-gray-100">{$(c.weeklyFee)}/wk</p>
+                            <button onClick={() => hire(c.id)} disabled={locked || isCurrent} className={`mt-2 px-4 py-2 rounded-xl text-[11px] font-black ${locked || isCurrent ? 'bg-white/5 text-gray-500 cursor-not-allowed' : 'bg-amber-400 text-amber-950 cursor-pointer'}`}>{isCurrent ? 'Hired ✓' : locked ? 'Locked' : 'Hire'}</button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {tab === 'CARDS' && (
           <div className="space-y-3">
-            <p className="text-[11px] text-gray-400">Real balances: charges add debt, minimums auto-pay weekly, interest 24% APR on balance. Cashback accrues on charges and pays as a statement credit every 4 weeks. Utilization {Bank.cardUtilizationPct(bank)}% — keep under 30% to build credit.</p>
+            <p className="text-[11px] text-gray-400">Real balances: cash advances put money in checking minus a 5% fee, minimums auto-pay weekly, interest 24% APR on balance. Old cashback still pays as a statement credit every 4 weeks. Utilization {Bank.cardUtilizationPct(bank)}% — keep under 30% to build credit.</p>
             {CARD_TIERS.map((c) => {
               const owned = (bank.creditCards || []).includes(c.id);
               const bal = bank.cardBalances?.[c.id] || 0;
@@ -377,15 +520,15 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                   <div className="flex justify-between mt-3 text-[11px] font-mono">
                     <span>Balance <b>{$(bal)}</b></span><span>Limit <b>{$(c.limit)}</b></span>
                     {owned && bal > 0 && <span>Min due <b>{$(Bank.cardMinimumPayment(bal))}/wk</b></span>}
-                    {owned && (bank.cardCashbackPending?.[c.id] || 0) > 0 && <span className="text-emerald-300">Cashback pending <b>{$(bank.cardCashbackPending?.[c.id] || 0)}</b></span>}
+                    {owned && (bank.cardCashbackPending?.[c.id] || 0) > 0 && <span className="text-amber-300">Cashback pending <b>{$(bank.cardCashbackPending?.[c.id] || 0)}</b></span>}
                   </div>
-                  {owned && <div className="h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden"><div className={`h-full rounded-full ${bal / c.limit > 0.8 ? 'bg-red-400' : 'bg-emerald-400'}`} style={{ width: `${Math.min(100, (bal / c.limit) * 100)}%` }} /></div>}
+                  {owned && <div className="h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden"><div className={`h-full rounded-full ${bal / c.limit > 0.8 ? 'bg-red-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, (bal / c.limit) * 100)}%` }} /></div>}
                   <div className="flex gap-2 mt-4">
                     {!owned
-                      ? <button onClick={() => applyCard(c)} className={`flex-1 py-2.5 rounded-xl text-[11px] font-black cursor-pointer ${bank.creditScore >= c.minCredit ? 'bg-emerald-400 text-emerald-950' : 'bg-white/10 text-gray-400'}`}>Apply{bank.creditScore < c.minCredit ? ` (needs ${c.minCredit})` : ''}</button>
+                      ? <button onClick={() => applyCard(c)} className={`flex-1 py-2.5 rounded-xl text-[11px] font-black cursor-pointer ${bank.creditScore >= c.minCredit ? 'bg-amber-400 text-amber-950' : 'bg-white/10 text-gray-400'}`}>Apply{bank.creditScore < c.minCredit ? ` (needs ${c.minCredit})` : ''}</button>
                       : <>
-                          <button onClick={() => chargeCard(c)} className="flex-1 py-2.5 rounded-xl bg-white/10 text-gray-100 text-[11px] font-black cursor-pointer">Charge {$(Math.min(5000, Math.max(100, Math.floor(c.limit * 0.02))))}</button>
-                          <button onClick={() => payCard(c)} className="flex-1 py-2.5 rounded-xl bg-emerald-400 text-emerald-950 text-[11px] font-black cursor-pointer">Pay balance {$(bal)}</button>
+                          <button onClick={() => chargeCard(c)} className="flex-1 py-2.5 rounded-xl bg-white/10 text-gray-100 text-[11px] font-black cursor-pointer">Cash advance {$(Math.min(5000, Math.max(100, Math.floor(c.limit * 0.02))))}</button>
+                          <button onClick={() => payCard(c)} className="flex-1 py-2.5 rounded-xl bg-amber-400 text-amber-950 text-[11px] font-black cursor-pointer">Pay balance {$(bal)}</button>
                         </>}
                   </div>
                 </div>
@@ -400,9 +543,9 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
               <div key={g.id} className="bg-white/5 border border-white/10 rounded-2xl p-4">
                 <div className="flex justify-between">
                   <p className="text-sm font-black text-gray-100">🎯 {g.name}</p>
-                  <p className="text-xs font-mono font-black text-emerald-300">{$(g.saved)} / {$(g.target)}</p>
+                  <p className="text-xs font-mono font-black text-amber-300">{$(g.saved)} / {$(g.target)}</p>
                 </div>
-                <div className="h-2 bg-white/10 rounded-full mt-2.5 overflow-hidden"><div className="h-full bg-emerald-400 rounded-full" style={{ width: `${Math.min(100, (g.saved / Math.max(1, g.target)) * 100)}%` }} /></div>
+                <div className="h-2 bg-white/10 rounded-full mt-2.5 overflow-hidden"><div className="h-full bg-amber-400 rounded-full" style={{ width: `${Math.min(100, (g.saved / Math.max(1, g.target)) * 100)}%` }} /></div>
                 <p className="text-[10px] text-gray-400 mt-1.5">{g.completedWeek ? `Reached week ${g.completedWeek} ✓` : `${$(g.weeklyContribution)}/wk auto-save · ${g.weeklyContribution > 0 ? Math.ceil((g.target - g.saved) / g.weeklyContribution) : '∞'} weeks to go`}</p>
               </div>
             ))}
@@ -414,20 +557,32 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                 <input type="number" value={goalTarget} onChange={(e) => setGoalTarget(e.target.value)} placeholder="Target $" className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono text-white outline-none" />
                 <input type="number" value={goalWeekly} onChange={(e) => setGoalWeekly(e.target.value)} placeholder="$/week" className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono text-white outline-none" />
               </div>
-              <button onClick={addGoal} className="w-full py-3 rounded-xl bg-emerald-400 text-emerald-950 text-xs font-black cursor-pointer">Create goal</button>
+              <button onClick={addGoal} className="w-full py-3 rounded-xl bg-amber-400 text-amber-950 text-xs font-black cursor-pointer">Create goal</button>
             </div>
           </div>
         )}
 
         {tab === 'ACTIVITY' && (
           <div className="space-y-3">
+            <div className="bg-white/5 border border-amber-400/25 rounded-2xl p-4">
+              <p className="text-[10px] tracking-[2px] text-amber-200 font-black">🧾 TAX STATEMENT — LAST 52 WEEKS (FROM LEDGER)</p>
+              <div className="grid grid-cols-2 gap-2 mt-3 text-center">
+                {([['Interest earned', $(tax.interestEarned)], ['Tax withheld', $(tax.taxWithheld)], ['Investments net', signed(tax.investmentNet)], ['Loan interest paid (life)', $(tax.loanInterestPaidLifetime)], ['Compliance score', `${tax.complianceScore}/100`], ['Audit risk', `${tax.auditRiskPct}%`]] as [string, string][]).map(([k, v]) => (
+                  <div key={k} className="bg-black/30 rounded-xl py-2 px-1">
+                    <p className="text-[8px] tracking-widest text-gray-500 font-black">{k.toUpperCase()}</p>
+                    <p className="text-xs font-black font-mono text-gray-100">{v}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-gray-500 mt-2">Lifetime: gains {signed(tax.capitalGainsLifetime)} · tax withheld {$(tax.taxWithheldLifetime)}. Offshore balances raise audit risk.</p>
+            </div>
             <div className="relative">
               <Search className="w-4 h-4 text-gray-500 absolute left-3 top-3" />
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transactions…" className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-sm text-white outline-none" />
             </div>
             <div className="flex gap-1.5 overflow-x-auto">
               {cats.map((c) => (
-                <button key={c} onClick={() => setCatFilter(c)} className={`px-3 py-1.5 rounded-full text-[10px] font-black whitespace-nowrap cursor-pointer border ${catFilter === c ? 'bg-emerald-400 text-emerald-950 border-emerald-400' : 'bg-white/5 text-gray-300 border-white/10'}`}>{c}</button>
+                <button key={c} onClick={() => setCatFilter(c)} className={`px-3 py-1.5 rounded-full text-[10px] font-black whitespace-nowrap cursor-pointer border ${catFilter === c ? 'bg-amber-400 text-amber-950 border-amber-400' : 'bg-white/5 text-gray-300 border-white/10'}`}>{c}</button>
               ))}
             </div>
             {txs.length === 0 && <p className="text-xs text-gray-500 bg-white/5 rounded-xl p-3">No transactions match.</p>}
@@ -438,7 +593,7 @@ export const BankView: React.FC<Props> = ({ onBack, networkState, onUpdateState 
                     <p className="text-xs font-bold text-gray-100 truncate">{t.description || t.title}</p>
                     <p className="text-[9px] text-gray-500 font-mono">{t.category} · week {t.week}</p>
                   </div>
-                  <span className={`font-mono font-black text-xs shrink-0 ${t.amount >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>{signed(t.amount)}</span>
+                  <span className={`font-mono font-black text-xs shrink-0 ${t.amount >= 0 ? 'text-amber-300' : 'text-red-300'}`}>{signed(t.amount)}</span>
                 </div>
               ))}
             </div>

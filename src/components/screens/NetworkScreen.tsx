@@ -219,8 +219,8 @@ export const NetworkScreen: React.FC = () => {
       title: 'BANK',
       emoji: '🏦',
       icon: Landmark,
-      badge: `${networkState.bankAccount?.reputationRating || 'A'} Rating`,
-      highlightColor: 'from-sky-500/20 to-blue-950/40 border-sky-500/40 text-sky-300',
+      badge: `${networkState.bankAccount?.privateTier || 'Crown Private'} · ${networkState.bankAccount?.reputationRating || 'A'} Rating`,
+      highlightColor: 'from-amber-400/30 to-yellow-950/50 border-amber-400/50 text-amber-200',
     },
 
     // ROW 3

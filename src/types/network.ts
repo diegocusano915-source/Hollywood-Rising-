@@ -338,7 +338,7 @@ export interface FinancialSummary {
 // 6. BANK & FINANCIAL REPUTATION
 export type FinancialReputationRating = 'AAA' | 'AA' | 'A' | 'BBB' | 'BB' | 'B' | 'CCC';
 
-export type LoanKind = 'PERSONAL' | 'MORTGAGE' | 'BUSINESS' | 'PRODUCTION' | 'CREDIT_CARD' | 'ACQUISITION';
+export type LoanKind = 'PERSONAL' | 'MORTGAGE' | 'FLEET' | 'BUSINESS' | 'PRODUCTION' | 'CREDIT_CARD' | 'ACQUISITION';
 export interface GeneratedLoanOffer {
   id: string;
   kind?: LoanKind;
@@ -348,7 +348,7 @@ export interface GeneratedLoanOffer {
   collateralRequired?: boolean;
   maxDtiPct?: number;
   title: string; // 'Starter Loan', 'Business Expansion Loan', 'Studio Growth Loan', 'Luxury Investment Loan', 'Corporate Acquisition Loan'
-  type: 'Personal Loan' | 'Business Line' | 'Mortgage' | 'Emergency Credit' | 'Studio Growth' | 'Acquisition';
+  type: 'Personal Loan' | 'Business Line' | 'Mortgage' | 'Fleet Loan' | 'Emergency Credit' | 'Studio Growth' | 'Acquisition';
   principal: number;
   interestRatePct: number;
   weeklyPayment: number;
@@ -378,7 +378,7 @@ export interface BankLoan {
   totalPaid?: number;
   totalInterestPaid?: number;
   refinancedFromId?: string;
-  type: 'Personal Loan' | 'Business Line' | 'Mortgage' | 'Emergency Credit' | 'Studio Growth' | 'Acquisition';
+  type: 'Personal Loan' | 'Business Line' | 'Mortgage' | 'Fleet Loan' | 'Emergency Credit' | 'Studio Growth' | 'Acquisition';
   title?: string;
   principal: number;
   balanceRemaining: number;
@@ -478,6 +478,29 @@ export interface BankAccount {
   weeklyCashflowHistory?: { week: number; income: number; expenses: number; net: number }[];
   cardCashbackPending?: Record<string, number>; // roadmap 9: accrued, paid as statement credit every 4 wks
   cardCashbackEarned?: number; // lifetime cashback actually credited
+  // ROADMAP 3 #13 — Crown Private Bank
+  privateTier?: BankPrivateTier;
+  certificates?: BankCertificate[];
+  investments?: BankInvestment[];
+  bankStaff?: Partial<Record<BankStaffRole, BankStaffMember>>;
+  taxWithheldLifetime?: number;
+  capitalGainsLifetime?: number;
+}
+
+export type BankPrivateTier = 'Standard' | 'Gold' | 'Platinum' | 'Private' | 'Diamond';
+export interface BankCertificate {
+  id: string; principal: number; apyPct: number; termWeeks: number;
+  openedWeek: number; maturesWeek: number; accruedInterest: number; status: 'ACTIVE' | 'MATURED' | 'BROKEN';
+}
+export type BankInvestmentKind = 'EQUITY' | 'BOND' | 'FUND';
+export interface BankInvestment {
+  id: string; kind: BankInvestmentKind; catalogId: string; name: string;
+  invested: number; value: number; openedWeek: number; totalReturn: number;
+}
+export type BankStaffRole = 'MANAGER' | 'ADVISOR' | 'OFFICER';
+export interface BankStaffMember {
+  candidateId: string; name: string; role: BankStaffRole; quality: number; // 1-3 stars
+  weeklyFee: number; hiredWeek: number; weeksServed?: number;
 }
 
 export interface SavingsGoal {

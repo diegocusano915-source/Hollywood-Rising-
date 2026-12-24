@@ -1972,6 +1972,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         savingsInterestThisWeek = Math.round(networkState.bankAccount.savingsBalance * (networkState.bankAccount.savingsApy / 52));
         if (savingsInterestThisWeek > 0) {
           networkState.bankAccount.savingsBalance += savingsInterestThisWeek;
+          networkState.bankAccount.lifetimeInterestEarned = (networkState.bankAccount.lifetimeInterestEarned || 0) + savingsInterestThisWeek;
+          networkState.bankAccount.transactionHistory = [{ id: `tx_savint_${newWeek}`, description: 'Savings interest', title: 'Savings interest', amount: savingsInterestThisWeek, type: 'INCOME' as const, category: 'INTEREST', week: newWeek }, ...(networkState.bankAccount.transactionHistory || [])].slice(0, 200);
           networkSavings.push(`Earned $${savingsInterestThisWeek.toLocaleString()} interest on savings balance`);
         }
       }

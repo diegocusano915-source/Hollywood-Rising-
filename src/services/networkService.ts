@@ -937,7 +937,7 @@ export const getWealthBreakdown = (state: NetworkFullState, playerMoney: number)
   const properties = (state.properties || []).filter((p) => p.isOwned).reduce((s, p) => s + (p.price || 0), 0);
   const vehicles = (state.vehicles || []).filter((v) => v.isOwned).reduce((s, v) => s + (v.price || 0), 0);
   const vault = (state.vaultItems || []).reduce((s, i) => s + (i.estimatedValue || 0), 0);
-  const bank = (state.bankAccount?.savingsBalance || 0) + (state.bankAccount?.offshoreBalance || 0) + (state.bankAccount?.investmentBalance || 0) + (state.bankAccount?.businessBalance || 0);
+  const bank = (state.bankAccount?.savingsBalance || 0) + (state.bankAccount?.offshoreBalance || 0) + (state.bankAccount?.investmentBalance || 0) + (state.bankAccount?.businessBalance || 0) + (state.bankAccount ? Bank.cdTotal(state.bankAccount) : 0);
   let empire = 0;
   let empireDebt = 0;
   try {
@@ -1312,7 +1312,7 @@ export const NetworkService = {
 
     const vaultValue = (state.vaultItems || []).reduce((sum, item) => sum + (item.estimatedValue || 0), 0);
 
-    const savingsBalance = (state.bankAccount?.savingsBalance || 0) + (state.bankAccount?.offshoreBalance || 0);
+    const savingsBalance = (state.bankAccount?.savingsBalance || 0) + (state.bankAccount?.offshoreBalance || 0) + (state.bankAccount ? Bank.cdTotal(state.bankAccount) : 0);
     const investmentBalance = state.bankAccount?.investmentBalance || 0;
     const businessBalance = state.bankAccount?.businessBalance || 0;
 
@@ -1546,11 +1546,13 @@ export const NetworkService = {
     const nextState: NetworkFullState = JSON.parse(JSON.stringify(currentState));
     if (!nextState.bankAccount) return { nextState: currentState, cashDeducted: 0, creditScoreDelta: 0, logMessages: [] };
     const startScore = nextState.bankAccount.creditScore || 320;
-    const res = Bank.processBankWeek(nextState.bankAccount, playerMoney, week);
+    const res = Bank.processBankWeek(nextState.bankAccount, playerMoney, week, { weeklyIncome: Math.max(0, NetworkService.calculateFinancialSummary(nextState, playerMoney).weeklyIncome) });
     // Collateral seizure on default: property leaves ownership, mortgage cleared
     for (const pid of res.defaultedCollateralIds) {
       const prop = (nextState.properties || []).find((x: any) => x.id === pid);
       if (prop) { prop.isOwned = false; prop.isMortgaged = false; prop.mortgageRemaining = 0; prop.isRentedOut = false; }
+      const veh = (nextState.vehicles || []).find((x: any) => x.id === pid);
+      if (veh) { veh.isOwned = false; veh.isChartered = false; veh.maintenance = null; veh.isPrimaryDrive = false; }
     }
     nextState.bankAccount.transactionHistory = [...res.txs, ...(nextState.bankAccount.transactionHistory || [])].slice(0, 200);
     nextState.bankAccount.checkingBalance = Math.max(0, playerMoney - res.cashDeducted);
@@ -1561,9 +1563,11 @@ export const NetworkService = {
   generateLoanOffers: (state: NetworkFullState, player: Player): GeneratedLoanOffer[] => {
     const summary = NetworkService.calculateFinancialSummary(state, player.money);
     const collateralValue = (state.properties || []).filter((x: any) => x.isOwned).reduce((a: number, x: any) => a + (x.price || 0), 0);
+    const fleetCollateralValue = (state.vehicles || []).filter((x: any) => x.isOwned).reduce((a: number, x: any) => a + (x.price || 0), 0);
     return Bank.generateBankOffers({
       creditScore: state.bankAccount?.creditScore || 320, netWorth: Math.max(0, summary.netWorth),
-      weeklyIncome: Math.max(0, summary.weeklyIncome), collateralValue,
+      weeklyIncome: Math.max(0, summary.weeklyIncome), collateralValue, fleetCollateralValue,
+      officerQuality: state.bankAccount ? Bank.staffQuality(state.bankAccount, 'OFFICER') : 0,
       bankruptUntilWeek: state.bankAccount?.bankruptcy?.untilWeek, week: player.dateWeek || 1,
     }, state.bankAccount ? Bank.weeklyDebtPayments(state.bankAccount) : 0);
   },
@@ -1571,9 +1575,11 @@ export const NetworkService = {
   loanBlockReason: (state: NetworkFullState, offer: GeneratedLoanOffer, player: Player): string | null => {
     const summary = NetworkService.calculateFinancialSummary(state, player.money);
     const collateralValue = (state.properties || []).filter((x: any) => x.isOwned).reduce((a: number, x: any) => a + (x.price || 0), 0);
+    const fleetCollateralValue = (state.vehicles || []).filter((x: any) => x.isOwned).reduce((a: number, x: any) => a + (x.price || 0), 0);
     return Bank.offerBlockReason(offer, {
       creditScore: state.bankAccount?.creditScore || 320, netWorth: Math.max(0, summary.netWorth),
-      weeklyIncome: Math.max(0, summary.weeklyIncome), collateralValue,
+      weeklyIncome: Math.max(0, summary.weeklyIncome), collateralValue, fleetCollateralValue,
+      officerQuality: state.bankAccount ? Bank.staffQuality(state.bankAccount, 'OFFICER') : 0,
       bankruptUntilWeek: state.bankAccount?.bankruptcy?.untilWeek, week: player.dateWeek || 1,
     }, state.bankAccount ? Bank.weeklyDebtPayments(state.bankAccount) : 0);
   },
@@ -1589,9 +1595,10 @@ export const NetworkService = {
     if (block) return { nextState: currentState, cashAdded: 0, message: `Declined: ${block}`, success: false };
     let collateral: { id: string; name: string; value: number } | undefined;
     if (offer.collateralRequired) {
-      const prop = (nextState.properties || []).filter((x: any) => x.isOwned && (x.price || 0) >= offer.principal * 0.5)
+      const pool = offer.kind === 'FLEET' ? (nextState.vehicles || []) : (nextState.properties || []);
+      const asset = pool.filter((x: any) => x.isOwned && (x.price || 0) >= offer.principal * 0.5)
         .sort((a: any, b: any) => (a.price || 0) - (b.price || 0))[0];
-      if (prop) collateral = { id: prop.id, name: prop.name, value: prop.price };
+      if (asset) collateral = { id: asset.id, name: asset.name, value: asset.price };
     }
     const loan = Bank.makeLoan(offer, player.dateWeek || 1, collateral);
     nextState.bankAccount.activeLoans = [...(nextState.bankAccount.activeLoans || []), loan];
@@ -1639,7 +1646,8 @@ export const NetworkService = {
   repayLoanEarly: (
     currentState: NetworkFullState,
     loanId: string,
-    playerMoney: number
+    playerMoney: number,
+    currentWeek?: number
   ): { nextState: NetworkFullState; cashDeducted: number; message: string; success: boolean } => {
     const nextState: NetworkFullState = JSON.parse(JSON.stringify(currentState));
     if (!nextState.bankAccount?.activeLoans) {
@@ -1652,16 +1660,15 @@ export const NetworkService = {
     }
 
     const loan = nextState.bankAccount.activeLoans[targetLoanIndex];
-    if (playerMoney < loan.balanceRemaining) {
+    const payAmount = Bank.payoffQuote(loan, currentWeek ?? loan.approvalWeek ?? 1).amount;
+    if (playerMoney < payAmount) {
       return {
         nextState: currentState,
         cashDeducted: 0,
-        message: `Insufficient cash! Paying off this loan requires $${loan.balanceRemaining.toLocaleString()}.`,
+        message: `Insufficient cash! Paying off this loan requires $${payAmount.toLocaleString()} (balance + any prepayment fee).`,
         success: false,
       };
     }
-
-    const payAmount = Bank.payoffQuote(loan, loan.approvalWeek || 1).amount;
     nextState.bankAccount.checkingBalance = Math.max(0, nextState.bankAccount.checkingBalance - payAmount);
 
     // Realistic credit score increase (+5 to +15 depending on repayment performance)
