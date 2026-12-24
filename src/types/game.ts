@@ -326,6 +326,7 @@ export interface AuditionApplication {
 
 export type ProductionStage =
   | 'Pending Negotiation'
+  | 'Queued'
   | 'Contract Signed'
   | 'Pre-Production'
   | 'Filming'
@@ -422,6 +423,11 @@ export interface BookedProject {
   franchisePart?: number;
   maxFranchisePart?: number;
   maxTvSeason?: number;
+  fanDemand?: number;
+  castReturning?: string[];
+  castLeaving?: string[];
+  isSpinoff?: boolean;
+  trilogyBonus?: boolean;
 }
 
 export interface ReleasedMovie {
@@ -469,6 +475,8 @@ export interface ReleasedMovie {
   sequelOffered?: boolean;
   sequelOfferedPart?: number;
   sequelTarget?: number;
+  sequelDecisionNotified?: boolean;
+  fanDemand?: number;
   // Contract + weekly-run economics (backend actually pays from rentals)
   backendPercent?: number;
   profitSharePercent?: number;
