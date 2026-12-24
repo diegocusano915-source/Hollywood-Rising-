@@ -666,6 +666,7 @@ export interface EliteClubState {
   deals?: SocietyDeal[];
   /** Week the yearly dues were last charged (absolute year*52+week) */
   duesLastChargedWeek?: number;
+  blackCard?: import('../services/blackCardEngine').BlackCardState;
 }
 
 /** A real-outcome deal generated inside a DM thread */

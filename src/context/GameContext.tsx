@@ -48,6 +48,7 @@ import { getAgentById, getManagerById } from '../database/representationDatabase
 import { scheduleTvInterview, processTvOffersWeekly, scheduleRadioInterview, processRadioOffersWeekly } from '../services/tvInterviewEngine';
 import { processInterviewEcosystemWeek, latestAftermath } from '../services/interviewEcosystem';
 import { ensureSocietyState, processSocietyWeek } from '../services/societyEngine';
+import { ensureBlackCard, blackCardWeek } from '../services/blackCardEngine';
 import { processStudioWeek, loadStudioState, saveStudioState } from '../services/personalStudioEngine';
 import { loadAcqState, saveAcqState, processAcquisitionsWeek } from '../services/acquisitionsEngine';
 import { loadStreamingState, saveStreamingState, processStreamingRoyaltiesWeek, processBidsWeekly, processNpcLicensingWeek, drainNpcSigningBonuses } from '../services/streamingEngine';
@@ -2069,6 +2070,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           dateWeek: newWeek,
           dateYear: newYear,
         });
+      }
+      if (societyState.eliteClub.isMember) {
+        const bcTick = blackCardWeek(ensureBlackCard(societyState.eliteClub), newYear * 52 + newWeek);
+        if (bcTick.wages > 0) { p.money = Math.max(0, p.money - bcTick.wages); socialPosts.push(`🖤 Black Card Society staff wages $${bcTick.wages.toLocaleString()} paid.`); }
+        if (bcTick.scandalHit) { p.fans = Math.max(0, Math.floor((p.fans || 0) * 0.98)); }
+        socialPosts.push(...bcTick.lines);
       }
       EmpireService.saveState(societyState);
     } catch (e) {

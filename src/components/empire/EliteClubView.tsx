@@ -19,6 +19,7 @@ import {
   acceptDeal, declineDeal, hostSocietyEvent, tierFor,
 } from '../../services/societyEngine';
 import { ArrowLeft, Search } from 'lucide-react';
+import { ensureBlackCard, yearlyRankings, playerRank, SOCIETY_STAFF_CATALOG, hireSocietyStaff, fireSocietyStaff, SOCIETY_EVENTS, attendEvent, acceptGig, declineGig, openAuction, bidAuction, BLACK_CARD_PERKS, usePerk } from '../../services/blackCardEngine';
 
 interface Props {
   empireState: EmpireFullState;
@@ -33,7 +34,7 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
   const { player, saveData, updateSave, persistNow } = useGame();
   const ec = empireState.eliteClub;
 
-  const [tab, setTab] = useState<'NETWORK' | 'CONCIERGE' | 'DEALS'>('NETWORK');
+  const [tab, setTab] = useState<'RANKINGS' | 'EVENTS' | 'STAFF' | 'NETWORK' | 'CONCIERGE' | 'DEALS'>('RANKINGS');
   const [openRealm, setOpenRealm] = useState<EliteRealm | null>(null);
   const [openContact, setOpenContact] = useState<SocietyContact | null>(null);
   const [search, setSearch] = useState('');
@@ -142,7 +143,7 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
           <div>
             <h3 className="text-xl font-black text-white">THE BLACK CARD SOCIETY</h3>
             <p className="text-[10px] text-gray-400 leading-relaxed mt-1 max-w-xs mx-auto">
-              140 members. 10 realms. 69 household names. DM anyone — conversations unlock real contracts, co-investments and favors.
+              140 fictional top celebrities. Yearly Top 100 rankings, tiers, events, connections, gigs and secret auctions.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2 text-left max-w-xs mx-auto">
@@ -177,14 +178,11 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
         {/* header */}
         <div className="flex gap-2.5 items-center px-3 py-2.5 bg-[#0a0f16] border-b border-[#1c2833]">
           <button onClick={() => setOpenContact(null)} className="text-[10px] font-black text-[#7ab3ec] cursor-pointer">← Back</button>
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center text-[13px] font-black shrink-0"
-            style={{ background: `${openContact.tint}22`, border: `1px solid ${openContact.tint}44`, color: openContact.tint }}>
-            {initials(openContact.name)}
-          </div>
+          <img src={openContact.portrait} alt={openContact.name} className="w-9 h-9 rounded-xl object-cover shrink-0 border border-[#f5b942]/40" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
               <b className="text-[12px] text-white truncate">{openContact.name}</b>
-              {openContact.isReal && <span className="text-[6px] font-black px-1.5 py-0.5 rounded bg-[#cf9df0]/15 text-[#cf9df0] border border-[#cf9df0]/35">REAL</span>}
+              
             </div>
             <span className="text-[7.5px] text-[#5c6470] block truncate">{openContact.title} · {fmtNW(openContact.netWorth)}</span>
           </div>
@@ -255,8 +253,8 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
         <button onClick={onBack} className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-gray-300 text-xs font-black cursor-pointer flex items-center gap-2">
           <ArrowLeft className="w-4 h-4" /> Back
         </button>
-        <div className="flex gap-1.5">
-          {(['NETWORK', 'CONCIERGE', 'DEALS'] as const).map((t) => (
+        <div className="flex gap-1.5 overflow-x-auto max-w-[72%] pb-1">
+          {(['RANKINGS','EVENTS','STAFF','NETWORK', 'CONCIERGE', 'DEALS'] as const).map((t) => (
             <button key={t} onClick={() => { setTab(t); setOpenRealm(null); }}
               className={`px-2.5 py-1.5 rounded-lg text-[8.5px] font-black cursor-pointer ${tab === t ? 'bg-[#f5b942] text-black' : 'bg-white/5 text-gray-400 border border-white/10'}`}>
               {t}{t === 'DEALS' && pendingDeals.length > 0 ? ` (${pendingDeals.length})` : ''}
@@ -279,12 +277,92 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
         </div>
       </div>
 
+
+      {/* ================= ROADMAP 4 #2 ================= */}
+      {(() => {
+        const bc = ensureBlackCard(ec);
+        const pr = playerRank(player.dateYear, player.fameXp || 0, player.fans || 0, player.money || 0, bc.connectionScore);
+        const commitBc = (mut: (b: any) => void) => { const next = { ...empireState, eliteClub: { ...ec } }; const b = ensureBlackCard(next.eliteClub); mut(b); commit(next); return b; };
+        if (tab === 'RANKINGS') {
+          const board = yearlyRankings(player.dateYear, ec.relationships || {});
+          return (<div className="px-3 space-y-2">
+            <div className="rounded-2xl border border-[#f5b942] bg-black p-4 text-center" style={{boxShadow:'0 0 24px #f5b94255'}}>
+              <div className="text-[9px] tracking-[3px] text-[#f5b942] font-black">🖤✨ BLACK CARD SOCIETY ✨</div>
+              <h3 className="text-white font-black text-lg mt-1">{`${player.firstName} ${player.lastName}`.toUpperCase()} 👑</h3>
+              <p className="text-[10px] text-[#fde68a]">{pr.rank ? `Rank #${pr.rank} · ${pr.tier} Tier` : 'Unranked — earn fame, fans, money & connections'} · {player.dateYear} · Connections {bc.connectionScore} · Events {bc.eventsAttended}</p>
+              <p className="text-[8px] text-gray-400">Rival Society pressure {bc.rivalScore}/100 · Secrets {bc.secrets} · Scandal risk {bc.scandalRisk}%{bc.mentorId ? ' · Mentor active' : ''}</p>
+            </div>
+            <b className="text-[12px] text-white">🏆 {player.dateYear} Top 100 Celebrities</b>
+            {board.slice(0, 30).map((r) => (
+              <button key={r.contact.id} onClick={() => openDM(r.contact)} className="w-full flex gap-2.5 items-center bg-[#0a0f16] border border-[#f5b942]/25 rounded-xl px-3 py-2 text-left cursor-pointer">
+                <b className="text-[#f5b942] font-mono text-[12px] w-8">#{r.rank}</b>
+                <img src={r.contact.portrait} alt={r.contact.name} className="w-10 h-10 rounded-xl object-cover border border-[#f5b942]/40" />
+                <span className="flex-1 min-w-0"><b className="text-[11px] text-white block truncate">{r.contact.name}</b><span className="text-[7.5px] text-gray-400 block truncate">{r.contact.title} · {r.contact.realm}</span></span>
+                <span className="text-right"><b className="text-[9px] text-[#f5b942] block">{r.tier}</b><span className="text-[7px] text-gray-400">{r.movement > 0 ? `▲${r.movement}` : r.movement < 0 ? `▼${-r.movement}` : '—'} · {r.score}</span></span>
+              </button>))}
+            <p className="text-[8px] text-gray-500 text-center">Showing top 30 of 100 · rankings reshuffle every year · tap a celebrity to DM</p>
+          </div>);
+        }
+        if (tab === 'EVENTS') return (<div className="px-3 space-y-2">
+          <b className="text-[12px] text-white">🥂 Society Events — managers & agents share them to your X writers</b>
+          {SOCIETY_EVENTS.map((evt) => (
+            <div key={evt.id} className="rounded-xl border border-[#f5b942]/30 bg-black/60 p-3">
+              <div className="flex justify-between"><b className="text-[11px] text-white">{evt.icon} {evt.title}</b><span className="text-[#f5b942] font-mono text-[10px]">${evt.cost.toLocaleString()}</span></div>
+              <p className="text-[8.5px] text-gray-400">{evt.desc} · {evt.minTier === 'Any' ? 'All members' : evt.minTier + ' tier'} · connections +{evt.connectionGain}</p>
+              <button className="w-full mt-2 py-2 rounded-lg bg-[#f5b942] text-black text-[9px] font-black cursor-pointer" onClick={() => {
+                if ((player.money || 0) < evt.cost) { showFb('Insufficient cash.', false); return; }
+                let res: any; commitBc((b: any) => { res = attendEvent(b, evt, { absWeek: player.dateYear * 52 + player.dateWeek, year: player.dateYear, playerTier: pr.tier, fameXp: player.fameXp || 0, fans: player.fans || 0 }); });
+                if (!res.ok) { showFb(res.message, false); return; }
+                updateSave({ ...saveData, player: { ...player, money: player.money - evt.cost, fans: (player.fans || 0) + res.fans, fameXp: (player.fameXp || 0) + scaleFameXp(res.fameXp) } });
+                showFb(res.message);
+              }}>ATTEND</button>
+            </div>))}
+          <b className="text-[12px] text-white block pt-2">🤝 Connections — gigs, jobs & film deals</b>
+          {bc.gigs.filter((g: any) => g.status === 'PENDING').length === 0 && <p className="text-[9px] text-gray-400">Attend events — connections will offer gigs and jobs here.</p>}
+          {bc.gigs.filter((g: any) => g.status === 'PENDING').map((g: any) => (
+            <div key={g.id} className="rounded-xl border border-emerald-400/30 bg-emerald-500/5 p-3">
+              <b className="text-[10.5px] text-white block">{g.title}</b>
+              <span className="text-[8px] text-gray-400">{g.kind} · {g.pay ? `$${g.pay.toLocaleString()}` : 'mentorship'} · +{g.fans.toLocaleString()} fans</span>
+              <div className="flex gap-1.5 mt-2">
+                <button className="flex-1 py-2 rounded-lg bg-emerald-400 text-black text-[9px] font-black cursor-pointer" onClick={() => { let r: any; commitBc((b: any) => { r = acceptGig(b, g.id); }); updateSave({ ...saveData, player: { ...player, money: (player.money || 0) + r.pay, fans: (player.fans || 0) + r.fans, fameXp: (player.fameXp || 0) + scaleFameXp(r.fameXp) } }); showFb(r.message); }}>ACCEPT</button>
+                <button className="px-3 py-2 rounded-lg bg-white/5 text-gray-400 text-[9px] font-black cursor-pointer" onClick={() => commitBc((b: any) => declineGig(b, g.id))}>PASS</button>
+              </div>
+            </div>))}
+          <b className="text-[12px] text-white block pt-2">🔨 Secret Auction</b>
+          {bc.auctions.find((a: any) => a.status === 'OPEN') ? (() => { const a: any = bc.auctions.find((x: any) => x.status === 'OPEN'); return (
+            <div className="rounded-xl border border-[#f5b942]/40 bg-black/60 p-3">
+              <b className="text-[10.5px] text-white block">{a.title}</b>
+              <span className="text-[8px] text-gray-400">Current bid ${a.currentBid.toLocaleString()} · rival {a.rivalBidder}</span>
+              <button className="w-full mt-2 py-2 rounded-lg bg-[#f5b942] text-black text-[9px] font-black cursor-pointer" onClick={() => { const amt = Math.round(a.currentBid * 1.25); if ((player.money || 0) < amt) { showFb('Insufficient cash for that bid.', false); return; } let r: any; commitBc((b: any) => { r = bidAuction(b, amt); }); if (r.won) updateSave({ ...saveData, player: { ...player, money: player.money - r.cost, fameXp: (player.fameXp || 0) + scaleFameXp(r.fameXp) } }); showFb(r.message, r.ok); }}>BID ${Math.round(a.currentBid * 1.25).toLocaleString()}</button>
+            </div>); })() : <button className="w-full py-2.5 rounded-lg bg-white/10 text-white text-[9px] font-black cursor-pointer" onClick={() => commitBc((b: any) => openAuction(b, player.dateYear * 52 + player.dateWeek))}>OPEN SECRET AUCTION</button>}
+          <b className="text-[12px] text-white block pt-2">🖤 Black Card Perks</b>
+          {BLACK_CARD_PERKS.map((perk) => (
+            <div key={perk.id} className="rounded-xl border border-white/10 bg-black/40 p-3 flex justify-between items-center gap-2">
+              <span><b className="text-[10px] text-white block">{perk.title}</b><span className="text-[8px] text-gray-400">{perk.desc} · ${perk.cost.toLocaleString()}</span></span>
+              <button className="px-3 py-2 rounded-lg bg-[#f5b942] text-black text-[8px] font-black cursor-pointer shrink-0" onClick={() => { if ((player.money || 0) < perk.cost) { showFb('Insufficient cash.', false); return; } let r: any; commitBc((b: any) => { r = usePerk(b, perk.id); }); if (!r.ok) { showFb(r.message, false); return; } updateSave({ ...saveData, player: { ...player, money: player.money - r.cost, fans: (player.fans || 0) + r.fans, energy: Math.min(100, (player.energy || 0) + r.energy) } }); showFb(r.message); }}>USE</button>
+            </div>))}
+          {bc.xPosts.length > 0 && <div><b className="text-[11px] text-white">𝕏 Posted by your writers</b>{bc.xPosts.slice(0, 3).map((x: any) => <p key={x.id} className="text-[8.5px] text-gray-300 mt-1">{x.text} <span className="text-gray-500">({x.views.toLocaleString()} views · {x.likes.toLocaleString()} likes)</span></p>)}</div>}
+        </div>);
+        if (tab === 'STAFF') return (<div className="px-3 space-y-2">
+          <b className="text-[12px] text-white">👔 Society Managers & Agents</b>
+          <p className="text-[8.5px] text-gray-400">They run events, turn connections into gigs, and share events to your X writers who post them. Wages weekly.</p>
+          {SOCIETY_STAFF_CATALOG.map((cat) => { const hired = bc.staff.find((s: any) => s.role === cat.role); return (
+            <div key={cat.role} className="rounded-xl border border-[#f5b942]/25 bg-black/60 p-3">
+              <div className="flex justify-between"><b className="text-[10.5px] text-white">{cat.role}</b><span className="text-[8px] text-[#f5b942]">★{cat.quality} · ${cat.weeklyWage.toLocaleString()}/wk</span></div>
+              <p className="text-[8.5px] text-gray-400">{cat.name} — {cat.duty}</p>
+              {hired ? <button className="mt-2 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[8px] font-black cursor-pointer" onClick={() => { let sev = 0; commitBc((b: any) => { sev = fireSocietyStaff(b, cat.role).severance; }); updateSave({ ...saveData, player: { ...player, money: Math.max(0, (player.money || 0) - sev) } }); showFb(`${cat.name} fired — severance $${sev.toLocaleString()}.`); }}>FIRE (2wk severance)</button>
+              : <button className="mt-2 px-3 py-1.5 rounded-lg bg-[#f5b942] text-black text-[8px] font-black cursor-pointer" onClick={() => { let r: any; commitBc((b: any) => { r = hireSocietyStaff(b, cat.role, player.dateYear * 52 + player.dateWeek); }); showFb(r.message, r.ok); }}>HIRE</button>}
+            </div>); })}
+        </div>);
+        return null;
+      })()}
+
       {/* ================= NETWORK ================= */}
       {tab === 'NETWORK' && !openRealm && (
         <div className="px-3">
           <div className="flex justify-between items-baseline mb-2">
             <b className="text-[12px]">🌐 The Network</b>
-            <span className="text-[8px] text-[#5c6470] font-bold">{realms.length}/10 REALMS · {SOCIETY_STATS.realNames} REAL NAMES</span>
+            <span className="text-[8px] text-[#5c6470] font-bold">{realms.length}/10 REALMS · TOP 100 RANKED YEARLY</span>
           </div>
           <div className="grid grid-cols-2 gap-2">
             {(Object.keys(REALM_META) as EliteRealm[]).map((realm) => {
@@ -298,7 +376,7 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
                   <span className="w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0" style={{ background: `${meta.color}18` }}>{meta.icon}</span>
                   <span className="flex-1 min-w-0">
                     <b className="text-[10.5px] block truncate">{realm}</b>
-                    <span className="text-[7px] text-[#5c6470] block truncate">{unlocked ? `${contacts.filter((c) => c.isReal).length} real names inside` : `🔒 ${meta.unlockHint}`}</span>
+                    <span className="text-[7px] text-[#5c6470] block truncate">{unlocked ? `${contacts.length} celebrities inside` : `🔒 ${meta.unlockHint}`}</span>
                   </span>
                   <span className="text-right shrink-0">
                     <b className="text-[12px] font-mono text-[#d4dae4] block">{unlocked ? 14 : '—'}</b>
@@ -326,14 +404,11 @@ export const EliteClubView: React.FC<Props> = ({ empireState, onUpdateState, onB
             return (
               <button key={c.id} onClick={() => openDM(c)}
                 className="w-full flex gap-2.5 items-center bg-[#0a0f16] border border-[#1c2833] rounded-xl px-3 py-2.5 cursor-pointer hover:border-[#f5b942]/40 text-left">
-                <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[12px] font-black shrink-0"
-                  style={{ background: `${c.tint}22`, border: `1px solid ${c.tint}44`, color: c.tint }}>
-                  {initials(c.name)}
-                </span>
+                <img src={c.portrait} alt={c.name} className="w-10 h-10 rounded-xl object-cover shrink-0 border border-[#f5b942]/40" />
                 <span className="flex-1 min-w-0">
                   <span className="flex items-center gap-1.5">
                     <b className="text-[11px] truncate">{c.name}</b>
-                    {c.isReal && <span className="text-[6px] font-black px-1.5 py-0.5 rounded bg-[#cf9df0]/15 text-[#cf9df0] border border-[#cf9df0]/35 shrink-0">REAL</span>}
+                    
                   </span>
                   <span className="text-[7.5px] text-[#5c6470] block truncate">{c.title} · {fmtNW(c.netWorth)}</span>
                   <span className="block mt-1 h-[3px] rounded-full bg-white/10 overflow-hidden w-24">

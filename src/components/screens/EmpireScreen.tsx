@@ -95,8 +95,8 @@ const EMPIRE_FEATURE_CARDS: FeatureCardConfig[] = [
   // Row 3
   {
     id: 'ELITE_CLUB',
-    title: 'Elite Club',
-    subtitle: 'Billionaire Society & VIPs',
+    title: 'Black Card Society 🖤',
+    subtitle: 'Top 100 Rankings · Events · Connections',
     icon: Crown,
     color: 'text-amber-300 border-amber-400/30 bg-amber-400/10 hover:border-amber-300',
   },
