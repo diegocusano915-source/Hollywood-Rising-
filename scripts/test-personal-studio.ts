@@ -56,7 +56,7 @@ ok(attachIncubator(st, proj.id, unknown.id).success, 'attach incubator talent');
 
 // Casting + locations + filming
 const star = [...ACTOR_POOL].sort((a, b) => b.rating - a.rating)[0];
-ok(submitCastOffer(st, proj.id, star.id, 'Lead', star.baseFee * 1.2, 2).success, 'cast offer');
+ok(submitCastOffer(st, proj.id, star.id, 'Lead', Math.min(120_000_000, Math.round(star.baseFee * 1.05)), 2).success, 'cast offer inside $5M-$120M scale');
 toggleLocation(proj, 'Los Angeles, USA', 100);
 for (let w = 12; w <= 14; w++) { const r = processStudioWeek(st, { ...player, money }, w, 2027); money += r.moneyDelta; }
 ok(proj.cast[0].status === 'ACCEPTED', 'cast accepted and paid via weekly delta');

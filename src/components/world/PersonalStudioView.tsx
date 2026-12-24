@@ -2,7 +2,9 @@
  * HOLLYWOOD RISING - PERSONAL STUDIO V2 (REBUILT)
  * Overview (name, description, level) -> Content (Development/Production/Distribution/Release)
  * -> Launch Content (scripts + renewals) -> Financials -> Equipment (8 depts, lvl 1-20).
- * Unlock: 20 Principal Roles, 5,000 Fame, 15 Movies, $50M. 25% energy drain weekly.
+ * Unlock (late game): 20 Principal Roles, 1,200 Fame, 15 Movies, $50M.
+ * 25% energy drain weekly. Casting ratings 15-100, fees $5M-$120M,
+ * 25 rated filming locations, offline gender-matched NPC portraits.
  */
 import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
@@ -25,7 +27,6 @@ import {
   sellStudio,
   closeStudio,
   ACTOR_POOL,
-  LOCATION_POOL,
   SCRIPT_POOL,
   castOfferStatus,
   MIN_BUDGET,
@@ -39,6 +40,12 @@ import {
   acceptRenewal,
   computeProjectRatings,
   computeOverallRating,
+  STUDIO_UNLOCK,
+  STUDIO_TIERS,
+  studioTierInfo,
+  LOCATION_CATALOG,
+  validateStudioDescription,
+  countStudioDescriptionWords,
 } from '../../services/personalStudioEngine';
 import { Player } from '../../types/game';
 import { INITIAL_STREAMING_PLATFORMS } from '../../database/worldDatabase';
@@ -95,9 +102,12 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
   const totalIncome = studio.financials.filter((f) => f.type === 'INCOME').reduce((a, f) => a + f.amount, 0);
   const netPosition = totalIncome - totalSpent;
 
+  const descCheck = validateStudioDescription(newDesc);
   const handleUnlock = () => {
-    if (!eligible || !newName.trim()) { showFb('Enter a studio name and meet all requirements.'); return; }
-    const desc = newDesc.trim() || `${newName.trim()} — a studio built on talent, vision and box office gold.`;
+    if (!eligible) { showFb('Meet all unlock requirements first — this is a late-game studio.'); return; }
+    if (!newName.trim()) { showFb('Give your studio a name.'); return; }
+    if (!descCheck.valid) { showFb(descCheck.message); return; }
+    const desc = newDesc.trim();
     unlockStudio(studio, newName.trim(), desc, player.dateWeek || 1, player.dateYear || 2026);
     updateSave({ ...saveData, player: { ...player, empire: { ...player.empire, indieStudioOwned: true, studioName: newName.trim() } } });
     refresh();
@@ -183,43 +193,83 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
 
       {/* ============ UNLOCK / OVERVIEW ============ */}
       {!studio.unlocked ? (
-        <div className="p-6 rounded-3xl border-2 border-rose-500/40 bg-gradient-to-br from-rose-950/40 via-black/70 to-black/70 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-rose-500/20 border border-rose-400/40"><Lock className="w-6 h-6 text-rose-400" /></div>
-            <div>
-              <h2 className="text-lg font-black text-white uppercase tracking-wider">Personal Studio — Locked</h2>
-              <p className="text-xs text-gray-400">Build your own Hollywood studio. Meet all requirements to unlock.</p>
+        <div className="space-y-4">
+          {/* Hero */}
+          <div className="p-6 rounded-3xl border-2 border-amber-500/40 bg-gradient-to-br from-amber-950/50 via-black/80 to-indigo-950/60 space-y-3 overflow-hidden relative">
+            <div className="text-5xl">🎬</div>
+            <h2 className="text-2xl font-black text-white uppercase tracking-wide">Your Personal Studio</h2>
+            <p className="text-xs text-gray-300 leading-relaxed">
+              This is where you stop being hired and start hiring. Buy scripts before rival studios do,
+              cast NPC stars and negotiate their fees, pick filming locations around the world, survive
+              production, then fight for opening weekend and sell to streamers. Every dollar, rating and
+              headline comes from your choices — a hit builds an empire, a flop can bankrupt it.
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+              {[
+                ['📜','1 · Buy a script','Bidding wars vs rival studios'],
+                ['🛠️','2 · Development','Budget, finance mix, greenlight gamble'],
+                ['🎭','3 · Production','Cast NPCs $5M-$120M · 25 locations'],
+                ['📦','4 · Distribution','Trailers, posters, release-date wars'],
+                ['🍿','5 · Release','Opening weekend, rentals, streaming auction'],
+              ].map(([icon,title,sub])=>(
+                <div key={title} className="p-3 rounded-2xl bg-black/50 border border-white/10">
+                  <div className="text-xl">{icon}</div>
+                  <p className="text-[10px] font-black text-amber-300 mt-1">{title}</p>
+                  <p className="text-[9px] text-gray-400 mt-0.5">{sub}</p>
+                </div>
+              ))}
             </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: 'Principal Roles', cur: player.principalRolesCount || 0, need: 20 },
-              { label: 'Fame XP', cur: player.fameXp || 0, need: 5000 },
-              { label: 'Movies Released', cur: player.moviesCompleted || 0, need: 15 },
-              { label: 'Cash', cur: player.money || 0, need: 50000000 },
-            ].map((r) => (
-              <div key={r.label} className={`p-3 rounded-2xl border ${r.cur >= r.need ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-white/10 bg-black/40'}`}>
-                <p className="text-[9px] text-gray-400 uppercase font-bold">{r.label}</p>
-                <p className="text-sm font-black text-white">{r.cur >= r.need ? '✓' : `${r.cur.toLocaleString()} / ${r.need.toLocaleString()}`}</p>
-              </div>
-            ))}
-          </div>
-          <div className="space-y-2">
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Studio name (e.g. Rising Pictures)" className="w-full px-4 py-2.5 rounded-xl bg-black/50 border border-white/20 text-white text-xs outline-none" />
-            <textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={3} placeholder="Studio description (50-70 words — your studio's story, mission, vibe)..." className="w-full px-4 py-2.5 rounded-xl bg-black/50 border border-white/20 text-white text-xs outline-none resize-none" />
-            <button onClick={handleUnlock} disabled={!eligible} className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 text-black font-black text-xs uppercase tracking-wider shadow-lg disabled:opacity-40 cursor-pointer">
-              {eligible ? '🔓 UNLOCK STUDIO ($50M + requirements)' : 'Complete requirements to unlock'}
-            </button>
-          </div>
-          <p className="text-[10px] text-gray-500">⚠️ Once unlocked, the studio drains 25% energy every week while active. You can sell or close it anytime.</p>
-          {/* New studio preview — visible before unlock so the rebuild is seen */}
-          <div className="space-y-2 pt-1">
-            <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">🎬 Inside your studio (new)</p>
             <div className="flex flex-wrap gap-1.5">
-              {['Indie → Rising Indie → Mini-Major → Major','Dashboard','Projects Board','Slate vs rival studios','Staff & talent incubator','Script quality & rewrites','Test screenings & reshoots','Trailer / poster / P&A','Opening-weekend ticker','Streaming auction','Tax rebates & bridge loans','Sequels & universes','Bidding wars & poaching','Financials & bankruptcy risk'].map((x)=>(
-                <span key={x} className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-gray-200">{x}</span>))}
+              {STUDIO_TIERS.map((t,i)=>(
+                <span key={t.tier} className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-black text-amber-200">
+                  {t.name}{i<STUDIO_TIERS.length-1?' →':''}
+                </span>
+              ))}
+              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-gray-300">Grow Indie → Major by releases + prestige, buy bigger lots</span>
             </div>
-            <p className="text-[11px] text-gray-400 leading-relaxed">Name it, pick a logo and motto, hire your lot staff, greenlight scripts, fight rival slates on opening weekend, then sell to streamers or build a universe. Everything above unlocks with the studio — progress on each requirement is shown at the top.</p>
+          </div>
+
+          {/* Requirements */}
+          <div className="p-5 rounded-3xl border border-white/10 bg-black/60 space-y-3">
+            <div className="flex items-center gap-2">
+              <Lock className="w-5 h-5 text-rose-400" />
+              <h3 className="text-sm font-black text-white uppercase tracking-wider">Unlock requirements — late game</h3>
+            </div>
+            {[
+              { label: 'Principal Roles', cur: player.principalRolesCount || 0, need: STUDIO_UNLOCK.principalRoles, fmt: (v:number)=>v.toLocaleString() },
+              { label: 'Fame XP', cur: player.fameXp || 0, need: STUDIO_UNLOCK.fameXp, fmt: (v:number)=>v.toLocaleString() },
+              { label: 'Movies Released', cur: player.moviesCompleted || 0, need: STUDIO_UNLOCK.moviesReleased, fmt: (v:number)=>v.toLocaleString() },
+              { label: 'Cash', cur: player.money || 0, need: STUDIO_UNLOCK.cash, fmt: (v:number)=>'$'+(v>=1000000?(v/1000000).toFixed(1)+'M':v.toLocaleString()) },
+            ].map((r) => {
+              const pct = Math.min(100, Math.round((r.cur / r.need) * 100));
+              const done = r.cur >= r.need;
+              return (
+                <div key={r.label} className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="font-black text-gray-300">{done ? '✓ ' : ''}{r.label}</span>
+                    <span className={done ? 'text-emerald-300 font-black' : 'text-gray-400 font-bold'}>{r.fmt(r.cur)} / {r.fmt(r.need)}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div className={`h-full rounded-full ${done ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: pct + '%' }} />
+                  </div>
+                </div>
+              );
+            })}
+            <p className="text-[10px] text-gray-500">⚠️ Once unlocked, the studio drains 25 energy every week while active, plus lot overhead and payroll. You can sell or close it anytime.</p>
+          </div>
+
+          {/* Founding form */}
+          <div className="p-5 rounded-3xl border border-amber-500/30 bg-black/60 space-y-3">
+            <h3 className="text-sm font-black text-white uppercase tracking-wider">🏢 Found your studio</h3>
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Studio name (e.g. Rising Pictures)" className="w-full px-4 py-3 rounded-xl bg-black/50 border border-white/20 text-white text-sm outline-none" />
+            <textarea value={newDesc} onChange={(e) => setNewDesc(e.target.value)} rows={4} placeholder="Studio description — your story, mission and vibe in 50-70 words..." className="w-full px-4 py-3 rounded-xl bg-black/50 border border-white/20 text-white text-xs outline-none resize-none" />
+            <div className="flex justify-between text-[10px] font-bold">
+              <span className={descCheck.valid ? 'text-emerald-300' : 'text-amber-300'}>{descCheck.message}</span>
+              <span className="text-gray-500">{countStudioDescriptionWords(newDesc)} / 50-70 words</span>
+            </div>
+            <button onClick={handleUnlock} disabled={!eligible || !newName.trim() || !descCheck.valid} className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 text-black font-black text-xs uppercase tracking-wider shadow-lg disabled:opacity-40 cursor-pointer">
+              {eligible ? '🔓 Found my studio' : 'Complete requirements to unlock'}
+            </button>
           </div>
         </div>
       ) : (
@@ -239,7 +289,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
               <div className="p-5 rounded-3xl border border-amber-500/30 bg-gradient-to-br from-amber-950/30 via-black/70 to-black/70 space-y-2">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h2 className="text-xl font-black text-white">🏢 {studio.name}</h2>
-                  <span className="px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black uppercase">Level {studio.level} · {studio.level >= 5 ? 'Major' : studio.level >= 3 ? 'Boutique' : 'Indie'}</span>
+                  {(() => { const ti = studioTierInfo(studio); return <span className="px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black uppercase">★ {ti.name} · {ti.lot.lotName}</span>; })()}
                 </div>
                 <p className="text-xs text-gray-300 leading-relaxed">{studio.description}</p>
                 <div className="flex flex-wrap items-center gap-3 pt-2 text-[10px] text-gray-400">
@@ -247,10 +297,18 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
                     {studio.active ? '⚡ ACTIVE — drains 25% energy/wk' : '⏸ INACTIVE — no energy drain'}
                   </span>
                   <span>Studio Value: <strong className="text-amber-300">${studio.studioValue.toLocaleString()}</strong></span>
-                  <span>Level: <strong className="text-white">{studio.level}</strong></span>
+                  {(() => { const ti = studioTierInfo(studio); const next = STUDIO_TIERS[ti.tier]; return <span>Tier: <strong className="text-white">{ti.name}</strong> · Prestige <strong className="text-white">{studio.prestige || 0}</strong> · {ti.lot.productionSlots} production slots · ${ti.lot.weeklyOverhead.toLocaleString()}/wk lot{next ? ` · Next: ${next.name}` : ' · Top tier'}</span>; })()}
                 </div>
               </div>
 
+              <div className="p-4 rounded-3xl border border-white/10 bg-black/50">
+                <p className="text-[11px] font-black text-amber-300 uppercase tracking-wider">How your studio works</p>
+                <p className="text-[11px] text-gray-300 leading-relaxed mt-1">
+                  📜 Buy scripts in <strong>Launch Content</strong> (rivals bid too) → 🛠️ set budget &amp; finance in <strong>Development</strong> →
+                  🎭 cast NPCs and choose locations in <strong>Production</strong> → 📦 trailers, posters and release dates in <strong>Distribution</strong> →
+                  🍿 opening weekend, rentals and the streaming auction in <strong>Release</strong>. Staff, rivals and bankruptcy live on the Board.
+                </p>
+              </div>
               {/* 4 cards */}
               <div className="grid grid-cols-2 gap-3">
                 {[
@@ -283,6 +341,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
           {/* ============ CONTENT (4 stages) ============ */}
           {tab === 'CONTENT' && (
             <div className="space-y-4">
+              <p className="text-[11px] text-gray-400 leading-relaxed">Your slate pipeline: <strong className="text-gray-200">Development</strong> (budget &amp; finance) → <strong className="text-gray-200">Production</strong> (casting &amp; locations, then filming locks everything) → <strong className="text-gray-200">Distribution</strong> (marketing &amp; release date) → <strong className="text-gray-200">Release</strong> (opening weekend, rentals, streaming auction).</p>
               <div className="flex gap-2 overflow-x-auto no-scrollbar">
                 {(['Development', 'Production', 'Distribution', 'Release'] as StageTab[]).map((s) => (
                   <button key={s} onClick={() => setStageTab(s)} className={`px-4 py-2 rounded-2xl text-[10px] font-black uppercase tracking-wider shrink-0 cursor-pointer ${stageTab === s ? 'bg-amber-500 text-black' : 'bg-black/40 text-gray-400 border border-white/10'}`}>
@@ -396,7 +455,7 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
             <div className="space-y-4">
               <div className="p-4 rounded-3xl border border-purple-500/30 bg-black/50 space-y-3">
                 <h3 className="text-sm font-black text-white flex items-center gap-2"><Clapperboard className="w-4 h-4 text-purple-400" /> Script Marketplace</h3>
-                <p className="text-[10px] text-gray-500">Buy a script — it enters your Content → Development. Movies & series with prices and ratings.</p>
+                <p className="text-[11px] text-gray-300 leading-relaxed">Buy a script and it enters <strong>Content → Development</strong>, where you set the budget and finance mix. Quality is an estimate — the true script can surprise you. When a rival studio wants the same script, you pay the bidding-war price shown in red.</p>
                 <div className="space-y-2">
                   {SCRIPT_POOL.map((sc) => {
                     const owned = studio.scripts.some((s) => s.id === sc.id);
@@ -589,19 +648,25 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
             {/* LOCATIONS TAB */}
             {prodSubTab === 'LOCATIONS' && (
               <div className="space-y-3">
-                <p className="text-[10px] text-gray-400">Choose filming locations — each adds to your allocation (total must be 100%).</p>
+                <p className="text-[11px] text-gray-300 leading-relaxed">Choose where to shoot — 25 hubs, each with a production <strong className="text-amber-300">rating</strong> (crew, stages, look), a weekly <strong className="text-emerald-300">location rate</strong>, and a possible tax rebate. Split your shoot allocation across places; it must total 100%. Higher-rated places lift your film's Location score.</p>
                 <div className="flex items-center gap-2">
                   <input type="range" min={5} max={50} step={5} value={locPct} onChange={(e) => setLocPct(Number(e.target.value))} className="flex-1 accent-emerald-400" />
                   <span className="text-xs font-black text-emerald-300 w-12 text-right">{locPct}%</span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
-                  {LOCATION_POOL.map((loc) => {
-                    const added = prodProject.locations.some((l) => l.name === loc);
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-96 overflow-y-auto pr-1">
+                  {LOCATION_CATALOG.map((loc) => {
+                    const added = prodProject.locations.some((l) => l.name === loc.name);
+                    const j = jurisdictionForLocation(loc.name);
                     return (
-                      <button key={loc} onClick={() => { const r = toggleLocation(prodProject, loc, locPct); showFb(r.message); refresh(); }} className={`p-2 rounded-xl border text-left text-[10px] cursor-pointer ${added ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200' : 'bg-black/40 border-white/10 text-gray-300'}`}>
-                        <MapPin className="w-3 h-3 inline mr-1" />{loc}
-                        {(() => { const j = jurisdictionForLocation(loc); return j ? <span className="block text-[8px] text-sky-300 font-black">{j.ratePct}% rebate · {j.payoutDelayWeeks}wk payout</span> : <span className="block text-[8px] text-gray-600 font-black">no incentive</span>; })()}
-                        {added && <span className="block text-[8px] text-emerald-300 font-black">{prodProject.locations.find((l) => l.name === loc)?.allocationPct}%</span>}
+                      <button key={loc.name} onClick={() => { const r = toggleLocation(prodProject, loc.name, locPct); showFb(r.message); refresh(); }} className={`p-3 rounded-2xl border text-left cursor-pointer ${added ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-100' : 'bg-black/40 border-white/10 text-gray-200'}`}>
+                        <span className="block text-[11px] font-black"><MapPin className="w-3 h-3 inline mr-1" />{loc.name}</span>
+                        <span className="block text-[9px] text-gray-400 mt-0.5">{loc.vibe}</span>
+                        <span className="flex flex-wrap gap-x-2 mt-1.5 text-[9px] font-black">
+                          <span className="text-amber-300">★ {loc.rating}/100</span>
+                          <span className="text-emerald-300">${(loc.weeklyRate/1000000).toFixed(2)}M/wk</span>
+                          {j ? <span className="text-sky-300">{j.ratePct}% rebate · {j.payoutDelayWeeks}wk payout</span> : <span className="text-gray-500">no incentive</span>}
+                        </span>
+                        {added && <span className="block text-[9px] text-emerald-300 font-black mt-1">✓ Shooting here — {prodProject.locations.find((l) => l.name === loc.name)?.allocationPct}% of shoot</span>}
                       </button>
                     );
                   })}
@@ -631,19 +696,23 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
 
             {/* Cast list */}
             {prodSubTab === 'CAST' && !selectedActor && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {ACTOR_POOL.filter((a) => !prodProject.cast.some((c) => c.actorId === a.id)).slice(0, 30).map((a) => (
+              <div className="space-y-3">
+                <p className="text-[11px] text-gray-300 leading-relaxed">Cast your film from 52 NPC actors. <strong className="text-amber-300">Rating 15-100</strong> is star power — it lifts your Cast score and opening weekend. <strong className="text-emerald-300">Asking fees run $5M-$120M</strong>; tap an actor to negotiate cash + royalty. They answer within 3 weeks: green deals land, gray deals are a gamble, red deals get declined.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[32rem] overflow-y-auto pr-1">
+                {[...ACTOR_POOL].sort((a,b)=>b.rating-a.rating).filter((a) => !prodProject.cast.some((c) => c.actorId === a.id)).map((a) => (
                   <button key={a.id} onClick={() => { setSelectedActor(a); setCashOffer(a.baseFee); setRoyaltyPct(0); setRole('Lead'); }} className="p-3 rounded-2xl bg-black/40 border border-white/10 text-left cursor-pointer hover:border-sky-400">
-                    <div className="flex items-center gap-2">
-                      <img src={a.imageUrl} alt="" className="w-9 h-9 rounded-lg object-cover" />
-                      <div>
-                        <p className="text-xs font-black text-white">{a.name}</p>
-                        <p className="text-[9px] text-gray-500">Rating <strong className="text-amber-300">{a.rating}</strong>/100</p>
+                    <div className="flex items-center gap-3">
+                      <img src={a.imageUrl} alt={a.name} className="w-14 h-14 rounded-xl object-cover shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-black text-white truncate">{a.name}</p>
+                        <p className="text-[9px] text-gray-400">Rating <strong className="text-amber-300">{a.rating}</strong>/100 {a.rating>=90?'· 🌟 Superstar':a.rating>=75?'· ⭐ Star':a.rating>=55?'· Rising name':'· Character actor'}</p>
+                        <div className="h-1.5 rounded-full bg-white/10 mt-1 overflow-hidden"><div className="h-full bg-amber-400 rounded-full" style={{width:a.rating+'%'}} /></div>
+                        <p className="text-[10px] text-emerald-400 font-black mt-1">Ask: ${(a.baseFee/1000000).toFixed(1)}M</p>
                       </div>
                     </div>
-                    <p className="text-[9px] text-emerald-400 font-bold mt-1">Ask: ${a.baseFee.toLocaleString()}</p>
                   </button>
                 ))}
+                </div>
               </div>
             )}
 
@@ -651,19 +720,19 @@ export const PersonalStudioView: React.FC<PersonalStudioViewProps> = ({ onBack }
             {selectedActor && (
               <div className="space-y-4">
                 <div className="p-4 rounded-2xl bg-black/50 border border-white/10 flex items-center gap-3">
-                  <img src={selectedActor.imageUrl} alt="" className="w-16 h-16 rounded-xl object-cover" />
+                  <img src={selectedActor.imageUrl} alt={selectedActor.name} className="w-20 h-20 rounded-xl object-cover" />
                   <div>
                     <p className="text-sm font-black text-white">{selectedActor.name}</p>
-                    <p className="text-[10px] text-gray-400">Rating {selectedActor.rating}/100 · Asking ${selectedActor.baseFee.toLocaleString()}</p>
+                    <p className="text-[10px] text-gray-400">Rating {selectedActor.rating}/100 · Asking ${(selectedActor.baseFee/1000000).toFixed(1)}M · Offers $5M-$120M + royalty</p>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-2xl bg-black/40 border border-white/10">
                     <p className="text-[9px] text-gray-400 uppercase font-bold">Cash Offer</p>
                     <div className="flex items-center gap-2">
-                      <button onClick={() => setCashOffer((c) => Math.max(75000, c - 100000))} className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center cursor-pointer"><Minus className="w-3 h-3" /></button>
+                      <button onClick={() => setCashOffer((c) => Math.max(MIN_CAST_FEE, c - 500000))} className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center cursor-pointer"><Minus className="w-3 h-3" /></button>
                       <span className="text-sm font-black text-white flex-1 text-center">${cashOffer.toLocaleString()}</span>
-                      <button onClick={() => setCashOffer((c) => Math.min(40000000, c + 100000))} className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center cursor-pointer"><Plus className="w-3 h-3" /></button>
+                      <button onClick={() => setCashOffer((c) => Math.min(MAX_CAST_FEE, c + 500000))} className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center cursor-pointer"><Plus className="w-3 h-3" /></button>
                     </div>
                   </div>
                   <div className="p-3 rounded-2xl bg-black/40 border border-white/10">
