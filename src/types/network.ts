@@ -31,13 +31,42 @@ export interface JobItem {
   maxWeeks: number;
   currentWeek: number;
   isEntertainment: boolean;
-  networkingBonus: number; // +Fame/XP boost per week
+  networkingBonus: number; // entertainment jobs: small capped fame/week
   description: string;
+  // Roadmap 3 #10
+  shiftsPerWeek?: number;
+  bossName?: string;
+  bossStyle?: 'Warm' | 'Fair' | 'Strict';
+  minTalent?: number;
+  talentKey?: 'acting' | 'voice' | 'comedy' | 'drama' | 'action' | 'dancing';
+  minFameXp?: number;
+  tipsPct?: number;
+  promotionTitle?: string;
 }
 
 export interface ActiveJob extends JobItem {
   weeksRemaining: number;
   totalEarned: number;
+  // Roadmap 3 #10 employment state
+  bossRelationship?: number; // 0-100
+  performance?: number; // 0-100
+  warnings?: number; // 3 = fired
+  weeksWorked?: number;
+  level?: number; // promotion ladder index
+  shiftPattern?: 'LIGHT' | 'STANDARD' | 'OVERTIME';
+  startedAbsWeek?: number;
+  lastRaiseAbsWeek?: number;
+  lastReviewAbsWeek?: number;
+  missedShifts?: number;
+}
+
+export interface JobHistoryEntry {
+  jobId: string; title: string; company: string;
+  outcome: 'CONTRACT_COMPLETE' | 'QUIT_NOTICE' | 'QUIT_WALKOUT' | 'FIRED' | 'PROMOTED_OUT';
+  weeksWorked: number; totalEarned: number; level: number; endedAbsWeek: number;
+}
+export interface JobOffer {
+  jobId: string; offeredAbsWeek: number; negotiatedPct: number; negotiated: boolean;
 }
 
 // 2. HEALTH & WELLNESS
@@ -586,6 +615,10 @@ export interface NetworkFullState {
   lastProcessedWeek: number;
   lastProcessedYear: number;
   activeJobs: ActiveJob[];
+  jobHistory?: JobHistoryEntry[];
+  jobOffers?: JobOffer[];
+  jobCooldowns?: Record<string, number>; // jobId -> absWeek can reapply
+  jobAttempts?: Record<string, number>;
   healthState: PlayerHealthState;
   properties: PropertyItem[];
   vehicles: VehicleItem[];

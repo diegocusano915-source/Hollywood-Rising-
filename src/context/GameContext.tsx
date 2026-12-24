@@ -60,6 +60,7 @@ import { SocialsService, processSocialHubWeek } from '../services/socialsService
 import { ToastMessage, ToastCategory } from '../components/common/ToastContainer';
 import { MarketEngineService } from '../services/marketEngineService';
 import { NetworkService, FINANCIAL_ADVISORS } from '../services/networkService';
+import { processJobWeek } from '../services/jobsEngine';
 import { processWealthWeek } from '../services/wealthProtectionEngine';
 import { BoxOfficeEngineService, PLAYER_MAX_WEEKS } from '../services/boxOfficeEngineService';
 import { RoyaltyEngineService } from '../services/royaltyService';
@@ -1861,94 +1862,49 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // ------------------------------------------------------------------
-    // PROCESS ACTIVE JOBS (JOB PAYROLL SYSTEM)
+    // PROCESS ACTIVE JOBS (Roadmap 3 #10 — single payroll, jobsEngine)
+    // Pay only for shifts worked with energy available; tips, boss,
+    // performance, warnings->fired, 8wk review/promotion, renewal.
     // ------------------------------------------------------------------
     const networkState = NetworkService.loadState(p);
     const activeJobs = networkState.activeJobs || [];
-
     if (activeJobs.length > 0) {
+      const absWeek = newYear * 52 + newWeek;
       const remainingActiveJobs: ActiveJob[] = [];
-
-      activeJobs.forEach((job) => {
-        if (job.weeksRemaining > 0) {
-          const weeklySalary = job.weeklySalary || 0;
-          salaryEarnedThisWeek += weeklySalary;
-
-          if (job.energyCost && job.energyCost > 0) {
-            currentEnergy = Math.max(0, currentEnergy - job.energyCost);
-          }
-
-          const newWeeksRemaining = job.weeksRemaining - 1;
-          const updatedTotalEarned = (job.totalEarned || 0) + weeklySalary;
-
-          const txRecord: TransactionRecord = {
-            id: `tx_job_payroll_${job.id}_w${newWeek}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            description: `Weekly Salary: ${job.title}`,
-            amount: weeklySalary,
-            type: 'INCOME',
-            category: 'Salary',
-            week: newWeek,
-          };
-
+      for (const job of activeJobs) {
+        const r = processJobWeek(job, absWeek, currentEnergy);
+        currentEnergy = Math.max(0, currentEnergy - r.energyUsed);
+        salaryEarnedThisWeek += r.pay;
+        fameGainedThisWeek += r.fameXp;
+        if (r.pay > 0) {
           if (!networkState.bankAccount) {
-            networkState.bankAccount = {
-              checkingBalance: startMoney,
-              savingsBalance: 0,
-              savingsApy: 0.025,
-              businessBalance: 0,
-              investmentBalance: 0,
-              offshoreBalance: 0,
-              offshoreApy: 0.04,
-              activeLoans: [],
-              loanHistory: [],
-              preGeneratedOffers: [],
-              creditScore: 320,
-              bankReputation: 50,
-              reputationRating: 'CCC',
-              transactionHistory: [],
-            };
+            networkState.bankAccount = { checkingBalance: startMoney, savingsBalance: 0, savingsApy: 0.025, businessBalance: 0, investmentBalance: 0, offshoreBalance: 0, offshoreApy: 0.04, activeLoans: [], loanHistory: [], preGeneratedOffers: [], creditScore: 320, bankReputation: 50, reputationRating: 'CCC', transactionHistory: [] } as any;
           }
-          networkState.bankAccount.transactionHistory = [
-            txRecord,
-            ...(networkState.bankAccount.transactionHistory || []),
-          ];
-
-          newInboxMessages.unshift({
-            id: `msg_payroll_${job.id}_w${newWeek}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            category: 'BUSINESS',
-            sender: 'Hollywood Payroll Services',
-            senderRole: 'HR & Payroll Operations',
-            senderAvatar: 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=150&auto=format&fit=crop&q=80',
-            subject: `Weekly Salary Received: $${weeklySalary.toLocaleString()} (${job.title})`,
-            body: `Weekly Salary Received! Your salary payment of $${weeklySalary.toLocaleString()} for your position as ${job.title} has been processed and deposited. Total earned to date: $${updatedTotalEarned.toLocaleString()}.`,
-            date: dateInfo.fullDateText,
-            read: false,
-          });
-
-          networkBank.push(`💼 Salary Deposited: $${weeklySalary.toLocaleString()} from ${job.title}`);
-
-          if (newWeeksRemaining > 0) {
-            remainingActiveJobs.push({
-              ...job,
-              weeksRemaining: newWeeksRemaining,
-              totalEarned: updatedTotalEarned,
-            });
-          } else {
-            newInboxMessages.unshift({
-              id: `msg_job_ended_${job.id}_w${newWeek}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-              category: 'BUSINESS',
-              sender: 'Hollywood Payroll Services',
-              senderRole: 'HR & Payroll Operations',
-              senderAvatar: 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=150&auto=format&fit=crop&q=80',
-              subject: `Job Contract Concluded: ${job.title}`,
-              body: `Your employment contract for ${job.title} has concluded. Total earned: $${updatedTotalEarned.toLocaleString()}.`,
-              date: dateInfo.fullDateText,
-              read: false,
-            });
-          }
+          networkState.bankAccount.transactionHistory = [{
+            id: `tx_job_payroll_${job.id}_w${newWeek}_${Date.now()}`,
+            description: `Weekly Salary: ${job.title} (${job.company})${r.tips ? ` incl. $${r.tips.toLocaleString()} tips` : ''}`,
+            amount: r.pay, type: 'INCOME', category: 'Salary', week: newWeek,
+          } as TransactionRecord, ...(networkState.bankAccount.transactionHistory || [])];
         }
-      });
-
+        for (const log of r.logs) networkBank.push(log);
+        if (r.event && r.event !== 'WARNING') {
+          newInboxMessages.unshift({
+            id: `msg_job_${r.event}_${job.id}_w${newWeek}_${Date.now()}`,
+            category: 'BUSINESS', sender: job.bossName || job.company, senderRole: `Boss — ${job.company}`,
+            subject: r.event === 'FIRED' ? `Fired: ${job.title}` : r.event === 'PROMOTED' ? `Promoted: ${job.title}` : r.event === 'RENEWED' ? `Contract renewed: ${job.title}` : `Contract complete: ${job.title}`,
+            body: r.logs.join('\n'), date: dateInfo.fullDateText, read: false,
+          } as any);
+        } else if (r.event === 'WARNING') {
+          newInboxMessages.unshift({
+            id: `msg_job_warn_${job.id}_w${newWeek}_${Date.now()}`,
+            category: 'BUSINESS', sender: job.bossName || job.company, senderRole: `Boss — ${job.company}`,
+            subject: `Warning at ${job.company}`, body: r.logs.join('\n'),
+            date: dateInfo.fullDateText, read: false,
+          } as any);
+        }
+        if (r.history) networkState.jobHistory = [r.history, ...(networkState.jobHistory || [])].slice(0, 30);
+        if (r.job) remainingActiveJobs.push(r.job);
+      }
       networkState.activeJobs = remainingActiveJobs;
     }
 

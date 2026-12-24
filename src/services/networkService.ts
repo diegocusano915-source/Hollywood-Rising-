@@ -37,6 +37,8 @@ import { netWorthBreakdown, personalPropertyWeek } from './empireRealisticServic
 import * as Bank from './bankService';
 import { processWealthWeek } from './wealthProtectionEngine';
 import { RepresentationService } from './representationService';
+import { effectiveWeeklyPay, migrateActiveJob } from './jobsEngine';
+export { JOBS_CATALOG } from './jobsEngine';
 
 const STORAGE_KEY = 'HOLLYWOOD_NETWORK_STATE_V1';
 
@@ -176,87 +178,7 @@ export const HEALTH_SERVICES: HealthService[] = [
   },
 ];
 
-// Initial Available Jobs Pool
-export const JOBS_CATALOG: JobItem[] = [
-  {
-    id: 'job_barista',
-    title: 'Starbucks Barista',
-    company: 'Starbucks Melrose',
-    category: 'Part-Time',
-    weeklySalary: 450,
-    energyCost: 15,
-    maxWeeks: 12,
-    currentWeek: 0,
-    isEntertainment: false,
-    networkingBonus: 0,
-    description: 'Pour espresso for screenwriters and actors in West Hollywood.',
-  },
-  {
-    id: 'job_valet',
-    title: 'Luxury Valet Attendant',
-    company: 'Spago Beverly Hills',
-    category: 'Luxury',
-    weeklySalary: 850,
-    energyCost: 20,
-    maxWeeks: 16,
-    currentWeek: 0,
-    isEntertainment: false,
-    networkingBonus: 2,
-    description: 'Park Lamborghinis and Ferraris for top studio executives.',
-  },
-  {
-    id: 'job_studio_page',
-    title: 'Paramount Studio Page',
-    company: 'Paramount Pictures',
-    category: 'Entertainment',
-    weeklySalary: 950,
-    energyCost: 25,
-    maxWeeks: 20,
-    currentWeek: 0,
-    isEntertainment: true,
-    networkingBonus: 8,
-    description: 'Guide studio tours and deliver mail to A-list soundstages.',
-  },
-  {
-    id: 'job_script_reader',
-    title: 'Coverage Script Reader',
-    company: 'CAA Talent Agency',
-    category: 'Entertainment',
-    weeklySalary: 1200,
-    energyCost: 20,
-    maxWeeks: 20,
-    currentWeek: 0,
-    isEntertainment: true,
-    networkingBonus: 12,
-    description: 'Evaluate incoming screenplays and write summaries for talent agents.',
-  },
-  {
-    id: 'job_casting_assistant',
-    title: 'Assistant Casting Associate',
-    company: 'Burbank Casting Co.',
-    category: 'Entertainment',
-    weeklySalary: 1600,
-    energyCost: 30,
-    maxWeeks: 20,
-    currentWeek: 0,
-    isEntertainment: true,
-    networkingBonus: 18,
-    description: 'Organize audition tapes and coordinate director call-backs.',
-  },
-  {
-    id: 'job_personal_trainer',
-    title: 'VIP Personal Fitness Trainer',
-    company: 'Private Client Network',
-    category: 'Luxury',
-    weeklySalary: 2200,
-    energyCost: 25,
-    maxWeeks: 20,
-    currentWeek: 0,
-    isEntertainment: false,
-    networkingBonus: 5,
-    description: 'Train high-net-worth clients and producers in private gyms.',
-  },
-];
+// Jobs catalog lives in jobsEngine.ts (Roadmap 3 #10) and is re-exported above.
 
 // Initial 50 Properties Catalog
 export const INITIAL_PROPERTIES: PropertyItem[] = [
@@ -1283,6 +1205,10 @@ export const createInitialNetworkState = (player: Player): NetworkFullState => {
     lastProcessedWeek: player.dateWeek || 1,
     lastProcessedYear: player.dateYear || 2026,
     activeJobs: [],
+    jobHistory: [],
+    jobOffers: [],
+    jobCooldowns: {},
+    jobAttempts: {},
     healthState: {
       healthScore: 92,
       physicalHealth: 90,
@@ -1421,7 +1347,11 @@ export const NetworkService = {
           ...defaultState,
           ...parsed,
           // Arrays and objects that need special handling to prevent missing sub-properties:
-          activeJobs: Array.isArray(parsed.activeJobs) ? parsed.activeJobs : defaultState.activeJobs,
+          activeJobs: Array.isArray(parsed.activeJobs) ? parsed.activeJobs.map((j: ActiveJob) => migrateActiveJob(j, ((dummyPlayer.dateYear || 2026) * 52) + (dummyPlayer.dateWeek || 1))) : defaultState.activeJobs,
+          jobHistory: Array.isArray(parsed.jobHistory) ? parsed.jobHistory : [],
+          jobOffers: Array.isArray(parsed.jobOffers) ? parsed.jobOffers : [],
+          jobCooldowns: parsed.jobCooldowns || {},
+          jobAttempts: parsed.jobAttempts || {},
           healthState: parsed.healthState
             ? { ...defaultState.healthState, ...parsed.healthState }
             : defaultState.healthState,
@@ -1613,7 +1543,7 @@ export const NetworkService = {
 
     // Jobs salary
     (state.activeJobs || []).forEach((job) => {
-      weeklyIncome += job.weeklySalary || 0;
+      weeklyIncome += effectiveWeeklyPay(job);
     });
 
     // Property rental income & upkeep/mortgage
@@ -1954,21 +1884,9 @@ export const NetworkService = {
     let cashDelta = 0;
     let energyDelta = 0;
 
-    // 1. Process Jobs
-    nextState.activeJobs = nextState.activeJobs.filter((job) => {
-      cashDelta += job.weeklySalary;
-      energyDelta -= job.energyCost;
-      job.weeksRemaining -= 1;
-      job.totalEarned += job.weeklySalary;
-      logs.push(`💼 Earned $${job.weeklySalary.toLocaleString()} salary from ${job.title}.`);
-
-      if (job.weeksRemaining <= 0) {
-        logs.push(`💼 Job contract ended for ${job.title}.`);
-        return false;
-      }
-      return true;
-    });
-
+    // 1. Jobs are paid ONCE in GameContext End Week (jobsEngine).
+    //    This tick used to decrement weeks/totalEarned again while its
+    //    cashDelta was discarded by the caller — double-burning contracts.
     // 2. Process Properties — realistic physics (phase appreciation,
     //    vacancy/default, repairs, mortgage interest/principal)
     {
