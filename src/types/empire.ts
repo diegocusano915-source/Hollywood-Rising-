@@ -156,6 +156,37 @@ export type BusinessPerformanceTrend =
   | 'Bankrupt'
   | 'Stable';
 
+/** Roadmap 3 #16 Commercial Ventures */
+export type VentureKind = 'RESTAURANT' | 'FASHION' | 'TECH' | 'GYM';
+export interface VentureManager { id: string; name: string; quality: number; weeklyWage: number; duty: string; hiredAbsWeek?: number; }
+export interface VentureStaffRole { role: string; count: number; weeklyCostPerPerson: number; duty: string; }
+export interface VentureLineItem {
+  id: string; name: string; category: string; price: number; cost: number;
+  popularity: number; active: boolean; soldLastWeek: number; revenueLastWeek: number;
+}
+export interface VentureDetail {
+  kind: VentureKind;
+  subtype: string; // cuisine / fashion focus / app type / gym type
+  manager?: VentureManager;
+  staffRoles: VentureStaffRole[];
+  items: VentureLineItem[]; // menu / collection / app tiers / membership tiers
+  priceLevel: number; // 0.7 budget .. 1.6 luxury multiplier
+  fundingInjected: number;
+  lifetimeProfit: number;
+  lifetimeToBank: number;
+  reviewsCount: number;
+  lastReview: string;
+  franchiseCount: number;
+  marketingWeeks: number;
+  // restaurant
+  chefQuality?: number; seats?: number;
+  // fashion
+  collectionName?: string; collectionWeek?: number; trendHeat?: number;
+  // tech
+  users?: number; subscribers?: number; downloadsLastWeek?: number; churnPct?: number; appVersion?: number;
+  // gym
+  members?: number; equipmentLevel?: number; equipmentCondition?: number; classesPerWeek?: number;
+}
 export interface BusinessVenture {
   id: string;
   name: string;
@@ -192,6 +223,7 @@ export interface BusinessVenture {
   customersLastWeek?: number;
   profitHistory?: number[];
   ownerDrawTotal?: number;
+  venture?: VentureDetail;
 }
 
 export type RealEstateType =

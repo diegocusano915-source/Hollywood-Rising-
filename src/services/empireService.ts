@@ -8,6 +8,7 @@ import { scaleFameXp } from './fameService';
 import { processRivalriesWeek } from './rivalryService';
 import { processRoadmap13Week, hubStaffFactor } from './roadmap13Engine';
 import { processHoldingWeek } from './holdingEngine';
+import { ventureWeek, ensureVentureDetail, kindEmoji } from './venturesEngine';
 import {
   businessWeek, commercialPropertyWeek, hubWeek, foundationWeek,
   boardSeatQuarterPay, propertySaleQuote, type ScandalSeverity,
@@ -933,13 +934,16 @@ export class EmpireService {
       publicReputation: player.publicReputation ?? 50,
       scandal: opts?.scandal || 'NONE' as const,
     };
-    state.businesses = state.businesses.map((biz) => {
-      const r = businessWeek(biz, empireCtx);
+    state.businesses = state.businesses.map((biz0) => {
+      const biz = ensureVentureDetail(biz0);
+      // Roadmap 3 #16: detailed ventures run their own engine; profit goes
+      // directly to the player's bank via ownerDraw.
+      const r = biz.venture ? ventureWeek(biz, empireCtx) : businessWeek(biz, empireCtx);
       totalBusinessRevenue += r.revenue;
       totalBusinessExpenses += r.expenses;
       if (r.ownerDraw > 0) {
         netWeeklyCashYield += r.ownerDraw;
-        logMessages.push(`🏢 ${biz.name} owner draw: +$${r.ownerDraw.toLocaleString()} (${r.customers.toLocaleString()} customers, profit $${r.profit.toLocaleString()}).`);
+        logMessages.push(`${biz.venture ? kindEmoji(biz.venture.kind) : '🏢'} ${biz.name} profit to your bank: +$${r.ownerDraw.toLocaleString()} (${r.customers.toLocaleString()} customers, profit $${r.profit.toLocaleString()}).`);
       }
       if (r.log) logMessages.push(r.log);
       return r.business;
