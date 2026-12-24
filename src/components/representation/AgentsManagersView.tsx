@@ -13,6 +13,9 @@ import { useGame } from '../../context/GameContext';
 import { AgentInfo, ManagerInfo } from '../../types/game';
 import { RepresentationFullState } from '../../types/representation';
 import { RepresentationService } from '../../services/representationService';
+import { TIER_INFO, tierName, negotiateTeamOffer, acceptTeamOffer, capContractWeeks } from '../../services/representationTeamEngine';
+import { InternationalRepView } from './InternationalRepView';
+import { ImageReputationView } from './ImageReputationView';
 import { THEMES } from '../../theme/colors';
 import {
   ArrowLeft,
@@ -38,14 +41,15 @@ interface AgentsManagersViewProps {
 }
 
 const TIER_BADGES: Record<number, { label: string; cls: string }> = {
-  1: { label: 'TIER 1 · BOUTIQUE', cls: 'bg-gray-500/20 text-gray-300 border-gray-500/40' },
-  2: { label: 'TIER 2 · MID-MARKET', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
-  3: { label: 'TIER 3 · MAJOR', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
-  4: { label: 'TIER 4 · ELITE', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+  1: { label: '⭐ SMART', cls: 'bg-gray-500/20 text-gray-300 border-gray-500/40' },
+  2: { label: '⭐⭐ MEDIUM', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
+  3: { label: '⭐⭐⭐ HIGH', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+  4: { label: '👑 ELITE', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
 };
 
 export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section, representationState, onRefresh, onBack }) => {
-  const { player, signAgentContract, hireManager, terminateRepresentation, settings, saveData } = useGame();
+  const { player, signAgentContract, hireManager, terminateRepresentation, settings, saveData, updatePlayer } = useGame();
+  const [tab, setTab] = useState<'team'|'international'|'image'>('team');
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
   const isAgents = section === 'agents';
@@ -123,6 +127,20 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
     if (res.success) refresh();
   };
 
+  const actOnOffer = (offer: any, action: 'negotiate'|'accept'|'decline') => {
+    const person: any = current; if (!person) return;
+    let updated = offer; let net = 0; let msg = '';
+    if (action === 'negotiate') { const r = negotiateTeamOffer(offer, person); updated = r.offer; msg = r.message; }
+    if (action === 'accept') { const r = acceptTeamOffer(offer, person); updated = r.offer; net = r.net; msg = r.message; }
+    if (action === 'decline') { updated = { ...offer, status: 'DECLINED' }; msg = `Declined ${offer.title}.`; }
+    const offers = (person.offers || []).map((o: any) => o.id === offer.id ? updated : o);
+    const nextPerson = { ...person, offers,
+      totalDealsSourced: (person.totalDealsSourced || 0) + (action === 'accept' && net > 0 ? 1 : 0),
+      totalCommissionEarned: (person.totalCommissionEarned || 0) + (action === 'accept' ? Math.round(offer.value * (person.commissionPercent || 10) / 100) : 0) };
+    updatePlayer({ money: (player.money || 0) + net, representation: { ...player.representation, [isAgents ? 'agent' : 'manager']: nextPerson } } as any);
+    showFeedback(msg); refresh();
+  };
+
   const agentInterested = (agent: AgentInfo) => fameXp >= (agent.minFameXp || 0);
   const managerInterested = (mgr: ManagerInfo) =>
     fameXp >= (mgr.tier === 4 ? 8000 : mgr.tier === 3 ? 3000 : 0);
@@ -156,6 +174,43 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
           </h2>
         </div>
       </div>
+
+          <div className="flex gap-2">
+        {([['team', isAgents ? '🎬 Talent Agents' : '👔 Managers'], ['international', '🌍 International'], ['image', '📸 Image & PR']] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)} className={`px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer ${tab === id ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-black' : 'bg-white/10 text-gray-300'}`}>{label}</button>
+        ))}
+      </div>
+      {tab === 'international' && <InternationalRepView representationState={representationState} onRefresh={onRefresh} onBack={() => setTab('team')} />}
+      {tab === 'image' && <ImageReputationView representationState={representationState} onRefresh={onRefresh} onBack={() => setTab('team')} />}
+      {tab === 'team' && <>
+      <div className="p-4 rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-500/20 via-black/70 to-purple-950/50">
+        <p className="text-xs font-black text-amber-300 uppercase tracking-wider">✨ {isAgents ? 'Talent Agent' : 'Personal Manager'} tiers — max contract 4 years</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+          {[1,2,3,4].map((t) => <div key={t} className="bg-black/40 rounded-xl border border-white/10 p-3"><p className="text-[11px] font-black text-white">{TIER_BADGES[t].label}</p><p className="text-[10px] text-gray-300 mt-1">{isAgents ? TIER_INFO[t as 1].agentDuty : TIER_INFO[t as 1].managerDuty} Sourced offer every ~{TIER_INFO[t as 1].offerEveryWeeks} weeks.</p></div>)}
+        </div>
+        <p className="text-[10px] text-gray-400 mt-2">{isAgents ? 'Agent = roles, auditions, gigs, negotiation. Commission capped 10%.' : 'Manager = bankroll, franchise, endorsement & international money. Commission 10–15%, no salary.'} Weekly reports below prove the work — no dud filler.</p>
+      </div>
+      {current?.signed && (
+        <div className="p-5 rounded-3xl border border-emerald-400/40 bg-gradient-to-br from-emerald-950/50 via-black/70 to-black/70 space-y-3">
+          <p className="text-xs font-black uppercase tracking-wider text-emerald-300">💼 Sourced Offers & Weekly Reports — {current.name} ({tierName((current as any).tier)})</p>
+          {(((current as any).offers || []).filter((o: any) => o.status === 'PENDING').length === 0) && <p className="text-[11px] text-gray-400">No pending offer right now — next one arrives on their tier cadence at End Week. Reports show what they did.</p>}
+          {((current as any).offers || []).filter((o: any) => o.status === 'PENDING').map((o: any) => (
+            <div key={o.id} className="bg-black/50 rounded-2xl border border-white/10 p-3 space-y-2">
+              <p className="text-xs font-black text-white">{o.title}</p>
+              <p className="text-[10px] text-gray-400">{o.partner} · {o.kind} · expires in {Math.max(0, o.expiresAbsWeek - ((player.dateYear || 0) * 52 + (player.dateWeek || 0)))} wk · rounds {o.rounds}/2</p>
+              <p className="text-sm font-black text-emerald-300">${o.value.toLocaleString()}</p>
+              <div className="flex gap-2 flex-wrap">
+                <button onClick={() => actOnOffer(o, 'accept')} className="px-3 py-1.5 rounded-xl bg-emerald-500 text-black text-[10px] font-black cursor-pointer">Accept → Bank</button>
+                <button onClick={() => actOnOffer(o, 'negotiate')} className="px-3 py-1.5 rounded-xl bg-amber-500 text-black text-[10px] font-black cursor-pointer">Negotiate</button>
+                <button onClick={() => actOnOffer(o, 'decline')} className="px-3 py-1.5 rounded-xl bg-white/10 text-gray-300 text-[10px] font-black cursor-pointer">Decline</button>
+              </div>
+            </div>
+          ))}
+          {((current as any).reports || []).slice(0, 4).map((r: any, i: number) => (
+            <div key={i} className="text-[10px] text-gray-300 border-t border-white/10 pt-2">{(r.lines || []).map((l: string, j: number) => <p key={j}>• {l}</p>)}</div>
+          ))}
+        </div>
+      )}
 
       {isAgents ? (
         <div className="space-y-5">
@@ -304,7 +359,7 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
                     <div className="flex items-center justify-between gap-3 flex-wrap">
                       <p className="text-[10px] text-gray-500 flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-amber-400" />
-                        Contract: {((agent.contractLengthWeeks || 52) / 52).toFixed(1)} yr(s) · {agent.perks}
+                        Contract: {(capContractWeeks(agent.contractLengthWeeks) / 52).toFixed(1)} yr(s) (max 4) · {agent.perks}
                       </p>
                       {interested ? (
                         <button
@@ -458,8 +513,8 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
                         <span className="font-black text-white">No salary</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
-                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Paid Upfront</span>
-                        <span className="font-black text-purple-300">${totalCost.toLocaleString()}</span>
+                        <span className="text-[9px] text-gray-500 uppercase block font-bold">Pay</span>
+                        <span className="font-black text-purple-300">Commission only</span>
                       </div>
                       <div className="bg-black/40 p-2.5 rounded-xl border border-white/10">
                         <span className="text-[9px] text-gray-500 uppercase block font-bold">Deal Cap</span>
@@ -474,7 +529,7 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
                     <div className="flex items-center justify-between gap-3 flex-wrap">
                       <p className="text-[10px] text-gray-500 flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-purple-400" />
-                        Contract: {((mgr.contractLengthWeeks || 52) / 52).toFixed(1)} yr(s) · Breach: ${(mgr.breachPenalty || 0).toLocaleString()} · {mgr.perks}
+                        Contract: {(capContractWeeks(mgr.contractLengthWeeks) / 52).toFixed(1)} yr(s) (max 4) · Breach: ${(mgr.breachPenalty || 0).toLocaleString()} · {mgr.perks}
                       </p>
                       {interested ? (
                         <button
@@ -497,6 +552,7 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
         </div>
       )}
 
+      </>}
       {/* Footer explanation */}
       <div className="p-4 rounded-2xl bg-black/40 border border-white/10 text-[10px] text-gray-500 leading-relaxed space-y-1">
         <p className="font-black text-gray-400 uppercase tracking-wider flex items-center gap-2">
@@ -510,7 +566,7 @@ export const AgentsManagersView: React.FC<AgentsManagersViewProps> = ({ section,
           </>
         ) : (
           <>
-            <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Velocity Kicks, Meridian, Omegra), and handle bankroll & interviews. Salary is paid <strong className="text-gray-300">upfront</strong> for the full contract term.</p>
+            <p>• <strong className="text-gray-300">Managers</strong> negotiate your franchise/sequel deals with studios, source corporate sponsorships (Velocity Kicks, Meridian, Omegra), and handle bankroll & interviews. No salary — commission only on money they help you make.</p>
             <p>• Breaking a contract early = breach penalty. When contracts end at term, no penalty.</p>
           </>
         )}

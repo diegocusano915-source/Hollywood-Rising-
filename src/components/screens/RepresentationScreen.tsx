@@ -13,17 +13,12 @@ import { THEMES } from '../../theme/colors';
 import { PublicRelationsView } from '../representation/PublicRelationsView';
 import { LawFirmView } from '../representation/LawFirmView';
 import { BrandPartnershipsView } from '../representation/BrandPartnershipsView';
-import { SponsorshipsView } from '../representation/SponsorshipsView';
 import { MediaCenterView } from '../representation/MediaCenterView';
 import { FanClubView } from '../representation/FanClubView';
-import { MerchandiseView } from '../representation/MerchandiseView';
-import { ImageReputationView } from '../representation/ImageReputationView';
 import { ContractArchiveView } from '../representation/ContractArchiveView';
-import { InternationalRepView } from '../representation/InternationalRepView';
 import { OfficialWebsiteView } from '../representation/OfficialWebsiteView';
 import { MediaGalleryView } from '../representation/MediaGalleryView';
 import { CharityCausesView } from '../representation/CharityCausesView';
-import { Roadmap12Panel } from '../representation/Roadmap12Panel';
 import { FallComebackPanel, LegacyRecordsPanel, UnlockLadderPanel } from '../common/LifePanels';
 
 import { HollywoodInsiderView } from '../representation/HollywoodInsiderView';
@@ -125,22 +120,6 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
 
   // ROW 3
   {
-    id: 'MERCHANDISE',
-    title: 'Merchandise',
-    subtitle: 'Apparel & Collectibles',
-    icon: ShoppingBag,
-    color: 'text-purple-400 border-purple-500/30 bg-purple-500/10 hover:border-purple-400',
-    badgeText: (s) => (s.merchandise.length > 0 ? `${s.merchandise.length} Items` : undefined),
-  },
-  {
-    id: 'IMAGE_REPUTATION',
-    title: 'Image & Reputation',
-    subtitle: '6 Reputation Pillars',
-    icon: Star,
-    color: 'text-amber-400 border-amber-500/30 bg-amber-500/10 hover:border-amber-400',
-    badgeText: (s) => `${s.reputation.publicReputation}/100`,
-  },
-  {
     id: 'CONTRACT_ARCHIVE',
     title: 'Contract Archive',
     subtitle: 'All Signed Agreements',
@@ -150,14 +129,6 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   },
 
   // ROW 4
-  {
-    id: 'INTERNATIONAL_REP',
-    title: 'International Rep',
-    subtitle: 'Global Region Agencies',
-    icon: Globe,
-    color: 'text-teal-400 border-teal-500/30 bg-teal-500/10 hover:border-teal-400',
-    badgeText: (s) => `${s.regionalAgencies.filter((a) => a.isUnlocked).length}/6 Unlocked`,
-  },
   {
     id: 'OFFICIAL_WEBSITE',
     title: 'Player Website ✨',
@@ -185,20 +156,12 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
     badgeText: (s) => (s.charities.length > 0 ? `${s.charities.length} Causes` : undefined),
   },
 
-  {
-    id: 'VIP_TAX',
-    title: 'VIP & Tax Planning',
-    subtitle: 'Membership, Residency, Reserve',
-    icon: Sparkles,
-    color: 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:border-amber-400',
-    badgeText: (s) => (s.roadmap12?.vipTier && s.roadmap12.vipTier !== 'None' ? s.roadmap12.vipTier : undefined),
-  },
 
   // CAREER TEAM (locked until requirements met — always visible)
   {
     id: 'TALENT_AGENTS',
-    title: 'Talent Agents',
-    subtitle: 'Auditions, Commissions & Contracts',
+    title: 'Talent Agents ✨',
+    subtitle: 'Smart→Elite · Offers · International · Image/PR',
     icon: Star,
     color: 'text-amber-400 border-amber-500/50 bg-gradient-to-br from-amber-500/20 via-yellow-950/40 to-black hover:border-amber-400',
     badgeText: (_s, p) => {
@@ -210,8 +173,8 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   },
   {
     id: 'PERSONAL_MANAGERS',
-    title: 'Personal Managers',
-    subtitle: 'Franchises, Brand Deals & Money',
+    title: 'Personal Managers 👑',
+    subtitle: 'Bankroll · Franchise · Endorsement deals',
     icon: UserRound,
     color: 'text-purple-400 border-purple-500/50 bg-gradient-to-br from-purple-500/20 via-purple-950/40 to-black hover:border-purple-400',
     badgeText: (_s, p) => {
@@ -256,19 +219,19 @@ export const RepresentationScreen: React.FC = () => {
       case 'BRAND_PARTNERSHIPS':
         return <BrandPartnershipsView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'SPONSORSHIPS':
-        return <SponsorshipsView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
+        return <BrandPartnershipsView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />; // sponsorships live in Endorsements hub
       case 'MEDIA_CENTER':
         return <MediaCenterView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'FAN_CLUB':
         return <FanClubView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'MERCHANDISE':
-        return <MerchandiseView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
+        return <OfficialWebsiteView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />; // merch lives in Player Website shop
       case 'IMAGE_REPUTATION':
-        return <ImageReputationView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
+        return <AgentsManagersView section="agents" representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />; // Image/PR inside team hub
       case 'CONTRACT_ARCHIVE':
         return <ContractArchiveView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'INTERNATIONAL_REP':
-        return <InternationalRepView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
+        return <AgentsManagersView section="agents" representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />; // International inside team hub
       case 'OFFICIAL_WEBSITE':
         return <OfficialWebsiteView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'MEDIA_GALLERY':
@@ -276,7 +239,7 @@ export const RepresentationScreen: React.FC = () => {
       case 'CHARITY_CAUSES':
         return <CharityCausesView representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />;
       case 'VIP_TAX':
-        return (<div className="space-y-4"><button onClick={() => setSelectedFeature(null)} className="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">← Back</button><Roadmap12Panel section="VIP_TAX" onRefresh={refreshState} /></div>);
+        return <AgentsManagersView section="managers" representationState={repState} onRefresh={refreshState} onBack={() => setSelectedFeature(null)} />; // VIP=Black Card, Tax=Bank/Holding — duplicate removed
       default:
         break;
     }

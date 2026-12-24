@@ -6,7 +6,8 @@
  */
 
 import { AgentInfo, ManagerInfo } from '../types/game';
-import { portraitForName, FEMALE_PORTRAITS, MALE_PORTRAITS } from '../services/personGeneratorService';
+import { portraitForName, nameGender, FEMALE_PORTRAITS, MALE_PORTRAITS } from '../services/personGeneratorService';
+import { capContractWeeks, tierName } from '../services/representationTeamEngine';
 
 const AVATAR_BASE = 'https://images.unsplash.com/';
 const AV = (id: string) => `${AVATAR_BASE}${id}?w=150&auto=format&fit=crop`;
@@ -117,18 +118,13 @@ const MANAGER_SEEDS: ManagerSeed[] = [
   { n: 'Robert Sterling', company: 'Sterling Capital Group', spec: 'Legendary dealmaker', tier: 4, rating: 98, salary: 1200000, cap: 500, cut: 12, contract: 312, penalty: 2500000, perks: 'The most powerful money manager in Hollywood.' },
 ];
 
-const TIER_NAMES: Record<1 | 2 | 3 | 4, string> = {
-  1: 'Boutique',
-  2: 'Mid-Market',
-  3: 'Major',
-  4: 'Elite',
-};
+const TIER_NAMES: Record<1 | 2 | 3 | 4, string> = { 1: 'Smart', 2: 'Medium', 3: 'High', 4: 'Elite' };
 
 export const AGENT_POOL: AgentInfo[] = AGENT_SEEDS.map((s, i) => ({
   id: `agent_${i + 1}`,
   name: s.n,
   agencyName: s.agency,
-  avatarUrl: portraitForName(s.n, `agent_${i + 1}`),
+  avatarUrl: portraitForName(s.n, `agent_${i + 1}`), gender: nameGender(s.n) || undefined,
   commissionPercent: Math.min(10, s.cut), // guild cap: agents max 10%
   minTalentAverage: 0,
   minLeadRoles: 0,
@@ -139,8 +135,8 @@ export const AGENT_POOL: AgentInfo[] = AGENT_SEEDS.map((s, i) => ({
   tierName: TIER_NAMES[s.tier],
   rating: s.rating,
   specialty: s.spec,
-  contractLengthWeeks: s.contract,
-  weeksRemaining: s.contract,
+  contractLengthWeeks: capContractWeeks(s.contract), // max 4 years
+  weeksRemaining: capContractWeeks(s.contract),
   breachPenalty: s.penalty,
   leadFlowWeeks: s.lead,
   dealCap: s.cap * 1000000,
@@ -157,14 +153,14 @@ export const MANAGER_POOL: ManagerInfo[] = MANAGER_SEEDS.map((s, i) => ({
   company: s.company,
   commissionPercent: Math.min(15, Math.max(10, s.cut + 3)), // managers 10-15%, commission only
   signed: false,
-  avatarUrl: portraitForName(s.n, `manager_${i + 1}`),
+  avatarUrl: portraitForName(s.n, `manager_${i + 1}`), gender: nameGender(s.n) || undefined,
   tier: s.tier,
   tierName: TIER_NAMES[s.tier],
   rating: s.rating,
   specialty: s.spec,
   yearlySalary: 0, // managers take commission, not salary
-  contractLengthWeeks: s.contract,
-  weeksRemaining: s.contract,
+  contractLengthWeeks: capContractWeeks(s.contract), // max 4 years
+  weeksRemaining: capContractWeeks(s.contract),
   breachPenalty: s.penalty,
   dealCap: s.cap * 1000000,
   perks: s.perks,
