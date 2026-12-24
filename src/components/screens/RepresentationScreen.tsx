@@ -116,11 +116,11 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   },
   {
     id: 'FAN_CLUB',
-    title: 'Fan Club',
-    subtitle: 'Official Fan Society',
+    title: 'Fan Club 💖',
+    subtitle: 'Libraries · Demands · Drops · Battles',
     icon: Heart,
     color: 'text-rose-400 border-rose-500/30 bg-rose-500/10 hover:border-rose-400',
-    badgeText: (s) => (s.fanClub.isCreated ? `${s.fanClub.membersCount} Fans` : 'Locked'),
+    badgeText: (s) => { const d=(s.fanClub.demands||[]).filter((x:any)=>x.status==='PENDING').length; return d?`⚠️ ${d} Demand`:s.fanClub.isCreated?`${s.fanClub.membersCount} Fans`:'Locked'; },
   },
 
   // ROW 3

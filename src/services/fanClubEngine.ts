@@ -26,6 +26,7 @@ export interface FanClubContext {
 export interface FanClubTick {
   dues: number; perkCosts: number; notifications: string[];
   joined: number; churned: number; loyaltyDelta: number;
+  launchRevenue: number; fanDelta: number;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -39,6 +40,17 @@ export function ensureFanClub(state: FanClubState): FanClubState {
   if (state.presaleBoostPct === undefined) state.presaleBoostPct = 0;
   if (state.totalDuesEarned === undefined) state.totalDuesEarned = 0;
   if (state.totalPerkCosts === undefined) state.totalPerkCosts = 0;
+  if (!state.library) state.library = [];
+  if (!state.demands) state.demands = [];
+  if (!state.polls) state.polls = [];
+  if (!state.drops) state.drops = [];
+  if (!state.leaderboard) state.leaderboard = [];
+  if (!state.rivalClubs || !state.rivalClubs.length) state.rivalClubs = RIVAL_CLUBS.map(r=>({...r}));
+  if (!state.battles) state.battles = [];
+  if (state.clubScore === undefined) state.clubScore = 0;
+  if (state.totalLaunchRevenue === undefined) state.totalLaunchRevenue = 0;
+  if (state.demandsDone === undefined) state.demandsDone = 0;
+  if (state.demandsIgnored === undefined) state.demandsIgnored = 0;
   return state;
 }
 
@@ -82,7 +94,9 @@ export function weeklyPerkCosts(tierCounts: Record<FanClubTierId, number>): numb
 
 export function processFanClubWeek(state: FanClubState, ctx: FanClubContext): FanClubTick {
   ensureFanClub(state);
-  const out: FanClubTick = { dues: 0, perkCosts: 0, notifications: [], joined: 0, churned: 0, loyaltyDelta: 0 };
+  const out: FanClubTick = { dues: 0, perkCosts: 0, notifications: [], joined: 0, churned: 0, loyaltyDelta: 0, launchRevenue: 0, fanDelta: 0 };
+  if (state.isCreated && state.lastTickAbsWeek === ctx.absWeek) return out;
+  if (state.isCreated) state.lastTickAbsWeek = ctx.absWeek;
   if (!state.isCreated) return out;
   ensurePresident(state, ctx.absWeek);
 
@@ -147,6 +161,8 @@ export function processFanClubWeek(state: FanClubState, ctx: FanClubContext): Fa
       }
     }
   }
+
+  processClubLife(state, ctx, out);
 
   // President drama: only from real conditions (neglect, scandal, low approval).
   const pres = state.president;
@@ -221,4 +237,193 @@ export function startFanProject(state: FanClubState, kind: 'CHARITY' | 'BILLBOAR
   state.projects = [proj, ...(state.projects || [])].slice(0, 8);
   engageFanClub(state, absWeek, 1);
   return proj;
+}
+
+// ── Roadmap 4 #5: libraries / demands / polls / drops / leaderboard / rivals ──
+export const RIVAL_CLUBS = [
+  { id:'rival_1', name:'The Swifte Army', star:'Taylor Swifte', members: 42000, heat: 62, wins:0, losses:0 },
+  { id:'rival_2', name:'Ronaldi Nation', star:'Cristiano Ronaldi', members: 68000, heat: 71, wins:0, losses:0 },
+  { id:'rival_3', name:'Musket Militia', star:'Elan Musket', members: 28000, heat: 55, wins:0, losses:0 },
+  { id:'rival_4', name:'Beyonca Hive', star:'Beyonca', members: 91000, heat: 80, wins:0, losses:0 },
+];
+const hash = (n:number)=>{ let x=Math.sin(n*127.1)*43758.5453; return x-Math.floor(x); };
+
+export const DEMAND_TEMPLATES = [
+  { kind:'QNA', title:'Fans demand a live Q&A', detail:'Members want you live answering questions this week.', costPer:0.02, minCost:200 },
+  { kind:'PHOTO', title:'Fans demand exclusive photos', detail:'Drop unseen photos in the library or members walk.', costPer:0.03, minCost:300 },
+  { kind:'MEET', title:'Fans demand a meet & greet', detail:'Top members want a real meet & greet announced.', costPer:0.15, minCost:1500 },
+  { kind:'MERCH', title:'Fans demand a merch drop', detail:'The club is begging for a limited drop.', costPer:0.08, minCost:800 },
+  { kind:'CHARITY', title:'Fans demand a charity stream', detail:'Members want you raising money for a cause.', costPer:0.05, minCost:500 },
+  { kind:'SEQUEL', title:'Fans demand sequel news', detail:'Announce something about your next film.', costPer:0.01, minCost:100 },
+];
+export function makeDemand(state:FanClubState, absWeek:number){
+  ensureFanClub(state);
+  const t = DEMAND_TEMPLATES[Math.floor(hash(absWeek*7+state.membersCount)*DEMAND_TEMPLATES.length)];
+  const cost = Math.max(t.minCost, Math.floor(state.membersCount*t.costPer));
+  const d = { id:`dem_${absWeek}_${t.kind}`, kind:t.kind, title:t.title, detail:t.detail,
+    createdAbsWeek:absWeek, deadlineAbsWeek:absWeek+2, status:'PENDING' as const, cost,
+    fanReward: Math.max(20, Math.floor(state.membersCount*0.08)),
+    fanPenalty: Math.max(30, Math.floor(state.membersCount*0.12)),
+    moneyReward: Math.floor(cost*1.6 + state.membersCount*0.05) };
+  state.demands = [d, ...(state.demands||[])].slice(0,10);
+  return d;
+}
+export function fulfillDemand(state:FanClubState, id:string, absWeek:number){
+  ensureFanClub(state);
+  const d=(state.demands||[]).find(x=>x.id===id);
+  if(!d||d.status!=='PENDING') return {ok:false,cost:0,reward:0,fanDelta:0,message:'Demand no longer pending.'};
+  d.status='DONE'; state.demandsDone=(state.demandsDone||0)+1;
+  state.loyalty=clamp((state.loyalty||55)+6,0,100); state.clubScore=(state.clubScore||0)+50;
+  engageFanClub(state,absWeek,0);
+  return {ok:true,cost:d.cost,reward:d.moneyReward,fanDelta:d.fanReward,message:`✅ Demand done: ${d.title}. Fans thrilled!`};
+}
+export function ignoreDemand(state:FanClubState, id:string){
+  ensureFanClub(state);
+  const d=(state.demands||[]).find(x=>x.id===id);
+  if(!d||d.status!=='PENDING') return {ok:false,fanDelta:0,membersLost:0,message:'Demand no longer pending.'};
+  d.status='IGNORED'; state.demandsIgnored=(state.demandsIgnored||0)+1;
+  const membersLost=Math.min(state.membersCount, Math.floor(state.membersCount*0.06)+5);
+  state.membersCount-=membersLost; state.loyalty=clamp((state.loyalty||55)-8,0,100);
+  state.clubScore=Math.max(0,(state.clubScore||0)-40);
+  return {ok:true,fanDelta:-d.fanPenalty,membersLost,message:`💔 Ignored: ${membersLost.toLocaleString()} members left in anger.`};
+}
+export const LIBRARY_KINDS = [
+  {kind:'PHOTO' as const,label:'📸 Photo Library',cost:500},
+  {kind:'VIDEO' as const,label:'🎥 Video Library',cost:2000},
+  {kind:'FILM' as const,label:'🎬 Film Library',cost:5000},
+  {kind:'BEHIND' as const,label:'🎞️ Behind The Scenes',cost:1500},
+  {kind:'ART' as const,label:'🎨 Fan Art Wall',cost:300},
+];
+export function addLibraryItem(state:FanClubState, kind:string, title:string, absWeek:number){
+  ensureFanClub(state);
+  const meta=LIBRARY_KINDS.find(k=>k.kind===kind)||LIBRARY_KINDS[0];
+  const item={id:`lib_${absWeek}_${kind}_${(state.library||[]).length}`,kind:meta.kind,title:title||meta.label,absWeek,views:0,likes:0,revenue:0};
+  state.library=[item,...(state.library||[])].slice(0,30);
+  state.loyalty=clamp((state.loyalty||55)+3,0,100); engageFanClub(state,absWeek,0);
+  return {ok:true,cost:meta.cost,item};
+}
+export const POLL_QUESTIONS = [
+  {q:'What should the next drop be?',o:['Limited merch','Ticket presale','Exclusive video','Meet & greet']},
+  {q:'Pick the next fan event',o:['Autograph session','VIP livestream','Fan gala','Charity stream']},
+  {q:'Which film should we rewatch together?',o:['Your debut','Your biggest hit','Your award winner','A fan favourite']},
+];
+export function createPoll(state:FanClubState, absWeek:number){
+  ensureFanClub(state);
+  if((state.polls||[]).some(p=>p.status==='OPEN')) return {ok:false,message:'A poll is already open.'};
+  const t=POLL_QUESTIONS[Math.floor(hash(absWeek*3)*POLL_QUESTIONS.length)];
+  const poll={id:`poll_${absWeek}`,question:t.q,options:t.o.map(label=>({label,votes:0})),status:'OPEN' as const,createdAbsWeek:absWeek,endsAbsWeek:absWeek+2};
+  state.polls=[poll,...(state.polls||[])].slice(0,8); engageFanClub(state,absWeek,1);
+  return {ok:true,poll,message:'🗳️ Poll launched — members are voting!'};
+}
+export function endorsePoll(state:FanClubState, pollId:string, idx:number){
+  const p=(state.polls||[]).find(x=>x.id===pollId);
+  if(!p||p.status!=='OPEN'||!p.options[idx]) return {ok:false};
+  p.endorsed=idx; p.options[idx].votes+=Math.floor(state.membersCount*0.05)+10;
+  return {ok:true};
+}
+export const DROP_KINDS = [
+  {kind:'MERCH' as const,label:'👕 Limited Merch Drop',price:45,costPer:0.4,minCost:1000},
+  {kind:'TICKETS' as const,label:'🎟️ Ticket Presale Drop',price:25,costPer:0.1,minCost:500},
+  {kind:'EXCLUSIVE' as const,label:'🔒 Exclusive Content Drop',price:15,costPer:0.05,minCost:300},
+  {kind:'FUNDRAISER' as const,label:'💝 Fan Fundraiser',price:20,costPer:0.02,minCost:200},
+  {kind:'QNA' as const,label:'🎤 Paid Live Q&A',price:30,costPer:0.08,minCost:600},
+];
+export function launchDrop(state:FanClubState, kind:string, absWeek:number){
+  ensureFanClub(state);
+  const meta=DROP_KINDS.find(k=>k.kind===kind)||DROP_KINDS[0];
+  if((state.drops||[]).some(d=>d.kind===meta.kind&&d.status==='LIVE')) return {ok:false,cost:0,message:'That drop is already live.'};
+  const cost=Math.max(meta.minCost,Math.floor(state.membersCount*meta.costPer));
+  const drop={id:`drop_${absWeek}_${meta.kind}`,kind:meta.kind,title:meta.label,price:meta.price,cost,unitsSold:0,revenue:0,weeksLeft:3,status:'LIVE' as const,createdAbsWeek:absWeek};
+  state.drops=[drop,...(state.drops||[])].slice(0,10);
+  engageFanClub(state,absWeek,2);
+  return {ok:true,cost,drop,message:`🚀 ${meta.label} launched — money lands in your bank weekly!`};
+}
+export function ensureLeaderboard(state:FanClubState){
+  ensureFanClub(state);
+  if((state.leaderboard||[]).length>=8||state.membersCount<10) return;
+  const tiers:FanClubTierId[]=['legendCircle','directorSuite','redCarpet','frontRow','backstage'];
+  while((state.leaderboard||[]).length<8){
+    const p=generatePerson();
+    state.leaderboard!.push({name:p.name,gender:p.gender,portrait:p.avatar,tier:tiers[state.leaderboard!.length%tiers.length],points:Math.floor(5000/(state.leaderboard!.length+1))});
+  }
+}
+export function startFanBattle(state:FanClubState, rivalId:string, absWeek:number){
+  ensureFanClub(state);
+  const rival=(state.rivalClubs||[]).find(r=>r.id===rivalId);
+  if(!rival) return {ok:false,prize:0,fanDelta:0,message:'Rival not found.'};
+  if((state.battles||[]).some(b=>b.absWeek===absWeek)) return {ok:false,prize:0,fanDelta:0,message:'One fan battle per week.'};
+  const mine=state.membersCount*((state.loyalty||55)/100)*(0.85+hash(absWeek*11)*0.4);
+  const theirs=rival.members*(rival.heat/100)*(0.85+hash(absWeek*13+rival.members)*0.4);
+  const won=mine>=theirs;
+  const prize=won?Math.floor(1000+state.membersCount*0.2):0;
+  const fanDelta=won?Math.max(50,Math.floor(state.membersCount*0.1)):-Math.max(30,Math.floor(state.membersCount*0.05));
+  if(won){rival.losses++;state.loyalty=clamp((state.loyalty||55)+5,0,100);state.clubScore=(state.clubScore||0)+100;}
+  else{rival.wins++;state.loyalty=clamp((state.loyalty||55)-4,0,100);
+    state.membersCount=Math.max(0,state.membersCount-Math.floor(state.membersCount*0.03));}
+  const battle={id:`battle_${absWeek}`,rival:rival.name,absWeek,won,prize,fansDelta:fanDelta,
+    headline:won?`🏆 Your club OUT-SHOUTED ${rival.name}!`:`💔 ${rival.name} won the fan battle this week.`};
+  state.battles=[battle,...(state.battles||[])].slice(0,10);
+  engageFanClub(state,absWeek,0);
+  return {ok:true,won,prize,fanDelta,message:battle.headline};
+}
+function processClubLife(state:FanClubState, ctx:FanClubContext, out:FanClubTick){
+  ensureLeaderboard(state);
+  // demands: spawn if none pending, expire overdue = fans lost
+  const pending=(state.demands||[]).filter(d=>d.status==='PENDING');
+  for(const d of pending){
+    if(ctx.absWeek>d.deadlineAbsWeek){
+      d.status='EXPIRED'; state.demandsIgnored=(state.demandsIgnored||0)+1;
+      const lost=Math.min(state.membersCount,Math.floor(state.membersCount*0.08)+5);
+      state.membersCount-=lost; out.fanDelta-=d.fanPenalty;
+      state.loyalty=clamp((state.loyalty||55)-10,0,100);
+      out.notifications.push(`😡 Fan demand expired: "${d.title}" — ${lost.toLocaleString()} members quit, fans lost!`);
+    }
+  }
+  if(state.membersCount>=25 && !(state.demands||[]).some(d=>d.status==='PENDING') && ctx.absWeek%3===0){
+    const d=makeDemand(state,ctx.absWeek);
+    out.notifications.push(`📣 ${d.title}! Do it by week +2 or lose fans.`);
+  }
+  // drops sell weekly -> bank
+  for(const drop of state.drops||[]){
+    if(drop.status!=='LIVE') continue;
+    const buyers=Math.floor(state.membersCount*((state.loyalty||55)/100)*(0.06+hash(ctx.absWeek+drop.price)*0.08));
+    const rev=buyers*drop.price;
+    drop.unitsSold+=buyers; drop.revenue+=rev; out.launchRevenue+=rev;
+    state.totalLaunchRevenue=(state.totalLaunchRevenue||0)+rev;
+    drop.weeksLeft-=1;
+    if(drop.weeksLeft<=0){drop.status='ENDED';
+      out.notifications.push(`💰 ${drop.title} ended: ${drop.unitsSold.toLocaleString()} sold, $${drop.revenue.toLocaleString()} to your bank.`);}
+  }
+  // library views/likes + small monetisation
+  for(const item of state.library||[]){
+    const views=Math.floor(state.membersCount*(0.1+hash(ctx.absWeek+item.title.length)*0.25));
+    item.views+=views; item.likes+=Math.floor(views*0.18);
+    const rev=Math.floor(views*0.02); item.revenue+=rev; out.launchRevenue+=rev;
+    state.totalLaunchRevenue=(state.totalLaunchRevenue||0)+rev;
+  }
+  // polls vote + close
+  for(const poll of state.polls||[]){
+    if(poll.status!=='OPEN') continue;
+    poll.options.forEach((o,i)=>{ o.votes+=Math.floor(state.membersCount*(0.02+hash(ctx.absWeek*5+i)*0.1)); });
+    if(ctx.absWeek>=poll.endsAbsWeek){
+      poll.status='CLOSED';
+      const winner=[...poll.options].sort((a,b)=>b.votes-a.votes)[0];
+      state.loyalty=clamp((state.loyalty||55)+3,0,100);
+      out.notifications.push(`🗳️ Poll closed: fans chose "${winner?.label}". Loyalty up.`);
+    }
+  }
+  // leaderboard + rivals drift
+  (state.leaderboard||[]).forEach((f,i)=>{ f.points+=Math.floor((state.loyalty||55)*(8-i)+hash(ctx.absWeek+i)*50); });
+  state.leaderboard=(state.leaderboard||[]).sort((a,b)=>b.points-a.points);
+  (state.rivalClubs||[]).forEach((r,i)=>{
+    r.members=Math.max(1000,Math.floor(r.members*(0.99+hash(ctx.absWeek*17+i)*0.03)));
+    r.heat=clamp(r.heat+Math.floor(hash(ctx.absWeek*19+i)*7)-3,20,98);
+  });
+  state.clubScore=Math.max(0,Math.floor((state.clubScore||0)+state.membersCount*((state.loyalty||55)/100)*0.01));
+}
+export function clubRank(state:FanClubState){
+  ensureFanClub(state);
+  const mine=state.membersCount;
+  const ahead=(state.rivalClubs||[]).filter(r=>r.members>mine).length;
+  return { rank:ahead+1, total:(state.rivalClubs||[]).length+1 };
 }

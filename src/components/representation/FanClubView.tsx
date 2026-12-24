@@ -9,7 +9,7 @@ import React, { useState } from 'react';
 import { useGame } from '../../context/GameContext';
 import { RepresentationFullState, FanClubTierId } from '../../types/representation';
 import { RepresentationService } from '../../services/representationService';
-import { CONVENTIONS, runConvention, startFanProject, engageFanClub } from '../../services/fanClubEngine';
+import { CONVENTIONS, runConvention, startFanProject, engageFanClub, LIBRARY_KINDS, addLibraryItem, fulfillDemand, ignoreDemand, createPoll, endorsePoll, DROP_KINDS, launchDrop, startFanBattle, clubRank, ensureFanClub } from '../../services/fanClubEngine';
 import {
   Heart,
   ArrowLeft,
@@ -48,6 +48,8 @@ export const FanClubView: React.FC<FanClubViewProps> = ({ representationState, o
   const [announcementContent, setAnnouncementContent] = useState('');
   const [feedPost, setFeedPost] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [tab, setTab] = useState<'CLUB'|'LIBRARY'|'DEMANDS'|'DROPS'|'BATTLE'>('CLUB');
+  const absWeek = player.dateYear * 52 + player.dateWeek;
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
@@ -181,6 +183,19 @@ export const FanClubView: React.FC<FanClubViewProps> = ({ representationState, o
     }
   };
 
+  const act = (fn:(st:any)=>{cost?:number;reward?:number;prize?:number;fanDelta?:number;message?:string;ok?:boolean}) => {
+    const st = RepresentationService.getState(); ensureFanClub(st.fanClub);
+    const r:any = fn(st);
+    if (r.ok === false) { showFeedback(r.message || 'Cannot do that yet.'); return; }
+    if (r.cost && player.money < r.cost) { showFeedback(`Need $${r.cost.toLocaleString()}.`); return; }
+    if (r.cost) player.money -= r.cost;
+    if (r.reward) player.money += r.reward;
+    if (r.prize) player.money += r.prize;
+    if (r.fanDelta) player.fans = Math.max(0,(player.fans||0)+r.fanDelta);
+    RepresentationService.saveState(st); persistNow();
+    updateSave({ ...saveData, player: { ...player } });
+    showFeedback(r.message || 'Done 💖'); onRefresh();
+  };
   const tierCounts = fanClub.tierCounts || { backstage: 0, frontRow: 0, redCarpet: 0, directorSuite: 0, legendCircle: 0 };
   const yearlyTotal =
     tierCounts.backstage * 100 +
@@ -281,6 +296,97 @@ export const FanClubView: React.FC<FanClubViewProps> = ({ representationState, o
               <span className="text-xl font-black text-gray-200">{fanClub.hostedEventsCount}</span>
             </div>
           </div>
+
+
+          {/* Roadmap 4 #5 hero + tabs */}
+          <div className="p-5 rounded-3xl border border-rose-400/50 bg-gradient-to-br from-rose-600/40 via-black/70 to-amber-500/20 space-y-3">
+            <p className="text-lg font-black">💖✨ {fanClub.name} Official</p>
+            <p className="text-[11px] text-rose-100">Rank #{clubRank(fanClub).rank} of {clubRank(fanClub).total} fan clubs · Score {(fanClub.clubScore||0).toLocaleString()} · Launch money earned ${(fanClub.totalLaunchRevenue||0).toLocaleString()} · Demands done {fanClub.demandsDone||0} / ignored {fanClub.demandsIgnored||0}</p>
+            <div className="flex flex-wrap gap-2">
+              {(['CLUB','LIBRARY','DEMANDS','DROPS','BATTLE'] as const).map(t=>(
+                <button key={t} onClick={()=>setTab(t)} className={`px-3 py-1.5 rounded-full text-[11px] font-black cursor-pointer ${tab===t?'bg-rose-500 text-white':'bg-white/10 text-gray-200'}`}>
+                  {t==='CLUB'?'💖 Club':t==='LIBRARY'?'📚 Libraries':t==='DEMANDS'?`⚠️ Demands (${(fanClub.demands||[]).filter((d:any)=>d.status==='PENDING').length})`:t==='DROPS'?'🚀 Drops 💰':'🏆 Battles'}
+                </button>))}
+            </div>
+          </div>
+
+          {tab==='LIBRARY' && (
+          <div className="p-5 rounded-3xl border border-rose-500/30 bg-black/60 space-y-3">
+            <h3 className="text-sm font-black uppercase">📚 Fan Libraries</h3>
+            <p className="text-[11px] text-gray-400">Add photos, videos, films, behind-the-scenes and fan art. Members watch weekly — views pay into your bank.</p>
+            <div className="flex flex-wrap gap-2">
+              {LIBRARY_KINDS.map(k=>(
+                <button key={k.kind} onClick={()=>act((st:any)=>{const r=addLibraryItem(st.fanClub,k.kind,k.kind==='FILM'&&saveData.releasedMovies?.[0]?saveData.releasedMovies[0].movieTitle:k.label,absWeek);return {...r,message:`${k.label} added to library 📚`};})} className="px-3 py-2 rounded-xl bg-rose-500/80 text-[11px] font-bold cursor-pointer">{k.label} (${k.cost.toLocaleString()})</button>
+              ))}
+            </div>
+            {(fanClub.library||[]).length===0 && <p className="text-xs text-gray-500">Library empty — add your first drop of content.</p>}
+            {(fanClub.library||[]).map((it:any)=>(
+              <div key={it.id} className="flex justify-between p-3 rounded-2xl bg-black/40 border border-white/10 text-xs">
+                <span className="font-bold">{it.title}</span>
+                <span className="text-gray-400">👀 {it.views.toLocaleString()} · ❤️ {it.likes.toLocaleString()} · 💰 ${it.revenue.toLocaleString()}</span>
+              </div>))}
+            <h4 className="text-xs font-black uppercase pt-2">🗳️ Fan Polls</h4>
+            <button onClick={()=>act((st:any)=>createPoll(st.fanClub,absWeek))} className="px-3 py-2 rounded-xl bg-amber-500 text-black text-[11px] font-black cursor-pointer">Launch Poll</button>
+            {(fanClub.polls||[]).map((poll:any)=>(
+              <div key={poll.id} className="p-3 rounded-2xl bg-black/40 border border-white/10 space-y-2">
+                <p className="text-xs font-black">{poll.question} <span className="text-gray-500">({poll.status})</span></p>
+                {poll.options.map((o:any,i:number)=>(
+                  <button key={i} disabled={poll.status!=='OPEN'} onClick={()=>act((st:any)=>({...endorsePoll(st.fanClub,poll.id,i),message:`Endorsed "${o.label}" 🗳️`}))} className="block w-full text-left px-3 py-1.5 rounded-lg bg-white/5 text-[11px] cursor-pointer disabled:opacity-60">{o.label} — {o.votes.toLocaleString()} votes{poll.endorsed===i?' ⭐':''}</button>
+                ))}
+              </div>))}
+          </div>)}
+
+          {tab==='DEMANDS' && (
+          <div className="p-5 rounded-3xl border border-amber-400/40 bg-black/60 space-y-3">
+            <h3 className="text-sm font-black uppercase">⚠️ Fan Demands</h3>
+            <p className="text-[11px] text-gray-400">Fans demand things. Do it: gain fans + money. Ignore or let it expire: lose members and fans.</p>
+            {(fanClub.demands||[]).length===0 && <p className="text-xs text-gray-500">No demands yet — they arrive as the club grows (25+ members).</p>}
+            {(fanClub.demands||[]).map((d:any)=>(
+              <div key={d.id} className="p-3 rounded-2xl bg-black/40 border border-white/10 space-y-2">
+                <p className="text-xs font-black">{d.title} <span className={d.status==='PENDING'?'text-amber-300':'text-gray-500'}>({d.status})</span></p>
+                <p className="text-[11px] text-gray-400">{d.detail} Cost ${d.cost.toLocaleString()} · reward ${d.moneyReward.toLocaleString()} +{d.fanReward.toLocaleString()} fans · ignore −{d.fanPenalty.toLocaleString()} fans</p>
+                {d.status==='PENDING' && <div className="flex gap-2">
+                  <button onClick={()=>act((st:any)=>fulfillDemand(st.fanClub,d.id,absWeek))} className="px-3 py-1.5 rounded-xl bg-emerald-500 text-black text-[11px] font-black cursor-pointer">Do It ✅</button>
+                  <button onClick={()=>act((st:any)=>ignoreDemand(st.fanClub,d.id))} className="px-3 py-1.5 rounded-xl bg-red-500/80 text-[11px] font-black cursor-pointer">Ignore 💔</button>
+                </div>}
+              </div>))}
+          </div>)}
+
+          {tab==='DROPS' && (
+          <div className="p-5 rounded-3xl border border-emerald-400/40 bg-black/60 space-y-3">
+            <h3 className="text-sm font-black uppercase">🚀 Launch Drops — money direct to your bank</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {DROP_KINDS.map(k=>(
+                <button key={k.kind} onClick={()=>act((st:any)=>launchDrop(st.fanClub,k.kind,absWeek))} className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 text-left cursor-pointer">
+                  <p className="text-xs font-black">{k.label}</p>
+                  <p className="text-[10px] text-gray-400">${k.price} each · sells 3 weeks to loyal members</p>
+                </button>))}
+            </div>
+            {(fanClub.drops||[]).map((d:any)=>(
+              <div key={d.id} className="flex justify-between p-3 rounded-2xl bg-black/40 border border-white/10 text-xs">
+                <span className="font-bold">{d.title} ({d.status}{d.status==='LIVE'?`, ${d.weeksLeft}w left`:''})</span>
+                <span className="text-emerald-300">{d.unitsSold.toLocaleString()} sold · ${d.revenue.toLocaleString()}</span>
+              </div>))}
+          </div>)}
+
+          {tab==='BATTLE' && (
+          <div className="p-5 rounded-3xl border border-amber-400/40 bg-black/60 space-y-3">
+            <h3 className="text-sm font-black uppercase">🏆 Rival Fan Clubs & Leaderboard</h3>
+            {(fanClub.rivalClubs||[]).map((r:any)=>(
+              <div key={r.id} className="flex items-center justify-between p-3 rounded-2xl bg-black/40 border border-white/10 text-xs">
+                <span><b>{r.name}</b> <span className="text-gray-400">({r.star}) · {r.members.toLocaleString()} members · heat {r.heat}</span></span>
+                <button onClick={()=>act((st:any)=>startFanBattle(st.fanClub,r.id,absWeek))} className="px-3 py-1.5 rounded-xl bg-amber-500 text-black text-[11px] font-black cursor-pointer">Battle ⚔️</button>
+              </div>))}
+            {(fanClub.battles||[]).slice(0,3).map((b:any)=><p key={b.id} className="text-[11px] text-gray-300">{b.headline} {b.prize?`+$${b.prize.toLocaleString()}`:''}</p>)}
+            <h4 className="text-xs font-black uppercase pt-2">👑 Top Fans Leaderboard</h4>
+            {(fanClub.leaderboard||[]).length===0 && <p className="text-xs text-gray-500">Reach 10 members to crown top fans.</p>}
+            {(fanClub.leaderboard||[]).map((f:any,i:number)=>(
+              <div key={i} className="flex items-center gap-3 p-2 rounded-2xl bg-black/40 border border-white/10 text-xs">
+                <span className="font-black text-amber-300">#{i+1}</span>
+                <img src={f.portrait} alt="" className="w-8 h-8 rounded-full object-cover" />
+                <span className="font-bold flex-1">{f.name}</span><span className="text-gray-400">{f.points.toLocaleString()} pts</span>
+              </div>))}
+          </div>)}
 
           {/* 5 Membership Tiers */}
           <div className="p-6 rounded-3xl border border-white/10 bg-black/60 backdrop-blur-md space-y-4">
