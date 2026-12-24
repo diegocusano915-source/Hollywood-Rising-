@@ -318,8 +318,8 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       },
       {
         id: 'BANKROLL' as const,
-        name: 'BANKROLL',
-        desc: 'Manager Deals',
+        name: 'BANKROLL & FRANCHISE 💰',
+        desc: 'Fund NPC Films · Sequels',
         icon: DollarSign,
         badge: player.representation?.manager?.signed ? 'Financing' : 'Locked',
         color: 'from-emerald-600/20 via-emerald-950/40 to-black',
