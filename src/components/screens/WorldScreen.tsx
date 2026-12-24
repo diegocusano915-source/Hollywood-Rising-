@@ -344,7 +344,7 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
       {
         id: 'STUDIO_RELATIONSHIPS' as const,
         name: 'STUDIO RELATIONS',
-        desc: '25 Studios',
+        desc: 'Studios & Acquisitions',
         icon: Building2,
         badge: 'Rapport',
         color: 'from-violet-500/20 via-violet-950/40 to-black',

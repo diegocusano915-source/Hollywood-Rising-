@@ -24,6 +24,11 @@ import {
   mergeCompanies,
   respondHostileBid,
   playerMarketShare,
+  publicValuation,
+  libraryValue,
+  boardVotePct,
+  antitrustCheck,
+  mergerPreview,
 } from '../../services/acquisitionsEngine';
 import { loadStudioState, saveStudioState } from '../../services/personalStudioEngine';
 import {
@@ -265,8 +270,7 @@ export const StudioRelationshipsView: React.FC<StudioRelationshipsViewProps> = (
                 HOLLYWOOD STUDIOS &amp; ACQUISITIONS
               </h1>
               <p className="text-xs text-amber-300 font-medium break-words">
-                Buy stakes, take board seats, then take over — or get taken over. Antitrust blocks
-                studio deals that push your combined share past 35%.
+                How it works: run due diligence to reveal hidden debt, buy stakes (10% = board seat), then offer a takeover premium the board will vote yes on. Owned companies pay real weekly profit or loss; mergers add synergy but cost layoffs and can hit antitrust limits.
               </p>
             </div>
           </div>
@@ -370,7 +374,7 @@ export const StudioRelationshipsView: React.FC<StudioRelationshipsViewProps> = (
       {/* Targets grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
         {sortedTargets.map((t) => {
-          const value = valuation(t);
+          const value = publicValuation(t);
           const distressed = isDistressed(t);
           const premium = premiums[t.id] ?? defaultPremium(t);
           const remainingPct = 100 - t.playerSharesPct;
@@ -485,6 +489,9 @@ export const StudioRelationshipsView: React.FC<StudioRelationshipsViewProps> = (
                   ) : (
                     <Stat label="Hidden Debt" value="Unknown — run DD" valueClass="text-gray-500" />
                   )}
+                  <Stat label="Library" value={t.libraryTitles ? `${t.libraryTitles.toLocaleString()} titles · ${fmt(libraryValue(t))}` : 'No library'} />
+                  {t.subscribersM ? <Stat label="Subscribers" value={`${t.subscribersM}M · ${t.churnPct}% churn · $${t.arpuMonthly}/mo`} /> : null}
+                  {t.synergyWeekly ? <Stat label="Merger Synergy" value={`+${fmt(t.synergyWeekly)}/wk`} valueClass="text-emerald-300" /> : null}
                   <Stat
                     label="Last Release"
                     value={t.lastRelease ?? 'No recent release'}
@@ -556,7 +563,7 @@ export const StudioRelationshipsView: React.FC<StudioRelationshipsViewProps> = (
                     className="w-full py-2.5 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-all break-words"
                   >
                     <Split className="w-4 h-4 shrink-0" />
-                    <span>Divest Division (~{fmt(Math.round(value * 0.18))}, share drops)</span>
+                    <span>Divest Division (~{fmt(Math.round(valuation(t) * 0.18))}, {t.divisionsLeft ?? 3} left, share + library drop)</span>
                   </button>
                   {otherOwned.length > 0 ? (
                     <div className="space-y-2">
@@ -591,6 +598,12 @@ export const StudioRelationshipsView: React.FC<StudioRelationshipsViewProps> = (
                           Keep the {t.name} brand (better share retention &amp; reputation)
                         </span>
                       </label>
+                      {(() => { const pv = mergerPreview(acq, t.id, mergeInto[t.id] ?? otherOwned[0].id, keepBrand[t.id] ?? true); return pv ? (
+                        <div className="rounded-xl bg-black/40 border border-amber-500/30 p-3 text-[11px] font-bold text-gray-300 space-y-1 break-words">
+                          <span className="text-amber-300 uppercase text-[9px]">🤝 Merger Room preview</span>
+                          <p>Board approval ~{Math.round(pv.boardApprovalPct)}% · Combined share {pv.combinedShare}%{pv.antitrustBlocked ? <span className="text-red-300"> — antitrust BLOCKED</span> : ''}</p>
+                          <p>Synergy +{fmt(pv.synergyWeekly)}/wk · Layoffs {fmt(pv.layoffCost)} · Library after {pv.libraryAfter.toLocaleString()} titles · Reputation → {pv.reputationAfter}/100{(keepBrand[t.id] ?? true) ? '' : ' (brand retired backlash)'}</p>
+                        </div>) : null; })()}
                       <button
                         onClick={() => handleMerge(t, otherOwned)}
                         className="w-full py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-all break-words"
@@ -675,6 +688,12 @@ export const StudioRelationshipsView: React.FC<StudioRelationshipsViewProps> = (
                       <span>0% lowball</span>
                       <span>80% blank cheque</span>
                     </div>
+                    <p className="text-[10px] font-bold break-words text-gray-400">
+                      Board vote at {premium}%: <span className={boardVotePct(t, premium) >= 50 ? 'text-emerald-300' : 'text-red-300'}>{boardVotePct(t, premium)}% yes</span>
+                      {' · '}Antitrust: combined {antitrustCheck(acq, t).combined}% / {antitrustCheck(acq, t).limit}% limit
+                      {antitrustCheck(acq, t).blocked ? <span className="text-red-300"> — BLOCKED, divest first</span> : ''}
+                      {!t.dueDiligenceDone ? ' · Price is public valuation — hidden debt unknown until DD' : ''}
+                    </p>
                     <button
                       onClick={() => handleTakeover(t)}
                       className="w-full py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-all break-words"
