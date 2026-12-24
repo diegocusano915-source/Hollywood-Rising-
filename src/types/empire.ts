@@ -694,9 +694,27 @@ export interface AcademyStudent {
   talentType: string;
   skillRating: number;
   tuitionPaid: number;
-  status: 'Enrolled' | 'Graduated' | 'Star Actor';
+  status: 'Enrolled' | 'Graduated' | 'Star Actor' | 'Applicant' | 'Dropped Out';
   currentFilmCredit?: string;
+  // Roadmap 4 #4 — real student record
+  gender?: 'Female' | 'Male';
+  portrait?: string;
+  age?: number;
+  classId?: string;
+  skills?: { acting: number; voice: number; movement: number; comedy: number; drama: number; screen: number };
+  weeksEnrolled?: number;
+  scholarship?: boolean;
+  morale?: number;
+  showcaseWins?: number;
+  royaltyPerWeek?: number;
 }
+
+export interface AcademyCoach {
+  id: string; name: string; gender: 'Female' | 'Male'; portrait: string;
+  specialty: string; quality: number; wage: number; duty: string;
+}
+export interface AcademyManager { name: string; gender: 'Female' | 'Male'; portrait: string; quality: number; wage: number }
+export interface AcademyShowcase { absWeek: number; headline: string; ticketIncome: number; fansGained: number; starStudent?: string; gigsWon: number }
 
 export interface ActingAcademyState {
   isOpen: boolean;
@@ -708,6 +726,18 @@ export interface ActingAcademyState {
   weeklyTuitionIncome: number;
   weeklyOperationalCost: number;
   scholarshipsAwarded: number;
+  // Roadmap 4 #4
+  coaches?: AcademyCoach[];
+  manager?: AcademyManager | null;
+  applicants?: AcademyStudent[];
+  tuitionLevel?: 'Affordable' | 'Standard' | 'Premium';
+  prestige?: number;
+  lifetimeTuition?: number;
+  lifetimeProfit?: number;
+  showcases?: AcademyShowcase[];
+  lastShowcaseAbsWeek?: number;
+  lastAcademyTick?: number;
+  academyLog?: string[];
 }
 
 export interface AuditRecord {
