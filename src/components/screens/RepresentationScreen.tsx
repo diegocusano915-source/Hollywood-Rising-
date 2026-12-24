@@ -178,8 +178,8 @@ const REPRESENTATION_CARDS: RepresentationCardConfig[] = [
   // ROW 5
   {
     id: 'CHARITY_CAUSES',
-    title: 'Charity & Causes',
-    subtitle: 'Philanthropy & Trusts',
+    title: 'Global Foundation 🌍',
+    subtitle: 'Charity · Causes · Projects — one hub ✨',
     icon: HeartHandshake,
     color: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10 hover:border-emerald-400',
     badgeText: (s) => (s.charities.length > 0 ? `${s.charities.length} Causes` : undefined),

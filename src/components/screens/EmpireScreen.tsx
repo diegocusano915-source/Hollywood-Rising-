@@ -142,7 +142,7 @@ const EMPIRE_FEATURE_CARDS: FeatureCardConfig[] = [
   {
     id: 'FOUNDATION',
     title: 'Global Foundation',
-    subtitle: 'Charity & Philanthropy',
+    subtitle: '🌍 Staff · Projects · Lives Impacted ✨',
     icon: Heart,
     color: 'text-pink-400 border-pink-500/30 bg-pink-500/10 hover:border-pink-400',
   },
