@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { generateImdbBiography, getCareerStatusTier } from '../../utils/imdbBioGenerator';
 import { THEMES } from '../../theme/colors';
+import { fanDemand, fanDemandLabel } from '../../services/productionHubEngine';
 
 export const ReleasesModal: React.FC = () => {
   const {
@@ -266,28 +267,28 @@ export const ReleasesModal: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* SEQUEL WATCH — visible greenlight tracker */}
+                    {/* FAN DEMAND — tracker itself is invisible (Peter) */}
                     {(movie as any).sequelTarget && (
                       <div className={`p-3 rounded-xl border ${(movie as any).sequelOffered ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-amber-500/30 bg-black/40'}`}>
                         <div className="flex items-center justify-between text-[10px]">
                           <span className="font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                            {(movie as any).sequelOffered ? '🎬 SEQUEL GREENLIT — OFFER IN PRODUCTION HUB' : '🎬 SEQUEL WATCH'}
+                            {(movie as any).sequelOffered ? '🎬 SEQUEL GREENLIT — OFFER IN PRODUCTION HUB' : (movie as any).sequelDecisionNotified ? '🎬 STUDIO DECIDED — SEE INBOX' : '🔥 FAN DEMAND'}
                           </span>
                           <span className="text-gray-400">
-                            W{(movie as any).sequelCheckWeeks || 0}/40 · studio decides wk {(movie as any).sequelEligibleAfter || 16}+
+                            The studio is watching the run…
                           </span>
                         </div>
                         {!(movie as any).sequelOffered && (
                           <>
                             <div className="mt-2 h-2 rounded-full bg-black/60 border border-white/10 overflow-hidden">
                               <div
-                                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-500 transition-all"
-                                style={{ width: `${Math.min(100, Math.floor(((movie.worldwideGross || 0) / ((movie as any).sequelTarget || 1)) * 100))}%` }}
+                                className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500 transition-all"
+                                style={{ width: `${fanDemand(movie as any)}%` }}
                               />
                             </div>
                             <div className="flex justify-between text-[9px] text-gray-400 mt-1">
-                              <span>Target: ${(((movie as any).sequelTarget) / 1000000).toFixed(0)}M gross + 60% audience</span>
-                              <span>Current: ${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M</span>
+                              <span>{fanDemandLabel(fanDemand(movie as any))}</span>
+                              <span>{fanDemand(movie as any)}/100</span>
                             </div>
                           </>
                         )}

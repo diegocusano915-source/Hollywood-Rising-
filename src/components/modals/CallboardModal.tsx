@@ -291,7 +291,7 @@ export const CallboardModal: React.FC = () => {
 
         {/* Footer energy */}
         <div className="px-4 py-2.5 border-t border-white/10 bg-black/50 flex items-center justify-between">
-          <span className="text-[9px] text-gray-400 font-bold">EVERY ROOM IS COMPETITIVE — SUBMITTING ≠ BOOKING</span>
+          <span className="text-[9px] text-gray-400 font-bold">MAX 3 ACTIVE IN HUB · EXTRA SIGNED WORK QUEUES</span>
           <span className="flex items-center gap-1.5 text-[10px] font-black" style={{ color: player.energy >= 20 ? '#c084fc' : '#fb7185' }}>
             <Zap className="w-3.5 h-3.5 fill-current" /> {player.energy}/{player.maxEnergy}
           </span>

@@ -63,7 +63,7 @@ export const GameHomeScreen: React.FC = () => {
   // Notification Center badge: unread "while you were away" + unseen live alerts
 
   const unreadInboxCount = inbox.filter((m) => !m.read).length;
-  const activeBookingsCount = bookedProjects.length;
+  const activeBookingsCount = bookedProjects.filter((b:any)=>!b.isFilmingComplete && b.status!=='Pending Negotiation' && b.status!=='Queued').length; // max 3 active; queue waits
   const pendingAuditionsCount = auditions.length;
 
   // Calculate real net worth from cash

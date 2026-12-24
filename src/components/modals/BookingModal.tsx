@@ -47,6 +47,7 @@ import { BookedProject, CallboardProject } from '../../types/game';
 import { THEMES } from '../../theme/colors';
 import { soundService } from '../../services/soundService';
 import { releaseFameRange } from '../../services/fameService';
+import { activeProductions as slateActive, queuedProductions as slateQueued, canStartNow, abandonProduction, fanDemand, fanDemandLabel, MAX_ACTIVE_PRODUCTIONS } from '../../services/productionHubEngine';
 import { RedCarpetPremiereModal } from './RedCarpetPremiereModal';
 import { ContractNegotiationModal } from './ContractNegotiationModal';
 import { ReleaseCenterModal } from './ReleaseCenterModal';
@@ -76,9 +77,7 @@ export const BookingModal: React.FC = () => {
   const currentProject = bookedProjects.find((b) => b.id === selectedProjectId) || bookedProjects[0];
 
   // PRODUCTION HUB CAPACITY: max 3 active productions, only one series at a time
-  const activeProductions = bookedProjects.filter(
-    (b) => !b.isFilmingComplete && (b.status || '') !== 'Pending Negotiation'
-  );
+  const activeProductions = slateActive(bookedProjects); // queued/offers don't take slots
   const hubSlotsUsed = activeProductions.length;
 
   // Local state per project session for interactive features
@@ -161,11 +160,12 @@ export const BookingModal: React.FC = () => {
     if (!currentProject) return;
     soundService.playSuccessSound();
 
+    const startCheck = canStartNow(saveData.bookedProjects, currentProject);
     const updatedBookedList = saveData.bookedProjects.map((b) => {
       if (b.id === currentProject.id) {
         return {
           ...b,
-          status: 'Pre-Production' as const,
+          status: (startCheck.ok ? 'Pre-Production' : 'Queued') as any,
           stageWeeksRemaining: 1,
           totalStageWeeks: 1,
           productionLog: [
@@ -195,7 +195,7 @@ export const BookingModal: React.FC = () => {
       bookedProjects: updatedBookedList,
     });
 
-    triggerFeedback(`🎉 Contract Accepted! "${currentProject.movieTitle}" pre-production has officially launched!`);
+    triggerFeedback(startCheck.ok ? `🎉 Contract Accepted! "${currentProject.movieTitle}" pre-production has officially launched!` : `⏳ Signed & QUEUED — hub full (3/3). "${currentProject.movieTitle}" starts when a slot frees.`);
   };
 
   const handleNegotiationSuccess = (negotiatedBooked: BookedProject) => {
@@ -210,7 +210,7 @@ export const BookingModal: React.FC = () => {
           backendPercent: negotiatedBooked.backendPercent,
           profitSharePercent: negotiatedBooked.profitSharePercent,
           boxOfficeBonus: negotiatedBooked.boxOfficeBonus,
-          status: 'Pre-Production' as const,
+          status: (canStartNow(saveData.bookedProjects, currentProject).ok ? 'Pre-Production' : 'Queued') as any,
           stageWeeksRemaining: 1,
           totalStageWeeks: 1,
           productionLog: [
@@ -243,6 +243,52 @@ export const BookingModal: React.FC = () => {
     setShowNegotiationModal(false);
     triggerFeedback(`🎉 Negotiated Deal Signed! "${currentProject.movieTitle}" pre-production has officially launched!`);
   };
+
+  const handleAbandon = (proj: BookedProject) => {
+    const filming = proj.status === 'Filming';
+    const cost = filming ? Math.floor((proj.salary || 0) * 0.10) : 0;
+    if (!window.confirm(`Abandon "${proj.movieTitle}"?${cost ? ` Contract buyout $${cost.toLocaleString()} and fans will be disappointed.` : ' No penalty.'}`)) return;
+    const res = abandonProduction(saveData.bookedProjects, proj.id);
+    if (!res.ok) return;
+    updateSave({ ...saveData, bookedProjects: res.list,
+      player: { ...saveData.player, money: Math.max(0, (saveData.player.money || 0) - res.cost),
+        fans: Math.max(0, Math.floor((saveData.player.fans || 0) * (1 - res.fanHit))) } });
+    triggerFeedback(`🚪 ${res.message}`);
+  };
+  const slatePanel = (
+    <div className="mb-4 rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-500/15 via-black/60 to-purple-900/30 p-4">
+      <div className="flex flex-wrap justify-between gap-2">
+        <b className="text-white text-sm">🎬 YOUR SLATE — max {MAX_ACTIVE_PRODUCTIONS} active</b>
+        <span className="text-[10px] text-amber-300 font-black">{slateActive(bookedProjects).length}/{MAX_ACTIVE_PRODUCTIONS} FILMING · {slateQueued(bookedProjects).length} QUEUED</span>
+      </div>
+      <p className="text-[10px] text-gray-400 mt-1">Movies, series and sequels all count. Extra signed work waits in the queue and starts when a slot frees — or abandon a production to start it sooner. Films end at Part 5 · series at Season 10.</p>
+      <div className="grid grid-cols-3 gap-2 mt-3">
+        {[0,1,2].map((i) => { const b = slateActive(bookedProjects)[i]; return (
+          <div key={i} className={`rounded-2xl border p-2.5 min-h-[74px] ${b ? 'border-amber-400/50 bg-black/50' : 'border-dashed border-white/15 bg-white/[0.02]'}`}>
+            <span className="text-[8px] font-black text-amber-300">SLOT {i+1}</span>
+            {b ? <><b className="block text-[11px] text-white leading-tight mt-1">{b.movieTitle}</b>
+              <span className="text-[9px] text-gray-400">{b.isTvSeries ? `📺 Season ${b.tvSeason || 1}/10` : b.franchisePart ? `🎞️ Part ${b.franchisePart}/5` : '🎬 Film'} · {b.status}</span>
+              <button onClick={() => handleAbandon(b)} className="mt-2 text-[9px] font-black text-rose-300 border border-rose-400/40 rounded-full px-2 py-1 cursor-pointer">🚪 Abandon</button></>
+            : <span className="block text-[10px] text-gray-600 mt-2">Empty — book from Callboard</span>}
+          </div>); })}
+      </div>
+      {slateQueued(bookedProjects).length > 0 && (
+        <div className="mt-3 space-y-1.5">
+          <b className="text-[10px] text-sky-300">⏳ QUEUE — starts automatically when a slot frees</b>
+          {slateQueued(bookedProjects).map((b, i) => (
+            <div key={b.id} className="flex justify-between items-center bg-sky-500/10 border border-sky-400/30 rounded-xl px-3 py-2">
+              <span className="text-[11px] text-white"><b>#{i+1}</b> {b.movieTitle} <span className="text-gray-400">· {b.studio || ''}</span></span>
+              <button onClick={() => handleAbandon(b)} className="text-[9px] font-black text-rose-300 cursor-pointer">Drop</button>
+            </div>))}
+        </div>)}
+      {releasedMovies.filter((m: any) => !m.sequelOffered && !m.sequelDecisionNotified).slice(0,3).map((m: any) => (
+        <div key={m.id} className="mt-2.5 bg-black/40 border border-white/10 rounded-xl px-3 py-2">
+          <div className="flex justify-between text-[10px]"><span className="text-white font-bold truncate">{m.movieTitle}</span><span className="text-amber-300 font-black">{fanDemand(m)}/100</span></div>
+          <div className="h-1.5 bg-white/10 rounded-full mt-1.5 overflow-hidden"><div className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400" style={{width:`${fanDemand(m)}%`}} /></div>
+          <span className="text-[9px] text-gray-400">{fanDemandLabel(fanDemand(m))} · studio watching the run — decision lands in your inbox</span>
+        </div>))}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90 backdrop-blur-md animate-fadeIn select-none">
@@ -363,6 +409,7 @@ export const BookingModal: React.FC = () => {
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+          {slatePanel}
           {!currentProject ? (
             <div className="text-center py-24 space-y-4">
               <Clapperboard className="w-20 h-20 mx-auto text-gray-600 animate-pulse" />

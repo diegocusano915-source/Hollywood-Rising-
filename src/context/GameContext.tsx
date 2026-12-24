@@ -78,6 +78,7 @@ import { notificationService } from '../services/notificationService';
 import { processTaxWeek, charityDeltaThisWeek, studioExpenseDeltaThisWeek, ensureTaxBaselines, loadTaxState, getTaxRecord } from '../services/taxEngine';
 import { loadBankrollState, saveBankrollState, processBankrollWeek, ensureBankrollInit } from '../services/bankrollEngine';
 import { loadCourtState, saveCourtState, processCourtWeek, absWeekOf as courtAbsWeek } from '../services/courtEngine';
+import { promoteQueue, sequelVerdict, fanDemand, castReturn, MAX_TV_SEASON } from '../services/productionHubEngine';
 import { RelationshipEngine } from '../services/relationshipService';
 import { generatePerson } from '../services/personGeneratorService';
 import { ActiveJob, TransactionRecord } from '../types/network';
@@ -1315,10 +1316,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const activeSlate = saveData.bookedProjects.filter(
       (b) => !b.isFilmingComplete && (b.status || '') !== 'Pending Negotiation'
     );
-    if (activeSlate.length >= 3) {
+    // Hub full is NOT a rejection (Peter): signed work waits in the queue.
+    // Only a full queue (5 waiting) stops new submissions.
+    const queuedSlate = saveData.bookedProjects.filter((b) => (b.status as string) === 'Queued');
+    if (activeSlate.length >= 3 && queuedSlate.length >= 5) {
       return {
         success: false,
-        message: 'Production slate FULL (3/3) — you cannot commit to another movie or series until one wraps. Sequels count toward the limit.',
+        message: 'Production Hub full (3/3) and queue full (5 waiting) — abandon something in the Production Hub first.',
         reasons: [] as string[],
       };
     }
@@ -2561,15 +2565,27 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (isAccepted) {
           if (blockedReason) {
-            careerCastingResults.push(`REJECTED: '${aud.movieTitle}' (${aud.roleType}) \u2014 ${blockedReason}`);
+            // QUEUE, don't lose it (Peter): signed role waits for a hub slot.
+            newBookings.push({
+              id: `book_q_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+              projectId: aud.projectId, movieTitle: aud.movieTitle, posterUrl: aud.posterUrl,
+              roleType: aud.roleType, salary: aud.salary, totalFilmingWeeks: aud.filmingWeeks,
+              weeksRemaining: aud.filmingWeeks, isFilmingComplete: false, studio: studioName,
+              director: directorName, category: aud.category, isTvSeries: (aud as any).isTvSeries,
+              genre: aud.genre, budget: aud.budget, backendPercent: aud.backendPercent,
+              profitSharePercent: aud.profitSharePercent, boxOfficeBonus: aud.boxOfficeBonus,
+              status: 'Queued' as any,
+              productionLog: [{ week: newWeek, year: newYear, stage: 'Queued', eventText: `Signed! Waiting in the Production Hub queue — ${blockedReason}`, type: 'info' as const }],
+            } as BookedProject);
+            careerCastingResults.push(`QUEUED: '${aud.movieTitle}' (${aud.roleType}) signed — waiting for a Production Hub slot (max 3 active).`);
             newInboxMessages.unshift({
-              id: `msg_hub_full_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+              id: `msg_hub_queue_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
               category: 'CAREER',
               sender: `${studioName} Casting`,
               senderRole: 'Production Scheduling Office',
               senderAvatar: aud.posterUrl,
-              subject: `PRODUCTION HUB FULL: ${aud.movieTitle} (${aud.roleType})`,
-              body: `Your audition impressed us \u2014 but your production schedule is at capacity.\n\n${blockedReason}\n\nFinish an active project and we'll keep you in mind for future roles.`,
+              subject: `⏳ SIGNED & QUEUED: ${aud.movieTitle} (${aud.roleType})`,
+              body: `You booked it — but your Production Hub is at capacity (max 3 active, sequels and series included).\n\n${blockedReason}\n\n"${aud.movieTitle}" is signed and WAITING in your queue. It starts automatically when a slot frees — or abandon another production in the Production Hub to start it sooner.`,
               date: dateInfo.fullDateText,
               read: false,
             });
@@ -3153,8 +3169,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      if (stage === 'Pending Negotiation') {
-        // Greenlit sequel or direct offer pending player contract negotiation & acceptance
+      if (stage === 'Pending Negotiation' || (stage as string) === 'Queued') {
+        // Offers wait for signature; queued work waits for a free hub slot (max 3)
         updatedBookedProjects.push(book);
         return;
       }
@@ -3320,6 +3336,25 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         productionWeeksCompleted: (book.productionWeeksCompleted || 0) + 1,
       });
     });
+
+    // QUEUE PROMOTION: a wrapped/released production frees a slot (max 3)
+    {
+      const promo = promoteQueue(updatedBookedProjects);
+      if (promo.promoted.length) {
+        updatedBookedProjects.length = 0;
+        updatedBookedProjects.push(...promo.list);
+        promo.promoted.forEach((title) => {
+          careerFilmingProgress.push(`🎬 QUEUE: '${title}' started — a Production Hub slot freed.`);
+          newInboxMessages.unshift({
+            id: `msg_queue_start_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            category: 'CAREER', sender: 'Production Hub', senderRole: 'Scheduling Office',
+            subject: `🎬 NOW FILMING FROM QUEUE: ${title}`,
+            body: `A Production Hub slot freed, so "${title}" has officially started pre-production. Your slate stays at max 3 active productions.`,
+            date: dateInfo.fullDateText, read: false,
+          });
+        });
+      }
+    }
 
     // 7. Box Office Engine Weekly Processing
     const boState = BoxOfficeEngineService.processEndWeek(newWeek, newYear, newReleasedMovies, (genres) => boxOfficeIndustryMultiplier(loadIndustryState(), genres));
@@ -3562,11 +3597,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ANY film can start a franchise: Part 1 earns Part 2 at the box office,
       // and the chain is hard-capped at Part 5 (currentPart >= 5 ends it)
       const maxPart = 5;
-      const maxSeason = (movie as any).maxTvSeason || 15;
-      if (movie.sequelOffered) return movie;
+      const maxSeason = MAX_TV_SEASON; // Peter: series cap Season 10
+      if (movie.sequelOffered || (movie as any).sequelDecisionNotified) return movie;
       if (!isTv && movie.roleType !== 'Lead' && movie.roleType !== 'Principal') return movie;
-      if (!isTv && currentPart >= maxPart) return movie;
-      if (isTv && currentSeason >= maxSeason) return movie;
+      if (!isTv && currentPart > maxPart) return movie; // Part 5 can still earn a SPIN-OFF
+      // Season 10 finale still gets a studio-decision inbox (below)
 
       const checks = (movie.sequelCheckWeeks || 0) + 1;
       if (checks > 40) return movie; // greenlight decision window closed
@@ -3580,10 +3615,39 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // original rating + gross target.
       const breakevenTarget = baseBudget + ((movie as any).paSpend || Math.floor(baseBudget * 0.5));
       const rentalsApprox = (movie.worldwideGross || 0) * 0.45;
-      const targetMet = isTv
-        ? checks >= eligibleAfter && (movie.audienceRating || 0) >= 60 && rentalsApprox > breakevenTarget
-        : checks >= eligibleAfter && rentalsApprox > breakevenTarget;
-      if (!targetMet) return { ...movie, sequelCheckWeeks: checks, sequelEligibleAfter: eligibleAfter };
+      const verdict = sequelVerdict(movie, checks);
+      const targetMet = verdict.kind !== 'NONE';
+      if (!targetMet) {
+        // STUDIO DECISION DAY (Peter): watch period over, target missed ->
+        // inbox with the real flop reason, once. No silent nothing.
+        if (checks >= eligibleAfter && !(movie as any).sequelDecisionNotified) {
+          const demand = fanDemand(movie);
+          const grossM = ((movie.worldwideGross || 0) / 1000000).toFixed(1);
+          const needM = (breakevenTarget / 0.45 / 1000000).toFixed(1);
+          const flopReason = isTv
+            ? (movie.audienceRating || 0) < 60
+              ? `Audience rating ${movie.audienceRating}% was too weak to renew — networks need 60%+ with this budget.`
+              : `Viewership money ($${grossM}M) never covered the season cost (needed ~$${needM}M).`
+            : `It grossed $${grossM}M worldwide; the studio needed ~$${needM}M to justify another part (budget + marketing, rentals share). ${demand >= 65 ? 'Fans wanted more, but the money said no.' : demand >= 40 ? 'Fan demand was only moderate.' : 'Fans had largely moved on.'}`;
+          newInboxMessages.unshift({
+            id: `msg_sequel_decision_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            category: 'CAREER',
+            sender: `${movie.studio || 'Studio'} ${isTv ? 'Television' : 'Theatrical'}`,
+            senderRole: isTv ? 'President of Scripted Programming' : 'Head of Franchise Development',
+            senderAvatar: movie.posterUrl,
+            subject: isTv ? `📺 STUDIO DECISION: "${movie.parentMovieTitle || movie.movieTitle}" not renewed` : `🎬 STUDIO DECISION: No sequel for "${movie.movieTitle}"`,
+            body: `After watching the full run, the studio has made its call.\n\nVERDICT: ${isTv ? (currentSeason >= 10 ? 'Season 10 was the final season — the series ends here.' : `No Season ${currentSeason + 1}.`) : (currentPart >= 5 ? 'Part 5 completed the franchise and no spin-off was greenlit.' : `No Part ${currentPart + 1}.`)} It flopped by franchise standards.\n\nWHY: ${flopReason}\n• Worldwide gross: $${grossM}M · Audience: ${movie.audienceRating}% · Fan demand: ${demand}/100\n\nThis ${isTv ? 'series' : 'franchise'} chapter is closed. Your next hit can start a new one.`,
+            date: dateInfo.fullDateText, read: false,
+          });
+          newTimelineEvents.push({
+            id: `tl_sequel_no_${Date.now()}`, year: newYear, week: newWeek, category: 'RELEASE',
+            title: isTv ? `${movie.movieTitle} not renewed` : `No sequel for ${movie.movieTitle}`,
+            description: flopReason,
+          });
+          return { ...movie, sequelCheckWeeks: checks, sequelEligibleAfter: eligibleAfter, sequelDecisionNotified: true, fanDemand: demand } as any;
+        }
+        return { ...movie, sequelCheckWeeks: checks, sequelEligibleAfter: eligibleAfter };
+      }
 
       // TARGET MET — GREENLIGHT TIME (studio offer, or manager-negotiated offer)
       const managerSigned = !!p.representation?.manager?.signed;
@@ -3623,8 +3687,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           parentMovieTitle: movie.parentMovieTitle || movie.movieTitle,
           backendPercent: managerSigned ? 3.5 : 2.5,
           profitSharePercent: managerSigned ? 5.5 : 4.0,
-          sourcedByManager: managerSigned,
-        };
+          sourcedByManager: managerSigned, fanDemand: verdict.demand, maxTvSeason: MAX_TV_SEASON,
+        } as BookedProject;
         updatedBookedProjects.push(renewedProject);
         newInboxMessages.unshift({
           id: `msg_renew_${nextSeason}_${Date.now()}`,
@@ -3653,9 +3717,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // MOVIE FRANCHISE SEQUEL
-      const nextPart = currentPart + 1;
+      const isSpinoff = verdict.kind === 'SPINOFF';
+      const nextPart = isSpinoff ? 1 : currentPart + 1;
       const subtitle = nextPart === 2 ? 'The Sequel' : nextPart === 3 ? 'Trilogy Climax' : nextPart === 4 ? 'Resurgence' : 'The Grand Finale';
-      const nextFranchiseTitle = `${movie.parentMovieTitle || movie.movieTitle} (Part ${nextPart}: ${subtitle})`;
+      const nextFranchiseTitle = isSpinoff
+        ? `${movie.parentMovieTitle || movie.movieTitle}: Origins (Spin-Off)`
+        : `${movie.parentMovieTitle || movie.movieTitle} (Part ${nextPart}: ${subtitle})`;
+      const cast = castReturn(movie as any);
       const nextBudget = Math.floor(baseBudget * 1.4);
       // SEQUEL PAY — no flat raise: the studio pays by (a) box office heat
       // (gross vs greenlight target), (b) a raise that grows with each part,
@@ -3667,7 +3735,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         Math.floor((movie.playerEarnings || 2000000) * installmentRaise * franchiseHeat * (0.9 + Math.random() * 0.25)),
         Math.floor(nextBudget * 0.03)
       );
-      const salary = managerSigned ? Math.floor(studioSalary * 1.25) : studioSalary;
+      const salary = Math.floor((managerSigned ? studioSalary * 1.25 : studioSalary) * verdict.salaryMultiplier);
       const shootWeeks = 6 + Math.floor(Math.random() * 4);
       const backend = managerSigned ? 5.0 : 3.5;
       const sequelProject: BookedProject = {
@@ -3692,7 +3760,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profitSharePercent: backend + 1.5,
         boxOfficeBonus: Math.floor(salary * 2.5),
         sourcedByManager: managerSigned,
-      };
+        fanDemand: verdict.demand, castReturning: cast.returning, castLeaving: cast.leaving,
+        isSpinoff, trilogyBonus: verdict.trilogyBonus, maxFranchisePart: 5,
+      } as BookedProject;
       updatedBookedProjects.push(sequelProject);
       newInboxMessages.unshift({
         id: `msg_franchise_greenlight_${nextPart}_${Date.now()}`,
@@ -3705,7 +3775,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : `FRANCHISE SEQUEL GREENLIT: "${nextFranchiseTitle}"!`,
           body: managerSigned
             ? `YOUR MANAGER CLOSED THE DEAL\n\nAfter ${checks} weeks at the box office, "${movie.movieTitle}" met its greenlight target ($${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M gross vs $${((baseBudget + ((movie as any).paSpend || baseBudget*0.5)) / 1000000).toFixed(1)}M breakeven (budget+P&A, rentals)), ${managerName} (${managerCompany}) negotiated directly with ${movie.studio || 'the studio'}.\n\nNEGOTIATED TERMS:\n• Production Budget: $${(nextBudget / 1000000).toFixed(1)}M\n• Salary: $${salary.toLocaleString()} (+25% over standard studio offer)\n• Backend: ${sequelProject.backendPercent}% | Profit Share: ${sequelProject.profitSharePercent}%\n• Box Office Bonus: $${sequelProject.boxOfficeBonus.toLocaleString()}\n\nReview the full agreement in your Production Hub — accept, reject, or negotiate further.`
-            : `BREAKING STUDIO GREENLIGHT!\n\nAfter ${checks} weeks at the box office, "${movie.movieTitle}" met its greenlight target ($${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M worldwide gross, ${movie.audienceRating}% audience rating), ${movie.studio || 'the studio'} has officially greenlit Part ${nextPart} of the franchise!\n\nSEQUEL DEAL OFFER:\n• Production Budget: $${(nextBudget / 1000000).toFixed(1)}M\n• Upfront Lead Salary: $${salary.toLocaleString()} (+50% raise or better)\n• Backend Profit Share: ${sequelProject.profitSharePercent}%\n\nVisit your Production Hub to review and accept the sequel agreement!`,
+            : `BREAKING STUDIO GREENLIGHT!\n\nAfter ${checks} weeks at the box office, "${movie.movieTitle}" met its greenlight target ($${((movie.worldwideGross || 0) / 1000000).toFixed(1)}M worldwide gross, ${movie.audienceRating}% audience rating), ${movie.studio || 'the studio'} has officially greenlit Part ${nextPart} of the franchise!\n\nSEQUEL DEAL OFFER:\n• Production Budget: $${(nextBudget / 1000000).toFixed(1)}M\n• Upfront Lead Salary: $${salary.toLocaleString()} (+50% raise or better)\n• Backend Profit Share: ${sequelProject.profitSharePercent}%\n\nFan demand: ${verdict.demand}/100${verdict.trilogyBonus ? ' · 🏆 TRILOGY FINALE premium included' : ''}${isSpinoff ? ' · 🌟 SPIN-OFF greenlit after the Part 5 finale' : ''}${cast.returning.length ? `\nReturning cast: ${cast.returning.join(', ')}` : ''}${cast.leaving.length ? `\nNot returning: ${cast.leaving.join(', ')} — recast negotiation in the hub` : ''}\n\nVisit your Production Hub to review and accept the sequel agreement!`,
         date: dateInfo.fullDateText,
         read: false,
       });
