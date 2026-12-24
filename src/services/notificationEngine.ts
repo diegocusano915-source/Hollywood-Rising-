@@ -303,13 +303,13 @@ export function collectNotificationItems(save: SaveData): HrNotificationItem[] {
     );
   }
 
-  // 12. Personal Studio unlock progress (real requirements: 20 principal / 5,000 fame / 15 movies / $50M)
+  // 12. Personal Studio unlock progress (real requirements: 20 principal / 1,200 fame / 15 movies / $50M)
   try {
     const studio = loadStudioState();
     if (!studio.unlocked && !studio.sold) {
       const needMovies = Math.max(0, 15 - (p.moviesCompleted || 0));
       const needPrincipal = Math.max(0, 20 - (p.principalRolesCount || 0));
-      const needFame = Math.max(0, 5000 - fame);
+      const needFame = Math.max(0, 1200 - fame);
       const needMoney = Math.max(0, 50000000 - (p.money || 0));
       const gaps = [
         needMovies > 0 ? `${needMovies} movie${needMovies === 1 ? '' : 's'}` : null,

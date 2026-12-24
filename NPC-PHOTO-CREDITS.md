@@ -40,3 +40,6 @@ matching is unchanged. Total bundled size ~1.1 MB for 24 portraits.
 
 12 female + 12 male, varied appearance. The people shown are stock
 models, not the fictional NPCs; no endorsement is implied.
+
+The same offline portrait pools are reused for Personal Studio
+casting (52 NPC actors, gender-matched) — no extra downloads.

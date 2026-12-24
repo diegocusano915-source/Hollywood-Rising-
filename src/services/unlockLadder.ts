@@ -4,7 +4,7 @@
  * Every requirement reads the real save (fame XP, films completed,
  * fans + platform followers, cash, principal roles) and mirrors the
  * gates already in the game (station minFame/minMovies, VIP tiers
- * 300/1000/3000, personal-studio gate 5000 fame / 15 films / $50M /
+ * 300/1000/3000, personal-studio gate 1200 fame / 15 films / $50M /
  * 20 principal roles, Director seasons 750/2000/5000/12000).
  * A locked door shows exactly what it needs and your progress.
  * Once a door opens it stays open — losing fans or cash later does
@@ -34,7 +34,7 @@ export const DOOR_DEFS: DoorDef[] = [
   { id: 'mid-budget-lots', category: 'STUDIOS', icon: '🎥', name: 'Mid-Budget Studio Lots', tier: 'Breakout', blurb: 'Real budgets, real trailers with your name on the door.', reqs: [{ metric: 'fameXp', need: 750 }, { metric: 'films', need: 2 }] },
   { id: 'major-studio-leads', category: 'STUDIOS', icon: '🏢', name: 'Major Studio Leads', tier: 'Star', blurb: 'Warner, Universal, Silver Peak and friends cast you to carry the film.', reqs: [{ metric: 'fameXp', need: 2000 }, { metric: 'films', need: 5 }, { metric: 'fans', need: 1_000_000 }] },
   { id: 'franchise-tentpole', category: 'STUDIOS', icon: '🦸', name: 'Franchise Tentpoles', tier: 'Empire', blurb: 'Sequels are greenlit on your face. The poster is just you.', reqs: [{ metric: 'fameXp', need: 5000 }, { metric: 'films', need: 10 }, { metric: 'fans', need: 10_000_000 }] },
-  { id: 'personal-studio', category: 'STUDIOS', icon: '👑', name: 'Your Own Studio', tier: 'Empire', blurb: 'Found your personal studio — lot, slate, staff, bidding wars.', reqs: [{ metric: 'fameXp', need: 5000 }, { metric: 'films', need: 15 }, { metric: 'money', need: 50_000_000 }, { metric: 'principalRoles', need: 20 }] },
+  { id: 'personal-studio', category: 'STUDIOS', icon: '👑', name: 'Your Own Studio', tier: 'Empire', blurb: 'Found your personal studio — lot, slate, staff, bidding wars.', reqs: [{ metric: 'fameXp', need: 1200 }, { metric: 'films', need: 15 }, { metric: 'money', need: 50_000_000 }, { metric: 'principalRoles', need: 20 }] },
   { id: 'studio-boardroom', category: 'STUDIOS', icon: '♟️', name: 'Studio Boardrooms', tier: 'Legend', blurb: 'Takeovers, mergers, hostile bids — you sit where the money decides.', reqs: [{ metric: 'fameXp', need: 12000 }, { metric: 'money', need: 250_000_000 }] },
   // PLACES
   { id: 'acting-class', category: 'PLACES', icon: '🎭', name: 'Acting Class & Cafés', tier: 'Nobody', blurb: 'Training, auditions, networking over coffee. Open to everyone.', reqs: [] },

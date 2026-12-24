@@ -23,17 +23,37 @@ export { REBATE_JURISDICTIONS, jurisdictionForLocation, qualifyRebate, bridgeQuo
 
 const KEY = 'HR_PERSONAL_STUDIO_V2';
 
+// Late-game gate, recalibrated for the fame rebalance (1,000 fame
+// takes ~2 years of normal play): 1,200 fame lands around year 2-3,
+// alongside 20 principal roles, 15 released movies and $50M cash.
+// Still a mogul milestone — never an early unlock.
 export const STUDIO_UNLOCK = {
   principalRoles: 20,
-  fameXp: 5000,
+  fameXp: 1200,
   moviesReleased: 15,
   cash: 50000000,
 };
 
+export const STUDIO_DESCRIPTION_MIN_WORDS = 50;
+export const STUDIO_DESCRIPTION_MAX_WORDS = 70;
+export function countStudioDescriptionWords(text: string): number {
+  const t = (text || '').trim();
+  return t ? t.split(/\s+/).length : 0;
+}
+export function validateStudioDescription(text: string): { valid: boolean; words: number; message: string } {
+  const words = countStudioDescriptionWords(text);
+  if (words < STUDIO_DESCRIPTION_MIN_WORDS) return { valid: false, words, message: `Studio description needs ${STUDIO_DESCRIPTION_MIN_WORDS}-${STUDIO_DESCRIPTION_MAX_WORDS} words (${words} so far).` };
+  if (words > STUDIO_DESCRIPTION_MAX_WORDS) return { valid: false, words, message: `Studio description is too long — ${STUDIO_DESCRIPTION_MIN_WORDS}-${STUDIO_DESCRIPTION_MAX_WORDS} words max (${words} now).` };
+  return { valid: true, words, message: 'Studio description ready.' };
+}
+
 export const MIN_BUDGET = 2000000;
 export const MAX_BUDGET = 10000000000;
-export const MIN_CAST_FEE = 75000;
-export const MAX_CAST_FEE = 40000000;
+// Peter's casting scale: ratings 15-100, asking fees $5M-$120M.
+export const MIN_CAST_RATING = 15;
+export const MAX_CAST_RATING = 100;
+export const MIN_CAST_FEE = 5000000;
+export const MAX_CAST_FEE = 120000000;
 export const MAX_EQUIPMENT_LEVEL = 20;
 export const MAX_BOOST = 40;
 export const MIN_BOOST = 4;
@@ -72,7 +92,7 @@ export const SCRIPT_POOL: StudioScript[] = [
   { id: 'sc_15', title: 'The Orchard', type: 'Series', genre: 'Family Drama', qualityRating: 75, estimatedBudget: 90000000, potentialAudience: '40M', askingPrice: 2100000, owned: false },
 ];
 
-// Actor pool: 50-96 simulated actors with ratings 10-100 and salary scales (75K - 40M)
+// Actor pool: 52 NPC actors, ratings 15-100, asking fees $5M-$120M
 export interface StudioActor {
   id: string;
   name: string;
@@ -82,18 +102,16 @@ export interface StudioActor {
   imageUrl: string;
 }
 
-const ACTOR_IMG = [
-  'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1519345182560-3f2917c472ef?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=512&auto=format&fit=crop',
-  'https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?w=512&auto=format&fit=crop',
-];
+// Offline Pexels portraits (see NPC-PHOTO-CREDITS.md), gender-matched
+// pools bundled in public/assets/relationships/ — no hotlinks, so
+// casting works fully offline and portraits always match the NPC.
+const ACTOR_IMG_F = Array.from({ length: 12 }, (_, i) => `/assets/relationships/female-${String(i + 1).padStart(2, '0')}.svg`);
+const ACTOR_IMG_M = Array.from({ length: 12 }, (_, i) => `/assets/relationships/male-${String(i + 1).padStart(2, '0')}.svg`);
+export function castFeeForRating(rating: number): number {
+  const t = Math.max(0, Math.min(1, (rating - MIN_CAST_RATING) / (MAX_CAST_RATING - MIN_CAST_RATING)));
+  // Exponential star curve: $5M floor -> $120M ceiling.
+  return Math.round((MIN_CAST_FEE * Math.pow(MAX_CAST_FEE / MIN_CAST_FEE, t)) / 100000) * 100000;
+}
 
 export const ACTOR_POOL: StudioActor[] = (() => {
   const names: [string, 'M' | 'F'][] = [
@@ -111,33 +129,54 @@ export const ACTOR_POOL: StudioActor[] = (() => {
     ['Wren Holloway', 'F'], ['Ace Morrison', 'M'], ['Luna Castellanos', 'F'], ['Kane Douglas', 'M'],
     ['Prima Solis', 'F'], ['Evan Sterling', 'M'], ['Mara Klein', 'F'], ['Rex Donovan', 'M'],
   ];
-  // ratings 10-100 spread, fee scales linearly 75K-40M
-  const fees: number[] = [];
-  for (let i = 0; i < names.length; i++) {
-    const rating = Math.max(10, Math.min(100, Math.round(10 + (i / names.length) * 90 + (Math.random() * 6 - 3))));
-    const fee = Math.round(MIN_CAST_FEE + ((rating - 10) / 90) * (MAX_CAST_FEE - MIN_CAST_FEE));
-    fees.push(fee);
-  }
-  return names.map(([name, gender], i) => ({
-    id: `actor_${i + 1}`,
-    name,
-    gender,
-    rating: Math.max(10, Math.min(100, 10 + ((i * 7) % 91))),
-    baseFee: Math.round(MIN_CAST_FEE + ((Math.max(10, Math.min(100, 10 + ((i * 7) % 91))) - 10) / 90) * (MAX_CAST_FEE - MIN_CAST_FEE)),
-    imageUrl: ACTOR_IMG[i % ACTOR_IMG.length],
-  }));
+  // Deterministic ratings spread across 15-100 (no Math.random, so
+  // every save sees the same market), fees on the $5M-$120M curve,
+  // portraits cycled within the matching gender pool.
+  const genderCount: Record<'M' | 'F', number> = { M: 0, F: 0 };
+  return names.map(([name, gender], i) => {
+    const rating = MIN_CAST_RATING + ((i * 37) % (MAX_CAST_RATING - MIN_CAST_RATING + 1));
+    const pool = gender === 'F' ? ACTOR_IMG_F : ACTOR_IMG_M;
+    const imageUrl = pool[genderCount[gender]++ % pool.length];
+    return { id: `actor_${i + 1}`, name, gender, rating, baseFee: castFeeForRating(rating), imageUrl };
+  });
 })();
 
-// Locations: 50-70 countries/cities
-export const LOCATION_POOL = [
-  'Los Angeles, USA', 'New York, USA', 'Atlanta, USA', 'New Orleans, USA', 'Chicago, USA', 'Austin, USA', 'Miami, USA', 'Hawaii, USA', 'Alaska, USA', 'Vegas, USA',
-  'London, UK', 'Manchester, UK', 'Edinburgh, UK', 'Paris, France', 'Nice, France', 'Berlin, Germany', 'Munich, Germany', 'Rome, Italy', 'Venice, Italy', 'Milan, Italy',
-  'Madrid, Spain', 'Barcelona, Spain', 'Seville, Spain', 'Lisbon, Portugal', 'Amsterdam, Netherlands', 'Brussels, Belgium', 'Zurich, Switzerland', 'Vienna, Austria', 'Prague, Czechia', 'Warsaw, Poland',
-  'Athens, Greece', 'Istanbul, Turkey', 'Dubai, UAE', 'Doha, Qatar', 'Tel Aviv, Israel', 'Cairo, Egypt', 'Marrakech, Morocco', 'Cape Town, South Africa', 'Nairobi, Kenya', 'Lagos, Nigeria',
-  'Mumbai, India', 'New Delhi, India', 'Bangkok, Thailand', 'Singapore', 'Kuala Lumpur, Malaysia', 'Jakarta, Indonesia', 'Manila, Philippines', 'Hong Kong', 'Shanghai, China', 'Beijing, China',
-  'Seoul, South Korea', 'Busan, South Korea', 'Tokyo, Japan', 'Osaka, Japan', 'Kyoto, Japan', 'Sydney, Australia', 'Melbourne, Australia', 'Auckland, NZ', 'Wellington, NZ', 'Rio de Janeiro, Brazil',
-  'São Paulo, Brazil', 'Buenos Aires, Argentina', 'Santiago, Chile', 'Lima, Peru', 'Bogotá, Colombia', 'Mexico City, Mexico', 'Cancún, Mexico', 'Toronto, Canada', 'Vancouver, Canada', 'Montreal, Canada',
+// Filming locations: 25 curated hubs, each with a production rating
+// (crew/stages/look) and a weekly location rate. Tax-rebate rates come
+// from rebateEngine jurisdictions on top of this. Old saves with a
+// location outside this catalogue keep working (toggle by name).
+export interface StudioLocationInfo { name: string; rating: number; weeklyRate: number; vibe: string }
+export const LOCATION_CATALOG: StudioLocationInfo[] = [
+  { name: 'Los Angeles, USA', rating: 96, weeklyRate: 2400000, vibe: 'Home of the majors — every stage, every crew' },
+  { name: 'Atlanta, USA', rating: 90, weeklyRate: 1500000, vibe: 'Y\'allywood stages, deep crew base' },
+  { name: 'New York, USA', rating: 93, weeklyRate: 2300000, vibe: 'Real streets, real skyline, real permits' },
+  { name: 'New Orleans, USA', rating: 84, weeklyRate: 1100000, vibe: 'Gothic streets and bayou atmosphere' },
+  { name: 'London, UK', rating: 95, weeklyRate: 2200000, vibe: 'Pinewood-grade stages, prestige crews' },
+  { name: 'Prague, Czechia', rating: 88, weeklyRate: 950000, vibe: 'Old-Europe backlot that plays anywhere' },
+  { name: 'Paris, France', rating: 91, weeklyRate: 2000000, vibe: 'Romance and fashion on every corner' },
+  { name: 'Rome, Italy', rating: 87, weeklyRate: 1400000, vibe: 'Empire ruins and golden light' },
+  { name: 'Madrid, Spain', rating: 86, weeklyRate: 1200000, vibe: 'Sun, desert edges, strong crews' },
+  { name: 'Berlin, Germany', rating: 89, weeklyRate: 1300000, vibe: 'Babelsberg stages, gritty modern look' },
+  { name: 'Toronto, Canada', rating: 90, weeklyRate: 1400000, vibe: 'Plays New York, costs less' },
+  { name: 'Vancouver, Canada', rating: 92, weeklyRate: 1500000, vibe: 'Mountains, rain, Hollywood North' },
+  { name: 'Dubai, UAE', rating: 85, weeklyRate: 1900000, vibe: 'Future-city skylines and desert' },
+  { name: 'Marrakech, Morocco', rating: 80, weeklyRate: 800000, vibe: 'Desert epics and ancient medinas' },
+  { name: 'Cape Town, South Africa', rating: 83, weeklyRate: 900000, vibe: 'Mountains, ocean, safari unit nearby' },
+  { name: 'Lagos, Nigeria', rating: 76, weeklyRate: 650000, vibe: 'Nollywood energy, megacity chaos' },
+  { name: 'Mumbai, India', rating: 82, weeklyRate: 850000, vibe: 'Bollywood scale, colour everywhere' },
+  { name: 'Bangkok, Thailand', rating: 81, weeklyRate: 750000, vibe: 'Neon, temples, jungle an hour out' },
+  { name: 'Tokyo, Japan', rating: 94, weeklyRate: 2100000, vibe: 'Precision crews, unmatched city look' },
+  { name: 'Seoul, South Korea', rating: 90, weeklyRate: 1350000, vibe: 'K-drama polish, LED stages' },
+  { name: 'Sydney, Australia', rating: 88, weeklyRate: 1450000, vibe: 'Harbour light, Fox-grade stages' },
+  { name: 'Wellington, NZ', rating: 87, weeklyRate: 1150000, vibe: 'Middle-earth landscapes, Weta-grade post' },
+  { name: 'Rio de Janeiro, Brazil', rating: 79, weeklyRate: 950000, vibe: 'Carnival colour, beach and favela contrast' },
+  { name: 'Mexico City, Mexico', rating: 84, weeklyRate: 900000, vibe: 'Huge stages, every era of street' },
+  { name: 'Reykjavik, Iceland', rating: 78, weeklyRate: 1250000, vibe: 'Volcanic otherworld, 20-hour summer light' },
 ];
+export const LOCATION_POOL = LOCATION_CATALOG.map((l) => l.name);
+export function locationInfo(name: string): StudioLocationInfo | null {
+  return LOCATION_CATALOG.find((l) => l.name === name) || null;
+}
 
 // STORAGE
 export function defaultStudioState(): PersonalStudioState {
@@ -316,6 +355,7 @@ export function submitCastOffer(state: PersonalStudioState, projectId: string, a
   const actor = ACTOR_POOL.find((a) => a.id === actorId);
   if (!actor) return { success: false, message: 'Actor not found.' };
   if (proj.cast.some((c) => c.actorId === actorId)) return { success: false, message: 'You already sent an offer to this actor.' };
+  if (cashOffer < MIN_CAST_FEE || cashOffer > MAX_CAST_FEE) return { success: false, message: `Cash offers run $${(MIN_CAST_FEE / 1000000).toFixed(0)}M-$${(MAX_CAST_FEE / 1000000).toFixed(0)}M — adjust your offer.` };
   proj.cast.push({
     actorId, name: actor.name, role, cashOffer, royaltyPct,
     status: 'PENDING', weeksRemaining: 3, fee: actor.baseFee,
@@ -543,8 +583,12 @@ export function computeProjectRatings(proj: StudioProject, state: PersonalStudio
   const eqAvg = Math.round(state.equipment.reduce((a, e) => a + e.level, 0) / Math.max(1, state.equipment.length));
   const equipment = Math.min(100, eqAvg * 5);
 
-  // Location Set & Design: allocation + number of locations chosen
-  const locationPct = Math.min(100, Math.round((proj.allocations.locationSet || 0) * 0.6 + proj.locations.length * 4));
+  // Location Set & Design: budget share + the real ratings of the
+  // places chosen, weighted by their shoot allocation.
+  const locRating = proj.locations.length
+    ? proj.locations.reduce((a, l) => a + (locationInfo(l.name)?.rating ?? 60) * (l.allocationPct / 100), 0)
+    : 0;
+  const locationPct = Math.min(100, Math.round((proj.allocations.locationSet || 0) * 0.45 + locRating * 0.55));
   const locationSet = Math.max(10, locationPct);
 
   // Screenplay: script quality (fixed)
