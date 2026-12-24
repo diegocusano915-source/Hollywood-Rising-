@@ -61,6 +61,7 @@ import { ToastMessage, ToastCategory } from '../components/common/ToastContainer
 import { MarketEngineService } from '../services/marketEngineService';
 import { NetworkService, FINANCIAL_ADVISORS } from '../services/networkService';
 import { processJobWeek } from '../services/jobsEngine';
+import { processFleetWeek } from '../services/fleetEngine';
 import { processWealthWeek } from '../services/wealthProtectionEngine';
 import { BoxOfficeEngineService, PLAYER_MAX_WEEKS } from '../services/boxOfficeEngineService';
 import { RoyaltyEngineService } from '../services/royaltyService';
@@ -1750,6 +1751,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let internationalEarnedThisWeek = 0;
     let businessIncomeThisWeek = 0;
     let propertyIncomeThisWeek = 0;
+    let fleetIncomeThisWeek = 0;
     let sponsorshipIncomeThisWeek = 0;
     let endorsementIncomeThisWeek = 0;
     let socialYoutubeIncomeThisWeek = 0;
@@ -1933,13 +1935,20 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
 
-    // Itemized Vehicle Maintenance
-    (networkState.vehicles || []).forEach((v) => {
-      if (v.isOwned && v.weeklyUpkeep) {
-        vehicleExpensesThisWeek += v.weeklyUpkeep;
-        networkVehicles.push(`Vehicle Upkeep: -$${v.weeklyUpkeep.toLocaleString()} (${v.name})`);
+    // Garage & Fleet (Roadmap 3 #12) — processed ONCE here: upkeep,
+    // maintenance staff contracts, condition, charter income, and the
+    // weekly energy some assets give back for personal use.
+    {
+      const fleet = processFleetWeek(networkState.vehicles || []);
+      networkState.vehicles = fleet.vehicles;
+      vehicleExpensesThisWeek += fleet.expenses;
+      fleetIncomeThisWeek += fleet.income;
+      if (fleet.energyBonus > 0) {
+        currentEnergy += fleet.energyBonus;
+        networkVehicles.push(`⚡ Fleet gave back +${fleet.energyBonus} energy this week.`);
       }
-    });
+      networkVehicles.push(...fleet.logs);
+    }
 
     // Itemized Security Packages Detail
     (networkState.securityPackages || []).forEach((sec) => {
@@ -4167,6 +4176,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       royaltiesEarnedThisWeek +
       posBusinessIncome +
       propertyIncomeThisWeek +
+      fleetIncomeThisWeek +
       sponsorshipIncomeThisWeek +
       endorsementIncomeThisWeek +
       socialYoutubeIncomeThisWeek +
@@ -4717,7 +4727,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       weeklyTxList.push({ id: `tx_prpexp_${Date.now()}_9`, title: 'Property Upkeep & Mortgage', amount: -propertyExpensesThisWeek, type: 'EXPENSE', category: 'RENT_MORTGAGE', dateText: dateInfo.fullDateText, week: newWeek });
     }
     if (vehicleExpensesThisWeek > 0) {
-      weeklyTxList.push({ id: `tx_vehexp_${Date.now()}_10`, title: 'Vehicle Upkeep & Maintenance', amount: -vehicleExpensesThisWeek, type: 'EXPENSE', category: 'VEHICLE', dateText: dateInfo.fullDateText, week: newWeek });
+      weeklyTxList.push({ id: `tx_vehexp_${Date.now()}_10`, title: 'Garage & Fleet Upkeep & Maintenance Staff', amount: -vehicleExpensesThisWeek, type: 'EXPENSE', category: 'VEHICLE', dateText: dateInfo.fullDateText, week: newWeek });
+    }
+    if (fleetIncomeThisWeek > 0) {
+      weeklyTxList.push({ id: `tx_fleet_${Date.now()}_10b`, title: 'Fleet Charter Income', amount: fleetIncomeThisWeek, type: 'INCOME', category: 'VEHICLE', dateText: dateInfo.fullDateText, week: newWeek });
     }
     if (securityExpensesThisWeek > 0) {
       weeklyTxList.push({ id: `tx_secexp_${Date.now()}_11`, title: 'Personal Security Detail', amount: -securityExpensesThisWeek, type: 'EXPENSE', category: 'SECURITY', dateText: dateInfo.fullDateText, week: newWeek });
