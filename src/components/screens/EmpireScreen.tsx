@@ -63,8 +63,8 @@ const EMPIRE_FEATURE_CARDS: FeatureCardConfig[] = [
   },
   {
     id: 'BUSINESS_VENTURES',
-    title: 'Business Ventures',
-    subtitle: 'Commercial Brands & Ventures',
+    title: 'Commercial Ventures',
+    subtitle: '✨ Restaurant · Fashion · Tech · Gym',
     icon: Briefcase,
     color: 'text-purple-400 border-purple-500/30 bg-purple-500/10 hover:border-purple-400',
   },
