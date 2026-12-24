@@ -39,6 +39,7 @@ import { processWealthWeek } from './wealthProtectionEngine';
 import { RepresentationService } from './representationService';
 import { effectiveWeeklyPay, migrateActiveJob } from './jobsEngine';
 import { ensureProperty, processRealEstateWeek, staffWeeklyWages } from './realEstateEngine';
+import { FLEET_CATALOG, ensureVehicle, mergeFleet } from './fleetEngine';
 export { JOBS_CATALOG } from './jobsEngine';
 
 const STORAGE_KEY = 'HOLLYWOOD_NETWORK_STATE_V1';
@@ -566,185 +567,9 @@ export const INITIAL_PROPERTIES: PropertyItem[] = [
   },
 ];
 
-// Initial 35 Vehicles Catalog
-export const INITIAL_VEHICLES: VehicleItem[] = [
-  // SMALL (1-10)
-  {
-    id: 'veh_01',
-    name: 'Honda Civic Sport',
-    brand: 'Honda',
-    tier: 'Small',
-    price: 28000,
-    weeklyUpkeep: 40,
-    cloutBonus: 2,
-    topSpeed: '130 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1590362891991-f776e747a588?w=800',
-    description: 'Reliable, economical daily driver for navigating audition calls.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_02',
-    name: 'Toyota Prius Prime',
-    brand: 'Toyota',
-    tier: 'Small',
-    price: 34000,
-    weeklyUpkeep: 35,
-    cloutBonus: 3,
-    topSpeed: '112 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1541899481282-d53bffe3c35d?w=800',
-    description: 'Eco-friendly hybrid favored by indie directors.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_03',
-    name: 'Ford Mustang GT V8',
-    brand: 'Ford',
-    tier: 'Small',
-    price: 52000,
-    weeklyUpkeep: 80,
-    cloutBonus: 8,
-    topSpeed: '155 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1584345604476-8ec5e12e42dd?w=800',
-    description: 'American muscle car with roaring exhaust tone.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_04',
-    name: 'Tesla Model 3 Long Range',
-    brand: 'Tesla',
-    tier: 'Small',
-    price: 48000,
-    weeklyUpkeep: 45,
-    cloutBonus: 10,
-    topSpeed: '145 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1560958089-b8a1929cea89?w=800',
-    description: 'Sleek electric sedan common across studio parking lots.',
-    isOwned: false,
-  },
-
-  // MEDIUM (11-20)
-  {
-    id: 'veh_05',
-    name: 'BMW M4 Competition',
-    brand: 'BMW',
-    tier: 'Medium',
-    price: 88000,
-    weeklyUpkeep: 150,
-    cloutBonus: 22,
-    topSpeed: '180 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1555215695-3004980ad54e?w=800',
-    description: 'High-performance coupe turning heads on Wilshire Boulevard.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_06',
-    name: 'Porsche 911 Carrera S',
-    brand: 'Porsche',
-    tier: 'Medium',
-    price: 135000,
-    weeklyUpkeep: 220,
-    cloutBonus: 35,
-    topSpeed: '191 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1614162692292-7ac56d7f7f1e?w=800',
-    description: 'Timeless sports car archetype preferred by Hollywood actors.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_07',
-    name: 'Mercedes-AMG G 63 (G-Wagon)',
-    brand: 'Mercedes-Benz',
-    tier: 'Medium',
-    price: 185000,
-    weeklyUpkeep: 320,
-    cloutBonus: 50,
-    topSpeed: '149 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1520031441872-265e4ff70366?w=800',
-    description: 'The ultimate paparazzi-magnet SUV in Beverly Hills.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_08',
-    name: 'Range Rover Autobiography',
-    brand: 'Land Rover',
-    tier: 'Medium',
-    price: 165000,
-    weeklyUpkeep: 280,
-    cloutBonus: 42,
-    topSpeed: '150 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1606664515524-ed2f786a0bd6?w=800',
-    description: 'Plush chauffeur-driven luxury SUV.',
-    isOwned: false,
-  },
-
-  // HIGH (21-30)
-  {
-    id: 'veh_09',
-    name: 'Lamborghini Huracán EVO',
-    brand: 'Lamborghini',
-    tier: 'High',
-    price: 290000,
-    weeklyUpkeep: 550,
-    cloutBonus: 85,
-    topSpeed: '202 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1511919884226-fd3cad34687c?w=800',
-    description: 'Exotic V10 supercar for red carpet arrivals.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_10',
-    name: 'Ferrari F8 Tributo',
-    brand: 'Ferrari',
-    tier: 'High',
-    price: 325000,
-    weeklyUpkeep: 620,
-    cloutBonus: 95,
-    topSpeed: '211 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1583121274602-3e2820c69888?w=800',
-    description: 'Italian mid-engine masterpiece in Rosso Corsa.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_11',
-    name: 'Rolls-Royce Phantom VII',
-    brand: 'Rolls-Royce',
-    tier: 'High',
-    price: 490000,
-    weeklyUpkeep: 880,
-    cloutBonus: 120,
-    topSpeed: '155 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1631295868223-63265b40d9e4?w=800',
-    description: 'Pinnacle of executive luxury with starlight headliner.',
-    isOwned: false,
-  },
-
-  // ELITE (31-35)
-  {
-    id: 'veh_12',
-    name: 'Bugatti Chiron Super Sport',
-    brand: 'Bugatti',
-    tier: 'Elite',
-    price: 3800000,
-    weeklyUpkeep: 4500,
-    cloutBonus: 350,
-    topSpeed: '273 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1600712242805-5f78671b24da?w=800',
-    description: 'Hypercar royalty producing 1,578 horsepower.',
-    isOwned: false,
-  },
-  {
-    id: 'veh_13',
-    name: '1962 Ferrari 250 GTO Vintage',
-    brand: 'Ferrari',
-    tier: 'Elite',
-    price: 18000000,
-    weeklyUpkeep: 12000,
-    cloutBonus: 800,
-    topSpeed: '174 mph',
-    imageUrl: 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=800',
-    description: 'The world\'s most valuable collector automobile.',
-    isOwned: false,
-  },
-];
+// Garage & Fleet catalogue (Roadmap 3 #12): cars/boats/planes/ships
+// Small/Medium/High/Highest, twisted brands, offline Pexels photos.
+export const INITIAL_VEHICLES: VehicleItem[] = FLEET_CATALOG;
 
 // Initial Security Personnel Catalog (NO AUTOMATIC HIRING)
 export const INITIAL_SECURITY_PERSONNEL: SecurityPersonnelItem[] = [
@@ -1265,7 +1090,7 @@ export const createInitialNetworkState = (player: Player): NetworkFullState => {
     },
     properties: INITIAL_PROPERTIES.map(ensureProperty),
     propertyAgent: null,
-    vehicles: INITIAL_VEHICLES,
+    vehicles: INITIAL_VEHICLES.map((v) => ({ ...v })),
     bankAccount: {
       checkingBalance: player.money,
       savingsBalance: 0,
@@ -1359,7 +1184,7 @@ export const NetworkService = {
             : defaultState.healthState,
           properties: Array.isArray(parsed.properties) ? parsed.properties.map(ensureProperty) : defaultState.properties,
           propertyAgent: parsed.propertyAgent || null,
-          vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : defaultState.vehicles,
+          vehicles: mergeFleet(Array.isArray(parsed.vehicles) ? parsed.vehicles : defaultState.vehicles),
           bankAccount: parsed.bankAccount
             ? {
                 ...defaultState.bankAccount,
@@ -1563,10 +1388,11 @@ export const NetworkService = {
       if (p.lease) weeklyExpenses += p.lease.weeklyRent;
     });
 
-    // Vehicles upkeep
+    // Garage & Fleet: upkeep + maintenance staff; charter income
     (state.vehicles || []).forEach((v) => {
       if (v.isOwned) {
-        weeklyExpenses += v.weeklyUpkeep || 0;
+        weeklyExpenses += (v.weeklyUpkeep || 0) + (v.maintenance?.weeklyFee || 0);
+        if (v.isChartered) weeklyIncome += v.charterWeekly || 0;
       }
     });
 
@@ -1905,15 +1731,10 @@ export const NetworkService = {
       logs.push(...re.logs);
     }
 
-    // 3. Process Vehicles (Maintenance & Depreciation/Appreciation)
-    nextState.vehicles.forEach((v) => {
-      if (v.isOwned) {
-        cashDelta -= v.weeklyUpkeep;
-        if (v.tier === 'Elite') {
-          v.price = Math.round(v.price * 1.002); // Vintage/Elite appreciates
-        }
-      }
-    });
+    // 3. Garage & Fleet is processed ONCE in GameContext End Week
+    //    (fleetEngine: upkeep, maintenance staff, charter, energy).
+    //    Charging/decaying here too would double-bill the player.
+    nextState.vehicles = mergeFleet(nextState.vehicles);
 
     // 4. Process Bank Loans and Credit Score Standings
     const loanProcessResult = NetworkService.processWeeklyLoansAndCredit(nextState, player.money + cashDelta, (player.dateWeek || 1) + 1);

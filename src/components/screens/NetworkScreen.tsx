@@ -200,10 +200,10 @@ export const NetworkScreen: React.FC = () => {
     // ROW 2
     {
       id: 'VEHICLES' as NetworkFeatureId,
-      title: 'VEHICLES',
+      title: 'GARAGE & FLEET',
       emoji: '🚗',
       icon: Car,
-      badge: `${networkState.vehicles?.filter((v) => v.isOwned).length || 0} In Garage`,
+      badge: `${networkState.vehicles?.filter((v) => v.isOwned).length || 0} In Fleet`,
       highlightColor: 'from-amber-500/20 to-yellow-950/40 border-amber-500/40 text-amber-300',
     },
     {

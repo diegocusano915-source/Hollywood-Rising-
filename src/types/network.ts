@@ -264,22 +264,43 @@ export interface PropertyItem {
   totalStaffWages?: number;
 }
 
-// 4. VEHICLES
-export type VehicleTier = 'Small' | 'Medium' | 'High' | 'Elite';
+// 4. GARAGE & FLEET (Roadmap 3 #12)
+export type VehicleTier = 'Small' | 'Medium' | 'High' | 'Highest' | 'Elite';
+export type FleetKind = 'CAR' | 'BOAT' | 'PLANE' | 'SHIP';
+export type MaintenancePlan = 'MONTHLY' | 'YEARLY';
+
+export interface FleetMaintenance {
+  plan: MaintenancePlan;
+  weeksLeft: number;
+  weeklyFee: number;
+  crewLabel: string; // mechanic / captain & crew / pilot & crew / ship crew
+}
 
 export interface VehicleItem {
   id: string;
   name: string;
   brand: string;
   tier: VehicleTier;
-  price: number;
-  weeklyUpkeep: number; // Maintenance & insurance
-  cloutBonus: number; // Social media/fame bonus
+  kind?: FleetKind;
+  price: number; // current market value
+  basePrice?: number;
+  weeklyUpkeep: number; // insurance, fuel, storage / berth / hangar
+  cloutBonus: number; // prestige points when owned & in good condition
+  energyBonus?: number; // weekly energy restored when kept for personal use
+  charterWeekly?: number; // income when chartered out instead
   topSpeed: string;
+  capacity?: string;
   imageUrl: string;
   description: string;
   isOwned: boolean;
   isPrimaryDrive?: boolean;
+  condition?: number; // 0-100
+  isChartered?: boolean;
+  maintenance?: FleetMaintenance | null;
+  weeksOwned?: number;
+  totalMaintenancePaid?: number;
+  totalCharterEarned?: number;
+  appreciates?: boolean; // vintage / collector pieces gain value
 }
 
 // 5. NET WORTH
