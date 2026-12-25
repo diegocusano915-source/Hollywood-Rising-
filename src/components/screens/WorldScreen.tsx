@@ -132,7 +132,7 @@ function buildWorldBulletins(player: any, saveData: any): WorldBulletin[] {
 }
 
 export const WorldScreen: React.FC = () => {
-  const { player, settings, saveData } = useGame();
+  const { player, settings, saveData, directorState } = useGame();
   const theme = THEMES[settings.theme] || THEMES['Hollywood Gold'];
 
   const [activeFeature, setActiveFeature] = useState<WorldFeatureId | null>(null);
@@ -140,6 +140,7 @@ export const WorldScreen: React.FC = () => {
   const [animatingId, setAnimatingId] = useState<string | null>(null);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [showSettingsToast, setShowSettingsToast] = useState(false);
+  const [showLivingWorld, setShowLivingWorld] = useState(false);
 
   // Real bulletins, rebuilt from live state whenever the modal opens or the
   // week advances. Dismissing marks the CURRENT week as seen; the badge only
@@ -183,6 +184,36 @@ export const WorldScreen: React.FC = () => {
   if (activeFeature === 'AWARDS') return <AwardsView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'STOCK_COIN') return <StockCoinView onBack={() => setActiveFeature(null)} />;
   if (activeFeature === 'STAR_STOCKS') return <StarStocksView onBack={() => setActiveFeature(null)} />;
+
+  // THE LIVING WORLD — its own screen inside World (2026-12-25): Season,
+  // Decisions, Event Chains, Industry Cycles, Places, Town Memory live here,
+  // not dominating the top of World. Nothing deleted.
+  if (showLivingWorld) {
+    return (
+      <div className="w-full min-h-full cmdk-bg flex flex-col p-3 sm:p-5 select-none pb-12 space-y-4">
+        <CommandDeckStyles />
+        <div className="p-4 rounded-3xl bg-black/60 border border-amber-400/40 backdrop-blur-xl shadow-2xl flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-black tracking-wider text-white">🌍 THE LIVING WORLD</h1>
+            <p className="text-xs text-amber-300/90 font-bold mt-0.5">Season · Decisions · Event Chains · Industry · Places · Town Memory</p>
+          </div>
+          <button
+            onClick={() => setShowLivingWorld(false)}
+            className="px-3 py-2 rounded-2xl bg-amber-400 text-black text-xs font-black cursor-pointer shrink-0"
+          >
+            ← WORLD
+          </button>
+        </div>
+        <div>
+          <SeasonPanel />
+          <EventChainsPanel />
+          <IndustryCyclesPanel />
+          <PlacesPanel />
+          <TownMemoryPanel />
+        </div>
+      </div>
+    );
+  }
 // COMMAND DECK accents per World feature — blue = media, green = money, red = competitive
 const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
   BOX_OFFICE: 'warn',
@@ -442,15 +473,31 @@ const WORLD_DECK_ACCENT: Record<string, DeckAccent> = {
         </div>
       )}
 
-      {/* Roadmap 3 #2 — moved off Home: Season, Event Chains, Industry Cycles, Places, Town Memory */}
-      <div>
-        <h2 className="text-xs font-extrabold text-amber-300 uppercase tracking-widest mb-3">🌍 The Living World</h2>
-        <SeasonPanel />
-        <EventChainsPanel />
-        <IndustryCyclesPanel />
-        <PlacesPanel />
-        <TownMemoryPanel />
-      </div>
+      {/* THE LIVING WORLD hub card (2026-12-25): opens its own screen inside
+          World. Decision-waiting badge stays visible here so casting choices
+          are never missed. */}
+      <button
+        onClick={() => setShowLivingWorld(true)}
+        className="w-full text-left p-4 rounded-3xl bg-gradient-to-r from-amber-950/60 via-black/60 to-black/60 border border-amber-400/40 shadow-2xl cursor-pointer hover:border-amber-300/70 transition-all"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-black text-amber-300 uppercase tracking-widest">🌍 The Living World</h2>
+            <p className="text-[11px] text-gray-300 mt-1">Season · Decisions · Event Chains · Industry Cycles · Places · Town Memory</p>
+          </div>
+          <div className="flex flex-col items-end gap-1.5 shrink-0">
+            {directorState?.cliffhanger ? (
+              <span className="px-2 py-1 rounded-full bg-red-500/20 border border-red-400/50 text-red-200 text-[10px] font-black uppercase tracking-wider">⏸ Decision waiting</span>
+            ) : (
+              <span className="px-2 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-black uppercase tracking-wider">Town alive</span>
+            )}
+            <span className="text-amber-300 text-xs font-black flex items-center gap-1">OPEN <ChevronRight className="w-4 h-4" /></span>
+          </div>
+        </div>
+        {directorState?.cliffhanger && (
+          <p className="text-[11px] text-red-200 mt-2 font-bold">{directorState.cliffhanger.title} — decide before End Week.</p>
+        )}
+      </button>
 
       {/* COMMAND DECK GRID VIEW - 3 CARDS PER ROW IN PORTRAIT */}
       <div className="space-y-3">

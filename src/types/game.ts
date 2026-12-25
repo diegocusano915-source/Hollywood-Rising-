@@ -819,6 +819,10 @@ export interface WeeklyRecapData {
     endorsementIncome?: number;
     taxes: number;
     netWeeklyChange: number;
+    /** Itemised money lines summing exactly to netWeeklyChange (2026-12-25). */
+    ledger?: { label: string; amount: number }[];
+    /** Visible job pay breakdowns: base + customer tips with reason. */
+    jobPayLines?: string[];
   };
 
   // SOCIAL

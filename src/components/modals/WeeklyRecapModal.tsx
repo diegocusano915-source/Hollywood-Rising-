@@ -247,6 +247,30 @@ export const WeeklyRecapModal: React.FC = () => {
                 Theatrical Box Office gross (e.g. $100M+) is collected by Film Studios and Theater Chains. Your personal liquid cash inflow comes from: <strong>Contract Salary</strong> (paid during filming), <strong>SAG-AFTRA Residuals</strong> (weekly performance payouts), <strong>Backend Profit Share</strong>, <strong>Sponsorships</strong>, and <strong>Real Estate / Business Dividends</strong>.
               </div>
 
+              {/* Itemised ledger: lines sum exactly to Net Change */}
+              {((recap.finance as any).ledger || []).length > 0 && (
+                <div className="p-3 rounded-xl bg-black/40 border border-emerald-500/30 space-y-1.5">
+                  <span className="text-[10px] text-emerald-300 uppercase font-black tracking-wider block">Money ledger — every dollar</span>
+                  {((recap.finance as any).ledger as { label: string; amount: number }[]).map((l, i) => (
+                    <div key={i} className="flex items-center justify-between gap-3 text-[11px]">
+                      <span className="text-gray-300">{l.label}</span>
+                      <span className={`font-black shrink-0 ${l.amount >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {l.amount >= 0 ? '+' : '-'}${Math.abs(l.amount).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between gap-3 text-[11px] border-t border-white/10 pt-1.5">
+                    <span className="text-white font-black uppercase">Net change</span>
+                    <span className={`font-black ${recap.finance.netWeeklyChange >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {recap.finance.netWeeklyChange >= 0 ? '+' : '-'}${Math.abs(recap.finance.netWeeklyChange).toLocaleString()}
+                    </span>
+                  </div>
+                  {(((recap.finance as any).jobPayLines || []) as string[]).map((line, i) => (
+                    <p key={`job-${i}`} className="text-[11px] text-amber-200/90 leading-relaxed">💼 {line}</p>
+                  ))}
+                </div>
+              )}
+
               <div className="space-y-2 text-xs">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-gray-300">
                   <div className={`bg-black/30 p-2.5 rounded-xl border ${recap.finance.salary > 0 ? 'border-amber-400/60 bg-amber-500/10' : 'border-white/5'}`}>
