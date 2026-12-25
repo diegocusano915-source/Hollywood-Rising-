@@ -919,7 +919,7 @@ export class EmpireService {
     return { ok: true, message: `${prop.name} renovated to Tier ${prop.tierLevel + 1} — valuation +${Math.round(valueAddPct * 100)}%.`, state: next, cost };
   }
 
-  public static processEndWeek(player: Player, currentState?: EmpireFullState, opts?: { bestBoxOfficeGross?: number; lifetimeBoxOfficeGross?: number; scandal?: ScandalSeverity; releasedMovies?: any[]; activeBrandDeals?: number }): { updatedState: EmpireFullState; weeklyCashYield: number; logMessages: string[]; achievementsCash: number; achievementsXp: number } {
+  public static processEndWeek(player: Player, currentState?: EmpireFullState, opts?: { bestBoxOfficeGross?: number; lifetimeBoxOfficeGross?: number; scandal?: ScandalSeverity; releasedMovies?: any[]; activeBrandDeals?: number; auditionsCompleted?: number; bookedRoles?: number; awardNominations?: number }): { updatedState: EmpireFullState; weeklyCashYield: number; logMessages: string[]; achievementsCash: number; achievementsXp: number } {
     const loadedState = currentState || EmpireService.loadState(player);
     let state: EmpireFullState = JSON.parse(JSON.stringify(loadedState));
     const logMessages: string[] = [];
@@ -1196,7 +1196,7 @@ export class EmpireService {
 
       switch (ach.id) {
         // Career
-        case 'ach_c_1': if (rolesCount >= 1 || fameXP >= 1) shouldUnlock = true; break;
+        case 'ach_c_1': if ((opts?.auditionsCompleted || 0) >= 1 || (opts?.bookedRoles || 0) >= 1 || rolesCount >= 1) shouldUnlock = true; break; // real audition/booking only — fame XP alone is not a spotlight moment (2026-12-25)
         case 'ach_c_2': if (rolesCount >= 1) shouldUnlock = true; break;
         case 'ach_c_3': if (rolesCount >= 1) shouldUnlock = true; break;
         case 'ach_c_4': currentProg = Math.min(1000, fameXP); if (fameXP >= 1000) shouldUnlock = true; break;
@@ -1225,7 +1225,7 @@ export class EmpireService {
         case 'ach_b_10': if ((state.boardSeats || []).length >= 1) shouldUnlock = true; break;
 
         // Awards
-        case 'ach_a_1': if (totalAwards >= 1 || fameXP >= 800) shouldUnlock = true; break;
+        case 'ach_a_1': if ((opts?.awardNominations || 0) >= 1 || totalAwards >= 1) shouldUnlock = true; break; // real nomination only, not fame
         case 'ach_a_2': if (totalAwards >= 1) shouldUnlock = true; break;
         case 'ach_a_3': currentProg = Math.min(3, totalAwards); if (totalAwards >= 3) shouldUnlock = true; break;
         case 'ach_a_4': currentProg = Math.min(10, totalAwards); if (totalAwards >= 10) shouldUnlock = true; break;

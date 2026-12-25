@@ -63,6 +63,7 @@ import { ToastMessage, ToastCategory } from '../components/common/ToastContainer
 import { MarketEngineService } from '../services/marketEngineService';
 import { NetworkService, FINANCIAL_ADVISORS } from '../services/networkService';
 import { processJobWeek } from '../services/jobsEngine';
+import { buildWeeklyLedger } from '../services/weeklyLedger';
 import { processFleetWeek } from '../services/fleetEngine';
 import { processWealthWeek } from '../services/wealthProtectionEngine';
 import { BoxOfficeEngineService, PLAYER_MAX_WEEKS } from '../services/boxOfficeEngineService';
@@ -1749,6 +1750,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const careerTraining: string[] = [];
 
     let salaryEarnedThisWeek = 0;
+    const jobPayLinesThisWeek: string[] = []; // visible base+tips breakdowns (2026-12-25)
+    let legacyAchievementCashThisWeek = 0;
     let commissionExpensesThisWeek = 0;
     const commissionLedger: Array<{ role: string; name: string; percent: number; amount: number }> = [];
     let royaltiesEarnedThisWeek = 0;
@@ -1901,6 +1904,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const r = processJobWeek(job, absWeek, currentEnergy);
         currentEnergy = Math.max(0, currentEnergy - r.energyUsed);
         salaryEarnedThisWeek += r.pay;
+        if (r.breakdown) jobPayLinesThisWeek.push(r.breakdown.line);
         fameGainedThisWeek += r.fameXp;
         if (r.pay > 0) {
           if (!networkState.bankAccount) {
@@ -1908,7 +1912,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           networkState.bankAccount.transactionHistory = [{
             id: `tx_job_payroll_${job.id}_w${newWeek}_${Date.now()}`,
-            description: `Weekly Salary: ${job.title} (${job.company})${r.tips ? ` incl. $${r.tips.toLocaleString()} tips` : ''}`,
+            description: `Weekly pay — ${r.breakdown ? r.breakdown.line : `${job.title} (${job.company})`}`,
             amount: r.pay, type: 'INCOME', category: 'Salary', week: newWeek,
           } as TransactionRecord, ...(networkState.bankAccount.transactionHistory || [])];
         }
@@ -2053,7 +2057,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : activeScandals.length > 0 ? 'MINOR' : 'NONE';
     let activeBrandDealsSoFar = 0;
     try { activeBrandDealsSoFar = (RepresentationService.getState().brandOffers || []).filter((b: any) => b.status === 'ACTIVE').length; } catch { /* no deals yet */ }
-    const empireResult = EmpireService.processEndWeek(p, undefined, { bestBoxOfficeGross: bestGrossSoFar, lifetimeBoxOfficeGross: lifetimeGrossSoFar, scandal: scandalSeverity, releasedMovies: saveData.releasedMovies || [], activeBrandDeals: activeBrandDealsSoFar });
+    const empireResult = EmpireService.processEndWeek(p, undefined, { bestBoxOfficeGross: bestGrossSoFar, lifetimeBoxOfficeGross: lifetimeGrossSoFar, scandal: scandalSeverity, releasedMovies: saveData.releasedMovies || [], activeBrandDeals: activeBrandDealsSoFar, auditionsCompleted: (saveData.auditions || []).length, bookedRoles: (saveData.bookedProjects || []).length, awardNominations: ((saveData as any).awardHistory || []).filter((r: any) => (r?.nominees || []).some((n: any) => n?.isPlayer)).length });
 
     // BLACK CARD SOCIETY weekly tick — annual dues + co-investment payouts.
     // All amounts are real and hit the wallet immediately.
@@ -2374,7 +2378,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if ((empireResult as any).achievementsCash > 0) {
       achievementRewardCash = (empireResult as any).achievementsCash || 0;
       achievementRewardXp = (empireResult as any).achievementsXp || 0;
-      empireBusinesses.push(`🏆 ACHIEVEMENT REWARDS: +$${Math.floor(achievementRewardCash * 0.5).toLocaleString()} cash & +${scaleFameXp(achievementRewardXp)} Fame XP`);
+      // No separate ACHIEVEMENT REWARDS line: the ACHIEVEMENT UNLOCKED line(s)
+      // in empire logMessages already show the reward once (2026-12-25).
     }
     // Empire weekly yield is ONE real number covering businesses + commercial
     // real estate + acting academy net. It always counts — owning only a film
@@ -4932,6 +4937,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       legacyNext = achEval.state;
       for (const def of achEval.newlyUnlocked) {
         p.money = Math.max(0, p.money + def.rewardCash);
+        legacyAchievementCashThisWeek += def.rewardCash;
         p.fameXp = Math.max(0, (p.fameXp || 0) + scaleFameXp(def.rewardFame));
         worldNews.push(`🏆 Achievement unlocked: ${def.title} (+$${def.rewardCash.toLocaleString()})`);
         newTimelineEvents.unshift({ id: `tl_ach_${def.id}`, year: newYear, week: newWeek, category: 'MILESTONE', title: `Achievement: ${def.title}`, description: `${def.description} Reward +$${def.rewardCash.toLocaleString()}. Completion ${achEval.pct}%.` });
@@ -4970,13 +4976,49 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (e) { console.error('Dynasty succession error:', e); }
 
+    // WEEKLY MONEY LEDGER (2026-12-25): net change = actual cash movement,
+    // itemised line by line so Week Complete always reconciles exactly.
+    // Tax withholding is an expense line (it used to hide: pay $1,297,
+    // expenses $0, net $1,232). Achievement cash is income, shown once.
+    const actualNetWeeklyChange = Math.round((p.money || 0) - startMoney);
+    const weeklyLedger = buildWeeklyLedger([
+      { label: 'Salary & job pay (breakdown below)', amount: salaryEarnedThisWeek },
+      { label: 'Royalties & residuals', amount: royaltiesEarnedThisWeek },
+      { label: 'Business income', amount: posBusinessIncome },
+      { label: 'Business losses', amount: -negBusinessLoss },
+      { label: 'Property rent collected', amount: propertyIncomeThisWeek },
+      { label: 'Fleet charter income', amount: fleetIncomeThisWeek },
+      { label: 'Endorsements & sponsorships', amount: endorsementIncomeThisWeek + sponsorshipIncomeThisWeek },
+      { label: 'Streaming income', amount: streamingIncomeThisWeek },
+      { label: 'Studio income', amount: studioIncomeThisWeek },
+      { label: 'Hub & media income', amount: hubIncomeThisWeek + interviewFeeIncomeThisWeek },
+      { label: 'Bankroll & investments', amount: bankrollIncomeThisWeek },
+      { label: 'Acquisitions', amount: acquisitionsIncomeThisWeek },
+      { label: 'Relationship money', amount: relMoneyDelta },
+      { label: 'Social creator payouts', amount: socialBankPayoutsCredited },
+      { label: 'Achievement rewards', amount: Math.floor(achievementRewardCash * 0.5) + legacyAchievementCashThisWeek },
+      { label: 'Tax filing settlement', amount: taxFilingAdjustment },
+      { label: 'Living expenses', amount: -livingExpense },
+      { label: 'Property upkeep & mortgage', amount: -propertyExpensesThisWeek },
+      { label: 'Garage & fleet upkeep', amount: -vehicleExpensesThisWeek },
+      { label: 'Security', amount: -securityExpensesThisWeek },
+      { label: 'PR retainer', amount: -prRetainerExpensesThisWeek },
+      { label: 'Law firm retainer', amount: -legalRetainerExpensesThisWeek },
+      { label: 'Commissions', amount: -commissionExpensesThisWeek },
+      { label: 'Writers', amount: -writerExpensesThisWeek },
+      { label: 'Advisors', amount: -advisorExpensesThisWeek },
+      { label: 'Health', amount: -healthExpensesThisWeek },
+      { label: 'Loan repayments', amount: -loanRepaymentExpensesThisWeek },
+      { label: 'Tax withheld', amount: -taxesPaidThisWeek },
+    ], actualNetWeeklyChange);
+
     // Construct Beast Mode Weekly Recap Data
     const recapData: WeeklyRecapData = {
       week: newWeek,
       year: newYear,
       dateRangeText: dateInfo.dateRangeText,
       energyRestored,
-      expensesPaid: totalWeeklyExpenses,
+      expensesPaid: weeklyLedger.expenses,
       career: {
         movies: careerMovies,
         series: careerSeries,
@@ -4986,8 +5028,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         training: careerTraining,
       },
       finance: {
-        income: totalWeeklyIncome,
-        expenses: totalWeeklyExpenses,
+        income: weeklyLedger.income,
+        expenses: weeklyLedger.expenses,
+        ledger: weeklyLedger.ledger,
+        jobPayLines: jobPayLinesThisWeek,
         salary: salaryEarnedThisWeek,
         royalties: royaltiesEarnedThisWeek,
         residuals: residualsEarnedThisWeek,
@@ -5001,7 +5045,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         boxOfficeWeeklyGross: boxOfficeWeeklyGrossThisWeek,
         endorsementIncome: endorsementIncomeThisWeek + sponsorshipIncomeThisWeek,
         taxes: taxesPaidThisWeek,
-        netWeeklyChange,
+        netWeeklyChange: weeklyLedger.net,
       },
       social: {
         followersGained: socialsResult.fanGrowth || 0,

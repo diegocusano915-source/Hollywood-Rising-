@@ -120,9 +120,16 @@ export function networkingFame(job: ActiveJob): number {
   return Math.min(2, Math.max(1, Math.round((job.networkingBonus || 0) / 8)));
 }
 
+export interface JobPayBreakdown {
+  basePay: number; tips: number; pay: number;
+  shiftsWorked: number; shiftsPerWeek: number; shiftPattern: ShiftPattern;
+  weeklySalary: number; level: number; workedFrac: number;
+  tipReason: string; line: string;
+}
 export interface JobWeekResult {
   job: ActiveJob | null; // null = ended/fired
   pay: number; tips: number; energyUsed: number; fameXp: number;
+  breakdown: JobPayBreakdown;
   logs: string[]; history?: JobHistoryEntry; event?: 'FIRED' | 'PROMOTED' | 'CONTRACT_COMPLETE' | 'WARNING' | 'RENEWED';
 }
 /**
@@ -142,6 +149,24 @@ export function processJobWeek(jobIn: ActiveJob, absWeek: number, energyAvailabl
   const tips = workedFrac >= 1 && (job.tipsPct || 0) > 0
     ? Math.round(basePay * (job.tipsPct! / 100) * (0.4 + tipRoll / 100)) : 0;
   const pay = basePay + tips;
+  // Visible pay breakdown (2026-12-25): every dollar has a source. Tips are
+  // customer money on worked shifts, scaled by how busy/good the week was —
+  // never unexplained income.
+  const shiftPattern = (job.shiftPattern as ShiftPattern) || 'STANDARD';
+  const shiftsPerWeek = job.shiftsPerWeek || 4;
+  const shiftsWorked = Math.round(shiftsPerWeek * workedFrac * 10) / 10;
+  const tipReason = tips <= 0
+    ? (workedFrac < 1 ? 'no tips — shifts were missed, so customers never got served' : 'no tips this week')
+    : tipRoll >= 70
+      ? `busy ${job.company} counter and happy customers (performance ${job.performance}/100)`
+      : tipRoll >= 35
+        ? `steady customer flow across your shifts (performance ${job.performance}/100)`
+        : `quiet shifts, smaller customer tips (performance ${job.performance}/100)`;
+  const breakdown: JobPayBreakdown = {
+    basePay, tips, pay, shiftsWorked, shiftsPerWeek, shiftPattern,
+    weeklySalary: job.weeklySalary, level: job.level || 0, workedFrac, tipReason,
+    line: `${job.title} at ${job.company}: $${pay.toLocaleString()} = base $${basePay.toLocaleString()} (${SHIFT_MULT[shiftPattern].label.toLowerCase()}, ${shiftsWorked}/${shiftsPerWeek} shifts${(job.level || 0) > 0 ? `, ${PROMOTION_LADDER[job.level || 0]} level` : ''}) + $${tips.toLocaleString()} customer tips (${tipReason})`,
+  };
   job.totalEarned = (job.totalEarned || 0) + pay;
   job.weeksWorked += 1;
   job.weeksRemaining -= 1;
@@ -151,13 +176,14 @@ export function processJobWeek(jobIn: ActiveJob, absWeek: number, energyAvailabl
     job.missedShifts += 1; job.performance = Math.max(0, job.performance - 12);
     job.bossRelationship = Math.max(0, job.bossRelationship - 10);
     job.warnings += 1; event = 'WARNING';
-    logs.push(`⚠️ Missed shifts at ${job.company} (${Math.round(workedFrac * 100)}% worked) — warning ${job.warnings}/3 from ${job.bossName}. Pay cut to $${pay.toLocaleString()}.`);
+    logs.push(`💼 ${breakdown.line}, -${energyUsed} energy.`);
+    logs.push(`⚠️ Missed shifts at ${job.company} (${Math.round(workedFrac * 100)}% worked) — warning ${job.warnings}/3 from ${job.bossName}.`);
   } else {
     const drift = workedFrac >= 1 ? 3 : 0;
     const bossDrift = job.bossStyle === 'Warm' ? 2 : job.bossStyle === 'Strict' ? -1 : 1;
     job.performance = Math.max(0, Math.min(100, job.performance + drift));
     job.bossRelationship = Math.max(0, Math.min(100, job.bossRelationship + bossDrift));
-    logs.push(`💼 ${job.title} at ${job.company}: $${pay.toLocaleString()}${tips ? ` (incl. $${tips.toLocaleString()} tips)` : ''}, -${energyUsed} energy.`);
+    logs.push(`💼 ${breakdown.line}, -${energyUsed} energy.`);
   }
 
   const history = (outcome: JobHistoryEntry['outcome']): JobHistoryEntry => ({
@@ -167,7 +193,7 @@ export function processJobWeek(jobIn: ActiveJob, absWeek: number, energyAvailabl
 
   if (job.warnings >= 3) {
     logs.push(`🚪 FIRED from ${job.company} after 3 warnings. ${job.bossName} will not be a good reference.`);
-    return { job: null, pay, tips, energyUsed, fameXp: 0, logs, history: history('FIRED'), event: 'FIRED' };
+    return { job: null, pay, tips, energyUsed, fameXp: 0, breakdown, logs, history: history('FIRED'), event: 'FIRED' };
   }
   // 8-week review
   if (absWeek - (job.lastReviewAbsWeek ?? job.startedAbsWeek ?? absWeek) >= 8) {
@@ -182,7 +208,7 @@ export function processJobWeek(jobIn: ActiveJob, absWeek: number, energyAvailabl
       logs.push(`⚠️ Poor review at ${job.company} (performance ${job.performance}) — warning ${job.warnings}/3.`);
       if (job.warnings >= 3) {
         logs.push(`🚪 FIRED from ${job.company} after a poor review.`);
-        return { job: null, pay, tips, energyUsed, fameXp: 0, logs, history: history('FIRED'), event: 'FIRED' };
+        return { job: null, pay, tips, energyUsed, fameXp: 0, breakdown, logs, history: history('FIRED'), event: 'FIRED' };
       }
     } else {
       logs.push(`📋 Review at ${job.company}: performance ${job.performance}/100, boss ${job.bossRelationship}/100. Solid.`);
@@ -194,10 +220,10 @@ export function processJobWeek(jobIn: ActiveJob, absWeek: number, energyAvailabl
       logs.push(`🔁 ${job.bossName} renewed your ${job.title} contract for ${job.maxWeeks} more weeks.`);
     } else {
       logs.push(`💼 Contract ended at ${job.company}. Total earned $${job.totalEarned.toLocaleString()}.`);
-      return { job: null, pay, tips, energyUsed, fameXp: networkingFame(job), logs, history: history('CONTRACT_COMPLETE'), event: 'CONTRACT_COMPLETE' };
+      return { job: null, pay, tips, energyUsed, fameXp: networkingFame(job), breakdown, logs, history: history('CONTRACT_COMPLETE'), event: 'CONTRACT_COMPLETE' };
     }
   }
-  return { job, pay, tips, energyUsed, fameXp: workedFrac >= 0.6 ? networkingFame(job) : 0, logs, event };
+  return { job, pay, tips, energyUsed, fameXp: workedFrac >= 0.6 ? networkingFame(job) : 0, breakdown, logs, event };
 }
 
 export function askRaise(job: ActiveJob, absWeek: number): { job: ActiveJob; ok: boolean; message: string } {
