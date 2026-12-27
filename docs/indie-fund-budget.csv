@@ -1,0 +1,14 @@
+Project,Hollywood Rising
+Applicant,Joshua Somtochukwu Ejikeme
+Ask (USD),20000
+Platforms,Android + iOS + Web
+Paid edition estimate,6 months
+,,
+Item,Amount (USD),Share %,What it pays for
+Finishing development,7000,35,"Content completion, systems polish, bug fixing, paid-edition build"
+PR and marketing,5000,25,"Launch PR, creator outreach, short-form video promotion, community pushes"
+"Art, audio and store assets",3000,15,"Final art/audio finishing, trailer/store media, thumbnail/cover work"
+Device QA and testing,2000,10,"Android/iOS device testing, performance and save-compatibility checks"
+"Domain, hosting, payout and admin setup",1500,7.5,"Domain, premium hosting/tools, payout/tax/admin setup costs"
+Contingency,1500,7.5,Fixes and launch overruns
+Total,20000,100,
